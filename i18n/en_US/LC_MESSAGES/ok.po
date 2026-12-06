@@ -611,3 +611,12 @@ msgstr "Applies when the target slot is empty. Summon with a stone spends one st
 
 msgid "缺少鸣契石时用 30 契忆购买 1 个，每周最多 10 个。契忆不足时跳过本次购买。"
 msgstr "When you run out of summon stones, spend 30 units of Bondling currency (契忆) to buy one, up to 10 stones per week. Skip the purchase if funds are insufficient."
+
+msgid "在结契详情页应用指定的队伍和御魂。队伍名留空时使用当前阵容。"
+msgstr "Apply the selected team and Souls on the Bondling capture screen. Leave the team name blank to use the current lineup."
+
+msgid "在探查前应用指定的队伍和御魂。队伍名留空时使用当前阵容。"
+msgstr "Apply the selected team and Souls before exploring. Leave the team name blank to use the current lineup."
+
+msgid "探查使用的游戏内队伍预设名称。指定的队伍无法应用时结束任务。"
+msgstr "Name of the in-game team preset for exploration. The task stops if the preset cannot be applied."

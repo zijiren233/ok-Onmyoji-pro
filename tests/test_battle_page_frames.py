@@ -9,11 +9,15 @@ class BattlePageFrameTest(VisionFrameTest):
 
         task = self.task(BondlingTask)
         self.replay_wait_ocr(task)
-        for number, search, catch in (("102", True, False), ("44", False, True), ("103", False, False),
-                                     ("49", False, False), ("175", False, False)):
+        task.wait_until = lambda condition, **_: condition()
+        for number, expected in (("102", "search"), ("44", "catch"), ("103", "area"),
+                                 ("44b", "preset"), ("144a", "settings"), ("145", "settings"),
+                                 ("302", "summon"), ("303", "shop"), ("309", "reward"),
+                                 ("01", None), ("49", None), ("175", None)):
             self.set_frame(number)
-            self.assertEqual(task._ensure_search_ui(recover=False), search, number)
-            self.assertEqual(task._ensure_catch_ui(), catch, number)
+            self.assertEqual(task._stone_screen(), expected, number)
+            self.assertEqual(task._ensure_search_ui(recover=False), expected == "search", number)
+            self.assertEqual(task._ensure_catch_ui(), expected == "catch", number)
         for area, box in task.AREA_BOXES.items():
             self.assert_ocr(task, "103", area, box)
         for number, selected in (("144a", "低级盘子"), ("144b", "高级盘子"),
@@ -30,6 +34,8 @@ class BattlePageFrameTest(VisionFrameTest):
 
         task = self.task(VerifyBondlingPage)
         self.replay_wait_ocr(task)
+        task.wait_until = lambda condition, **_: condition()
+        task.config["Bondling Class"] = "月魔兔"
         self.set_frame("102")
         task.in_home_and_back = task.Back_Home = task.back_home_checked = task.snapshot = Mock()
         task.Bondling_page = Mock(return_value=True)
@@ -37,6 +43,54 @@ class BattlePageFrameTest(VisionFrameTest):
         task.click_rect_random = lambda *_, **__: self.set_frame("102")
         self.assertTrue(task.verify())
         self.assertEqual(task._stone_count(), 12)
+
+    def test_bondling_entry_and_region_require_the_foreground_page(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task(BondlingTask)
+        self.replay_wait_ocr(task)
+        task.wait_until = lambda condition, **_: condition()
+        task.snapshot = Mock()
+        task.into_explore = Mock(return_value=False)
+        task.wait_click_feature = task.click_rect_random = Mock()
+        self.assertFalse(task.Bondling_page())
+        task.wait_click_feature.assert_not_called()
+        for number in ("01", "44b", "144a", "302", "303"):
+            self.set_frame(number)
+            self.assertFalse(task._bondling_ui_confirm(), number)
+
+        # 选择平安京后仍返回逢魔之原，左侧按钮显示目的地「平安京」。
+        self.set_frame("301")
+        task.config["Bondling Class"] = "火灵"
+        task.click_relative = lambda *_, **__: self.set_frame("103")
+        task.click_rect_random = Mock(side_effect=lambda *_, **__: self.set_frame("301"))
+        self.assertFalse(task._goto_area())
+        self.assertEqual(task.click_rect_random.call_count, 2)
+
+    def test_bondling_region_with_unreadable_arrow_only_previews_the_slot(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task(BondlingTask)
+        task.config["Bondling Class"] = "狐火"
+        task.wait_until = lambda condition, **_: condition()
+        self.replay_wait_ocr(task)
+        original_ocr = task.ocr
+        self.set_frame("301")
+        arrow_boxes = [task.box_of_screen(*rect) for rect in task.AREA_LINK_BOXES]
+
+        def obscured_arrow(*args, box, **kwargs):
+            if any((box.x, box.y) == (arrow.x, arrow.y) for arrow in arrow_boxes):
+                return []
+            return original_ocr(*args, box=box, **kwargs)
+
+        task.ocr = obscured_arrow
+        task.click_relative = Mock(side_effect=lambda *a, **_: self.set_frame("103" if a == (.065, .905) else "302"))
+        task.click_rect_random = Mock(side_effect=lambda *_, **__: self.set_frame("301"))
+        self.assertTrue(task._goto_area())
+        self.assertEqual([call.args for call in task.click_relative.call_args_list],
+                         [(.065, .905), task.BALL_SLOTS[task.CLASS_SLOT["狐火"]]])
+        self.assertEqual([call.args[0] for call in task.click_rect_random.call_args_list],
+                         [task.AREA_CLICK_RECTS["逢魔之原"], task.SUMMON_CLOSE_BOX])
 
     def test_hero_entry_leads_to_its_own_challenge_page(self):
         from src.tasks.HeroTask import HeroTask

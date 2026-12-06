@@ -192,7 +192,8 @@ class VerifyBondlingPage(VerifyMixin, BondlingTask):
     DESC = "从探索进入契灵之境，切换到所选地域并读取鸣契石数量。"
 
     def verify(self):
-        self.in_home_and_back()
+        if not self.check("到达庭院", self.in_home_and_back()):
+            return False
         if not self.check("进入契灵之境（入口+标题）", self.Bondling_page()):
             self.snapshot("契灵-入口失败")
             self.Back_Home()

@@ -20,15 +20,15 @@ class BondlingTask(BaseBattleTask):
         ("start", "从探索进入契灵之境，选择目标地域"),
         ("dec", "运行模式", [
             ("只刷探查", [
-                ("step", "点「探查」进入战斗", "首次可用探查预设出战，战败可重试一次。"),
-                ("end", "球槽已满、达到每日上限或用完设定次数、时间时结束"),
+                ("step", "使用探查队伍开战", "换队后若仍在首页，点「探查」。败北也计入挑战次数，有剩余次数时可重试一次。"),
+                ("end", "球槽已满、体力不足、达到每日上限或用完设定次数、时间时结束"),
             ]),
             ("使用式盘", [
                 ("step", "打开目标契灵的球槽", "空槽时按召唤模式结束、鸣契或探查。允许购石时每次购买 1 个。"),
                 ("step", "确认式盘余量和结契设置", "缺盘时按购买开关处理。指定的式盘选不中时停止。"),
                 ("step", "应用术印和结契队伍设置，开始挑战"),
                 ("dec", "捕捉结果", [
-                    ("成功", [("step", "领取奖励，回到探查页选择下一只")]),
+                    ("成功", [("step", "领取奖励。仍在目标详情时继续挑战，回到探查页时重新检查槽位。")]),
                     ("失败", [("step", "按设置继续用盘或放弃本次结契，重新挑战")]),
                 ]),
                 ("end", "达到次数、时限或每日上限，或式盘用尽时结束"),
@@ -50,6 +50,7 @@ class BondlingTask(BaseBattleTask):
         "针女": 0, "薙魂": 1, "月魔兔": 2, "狐火": 3,
     }
     SUMMON_TITLE_BOX = (0.35, 0.06, 0.65, 0.16)  # 「请选择鸣契的契灵数量」标题框
+    TARGET_NAME_BOX = (0.248, 0.28, 0.325, 0.475)  # 鸣契/结契页契灵左侧的竖排名称
     SUMMON_BTN_BOX = (0.42, 0.83, 0.58, 0.94)    # 「1 鸣契」按钮框
     SUMMON_STOCK_BOX = (0.891, 0.007, 0.954, 0.077)  # 鸣契面板右上鸣契石 x/30
     SUMMON_STONE_PLUS_BOX = (0.945, 0.009, 0.988, 0.082)
@@ -64,7 +65,10 @@ class BondlingTask(BaseBattleTask):
     STONE_REMAINING = r'[（(]?剩余\s*(\d+)\s*个[）)]?'
 
     # ── 界面定位框（box_of_screen 端点坐标约定） ──
-    EXPAND_ARROW_BOX = (0.562, 0.940, 0.580, 0.970)  # 底栏收起时的 » 展开箭头（框偏左会误点地域鬼王，取窄框）
+    PAGE_TITLE_BOX = (0.04, 0.002, 0.26, 0.074)
+    PANEL_TITLE_BOX = (0.335, 0.072, 0.67, 0.40)
+    PANEL_ACTION_BOX = (0.50, 0.55, 0.76, 0.73)  # 预设出战、式盘较少提示和确认弹窗
+    AREA_LINK_BOXES = ((0.02, 0.34, 0.15, 0.48), (0.85, 0.34, 0.98, 0.48))
     BONDLING_ICON_BOX = (0.75, 0.84, 0.88, 0.97)  # 底栏展开后「契灵之境」图标（模板匹配，不随镜头移动）
     EXPAND_BAR_BOX = (0.55, 0.84, 0.90, 1.0)      # 底栏展开后文字行兜底 OCR 紧框
     AREA_BTN_BOX = (0.03, 0.84, 0.11, 0.98)   # 探查界面左下「地域」按钮
@@ -85,11 +89,8 @@ class BondlingTask(BaseBattleTask):
         "中级盘子": (0.56, 0.01, 0.66, 0.08),
         "高级盘子": (0.71, 0.01, 0.81, 0.08),
     }
-    PLATE_PLUS_POS = {
-        "低级盘子": (0.518, 0.041),
-        "中级盘子": (0.667, 0.041),
-        "高级盘子": (0.817, 0.042),
-    }
+    PLATE_ITEM_NAMES = {"低级盘子": "百物式盘", "中级盘子": "千咒式盘", "高级盘子": "万象式盘"}
+    PLATE_SHOP_PRICE = (0.48, 0.76, 0.56, 0.85)
     PLATE_PLUS_BOXES = {                      # + 号模板检测框（无 + 号=已达购买上限）
         "低级盘子": (0.495, 0.015, 0.540, 0.070),
         "中级盘子": (0.645, 0.015, 0.690, 0.070),
@@ -157,7 +158,15 @@ class BondlingTask(BaseBattleTask):
     CAP_RESULT_BOX = (0.20, 0.30, 0.96, 0.94)  # 结契失败（放弃/再次结契）与结契成功展示页（联结成功/升至 N 级解锁）合并框
 
     # 结契结算合并正则（覆盖：成功展示页/失败放弃/式盘不足）
-    CAP_RESULT_RE = re.compile('结契成功|捕获成功|升至10级解锁|升至20级解锁|联结成功|结契失败|捕获失败|再次结契|放弃结契|放弃|获得奖励|式盘不足')
+    CAP_RESULT_RE = re.compile(r'结契成功|捕获成功|升至\s*(?:10|20)\s*级解锁|联结成功|结契失败|捕获失败|'
+                               r'再次结契|放弃|获得奖励|式盘不足|连续结契|\d+\s*[/／]\s*\d+\s*次|'
+                               r'选择默认结契式盘|连续使用式盘|优先连接羁绊式神')
+    CAP_WIN_TITLE = re.compile(r'^[·・—\s]*(?:结契成功|捕获成功|联结成功)[·・—\s]*$')
+    CAP_PROGRESS = re.compile(r'连续结契中\s*[:：]?\s*(\d+)\s*[/／]\s*(\d+)\s*次')
+    CAP_OVERLAY_RE = re.compile(r'^(?:结契成功|捕获成功|联结成功)$|结契失败|捕获失败|放弃结契|再次结契|'
+                                r'升至\s*(?:10|20)\s*级解锁|选择默认结契式盘|优先连接羁绊式神')
+    SPELL_PANEL_BOX = (0.25, 0.10, 0.75, 0.35)
+    SPELL_PANEL_RE = re.compile('术印联结|选择一位阴阳师')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -198,17 +207,12 @@ class BondlingTask(BaseBattleTask):
             "Buy Low Plate": "低级盘子（百物式盘）用完时自动点 + 购买 1 个（独立开关防切换模式误买）",
             "Buy Mid Plate": "中级盘子（千咒式盘）用完时自动点 + 购买 1 个（独立开关防切换模式误买）",
             "Buy High Plate": "高级盘子（万象式盘）用完时自动点 + 购买 1 个（独立开关防切换模式误买）",
-            "Preset Enable": "预设换队：开启后进入结契页时在底栏「队伍预设」面板按「队伍名」选队出战"
-                             "（同时替换御魂和队伍）；换队失败直接结束结契，不按当前阵容硬打。"
-                             "只刷探查模式不使用预设",
+            "Preset Enable": "在结契详情页应用指定的队伍和御魂。队伍名留空时使用当前阵容。",
             "Group Name": "结契页队伍预设分组名（留空则不切换分组，直接在当前分组里找队伍）",
             "Team Name": "结契页队伍预设名字（开启预设换队后按此名字在「队伍预设」面板选队并出战；留空跳过换队，按当前阵容战斗）",
-            "Explore Preset Enable": "探索预设换队开关：开启后探查阶段在契灵之境「队伍预设」面板按「探索队伍名」选队"
-                                     "并出战（完整周期补全）；关/留空探索队伍名=不换队按当前阵容点「探查」",
+            "Explore Preset Enable": "在探查前应用指定的队伍和御魂。队伍名留空时使用当前阵容。",
             "Explore Group Name": "探索分组名（探查阶段契灵之境「队伍预设」面板的分组，留空则不切换分组）",
-            "Explore Team Name": "探索队伍名（完整周期）：探查阶段在契灵之境「队伍预设」面板按此"
-                                 "名字选队并点「出战」（出战=直接以该队开战，替代本轮点「探查」）；留空=不换队"
-                                 "按当前阵容点「探查」。换队失败按失败收尾（与结契换队同口径，不拿当前阵容硬打）",
+            "Explore Team Name": "探查使用的游戏内队伍预设名称。指定的队伍无法应用时结束任务。",
             "Spell Link": "术印联结目标（35% 概率 UP）：不切换=保持游戏当前选择；"
                           "选具体角色时首进结契页自动切换，已选则不重复点击以防取消",
             "Summary Notify": "任务结束时推送运行小结通知（战绩/用时/休息等）",
@@ -246,10 +250,18 @@ class BondlingTask(BaseBattleTask):
             self.log_summary(t0, "契灵小结", notify=bool(self.config.get("Summary Notify", True)))
 
     def _run_impl(self):
+        mode = self.config.get("Bondling Mode")
+        if mode not in self.config_type["Bondling Mode"]["options"]:
+            self.log_warning(f"未知契灵模式 {mode!r}，请重新选择探查或式盘档位")
+            return False
+        if self.config.get("Bondling Class") not in self.config_type["Bondling Class"]["options"]:
+            self.log_warning("无法识别目标契灵，请重新选择")
+            return False
         if self._daily_capped('契灵'):
             self.log_info("契灵今日次数已达上限，任务结束")
             return True
-        self.in_home_and_back()
+        if not self.in_home_and_back():
+            return False
         self.count = 1
         self.trigger_count = 1  # 跨次运行复用实例时重置战斗计数，确保首战自动检测正常触发
         self._catch_settings_applied = False
@@ -264,16 +276,13 @@ class BondlingTask(BaseBattleTask):
         if not self._goto_area():
             self.log_warning("选不了地域（平安京/逢魔之原识别失败），已留证", screenshot=True)
             return False
-        mode = self.config["Bondling Mode"]
         if mode == "只刷探查":
             ok = self._run_search()
         else:
             ok = self._run_catch_mode()
         if self._daily_capped('契灵'):
             self.log_info("契灵今日次数已达上限，任务结束（明天恢复后再跑）")
-        if ok:
-            self.Back_Home()
-        return ok
+        return bool(ok and self.Back_Home())
 
     # ---------- 页面导航 ----------
 
@@ -282,15 +291,15 @@ class BondlingTask(BaseBattleTask):
         ①底栏已展开时直接模板匹配点击 Exploration_Bondling（图标不随地图镜头移动）；
         ②未展开则点 » 展开底栏，再模板匹配；
         ③模板未命中时用紧框 EXPAND_BAR_BOX OCR 兜底（按命中框内字符比例偏移点击，防误点相邻入口）。"""
-        self.into_explore()
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
         icon_box = self.box_of_screen(*self.BONDLING_ICON_BOX)
         if not self.wait_click_feature('Exploration_Bondling', threshold=0.8, box=icon_box,
                                        raise_if_not_found=False, time_out=1.5, after_sleep=1.5):
-            # 底栏收起时优先模板匹配点 » 展开，未命中再兜底坐标，随后模板匹配契灵图标
-            if not self.wait_click_feature('Exploration_Expand', threshold=0.8,
-                                           box=self.box_of_screen(0.54, 0.91, 0.61, 0.99),
-                                           raise_if_not_found=False, time_out=1.5, after_sleep=0.8):
-                self.click_rect_random(self.EXPAND_ARROW_BOX, after_sleep=0.8)
+            self.wait_click_feature('Exploration_Expand', threshold=0.8,
+                                    box=self.box_of_screen(0.54, 0.91, 0.61, 0.99),
+                                    raise_if_not_found=False, time_out=1.5, after_sleep=0.8)
             if not self.wait_click_feature('Exploration_Bondling', threshold=0.8, box=icon_box,
                                            raise_if_not_found=False, time_out=3, after_sleep=1.5):
                 hits = self.wait_ocr(match=re.compile('契灵之境'),
@@ -308,55 +317,67 @@ class BondlingTask(BaseBattleTask):
                 if cx > 0 and cy > 0:
                     # 传 name：框架对带 name 的点击输出日志，便于排查；
                     # 走 click_relative 让拟人层加落点抖动（像素直点没有坐标偏移）
-                    self.click_relative(cx / self.width, max(1, cy - 25) / self.height,
+                    self.click_relative(cx / self.width, cy / self.height - 0.023,
                                         after_sleep=1.5, name="契灵之境入口(OCR偏移)")
                 else:
                     self.click_box(b, after_sleep=1.5)
         return self._bondling_ui_confirm()
 
     def _bondling_ui_confirm(self):
-        """进契灵之境后的落点确认：「探查/挑战/地域」任一可读即算到位（主界面/探查/结契三种落点都接受，
-        后续 _goto_area/_ensure_* 会把状态收敛到探查界面）。"""
-        if self.wait_ocr(match=re.compile('探查|挑战|开战|地域'),
-                         box=self.box_of_screen(0.0, 0.5, 1.0, 1.0),
-                         raise_if_not_found=False, time_out=8):
+        """确认探查首页或契灵地域图已在前台。"""
+        if self._wait_stone_screen('search', 'area'):
             self.log_info("进入契灵之境")
             return True
         self.snapshot("契灵-进了但界面没认出")
         return False
 
     def _goto_area(self):
-        """打开地域图，点击目标招牌旁的岛屿地面，确认回到探查页。"""
-        area = self.CLASS_AREA.get(self.config["Bondling Class"], "平安京")
-        for attempt in range(2):
-            if attempt and self.wait_ocr(match=re.compile(area),
-                                         box=self.box_of_screen(*self.AREA_BOXES[area]),
-                                         raise_if_not_found=False, time_out=1):
-                break  # 二次迭代先查招牌：首击可能已进地域页（103 态底栏被暗幕，「地域」必读不到）
-            if not self.wait_ocr(match=re.compile('地域'),
-                                 box=self.box_of_screen(*self.AREA_BTN_BOX),
-                                 raise_if_not_found=False, time_out=4 if attempt == 0 else 2):
-                self.snapshot("契灵-找不到地域按钮")
-                return False
-            # 点底部文字（y≈1035）会被吞，改点「地域」图标中心
-            self.click_relative(0.065, 0.905, after_sleep=1.2)
-            if self.wait_ocr(match=re.compile(area),
-                             box=self.box_of_screen(*self.AREA_BOXES[area]),
-                             raise_if_not_found=False, time_out=3):
-                break
-        else:
-            self.snapshot(f"契灵-找不到地域{area}")
+        """选定地域后核对探查页的切换入口；入口不可读时打开目标槽位验名。"""
+        target = self.config.get("Bondling Class")
+        area = self.CLASS_AREA.get(target)
+        if not area:
             return False
-        # 点文字招牌本身无效，点招牌旁边的岛屿地面才能进入该地域
-        self.click_rect_random(self.AREA_CLICK_RECTS[area], after_sleep=1.5)
-        self.log_info(f"进入{area}地域（{self.config['Bondling Class']}）")
-        return self._ensure_search_ui(recover=False)
+        for _ in range(2):
+            screen = self._wait_stone_screen('search', 'area')
+            if screen == 'search':
+                self.click_relative(0.065, 0.905, after_sleep=1.2)
+                screen = self._wait_stone_screen('area')
+            if screen != 'area':
+                return False
+            if not self.wait_ocr(match=area, box=self.box_of_screen(*self.AREA_BOXES[area]),
+                                 raise_if_not_found=False, time_out=3):
+                return False
+            self.click_rect_random(self.AREA_CLICK_RECTS[area], after_sleep=1.5)
+            if not self._ensure_search_ui(recover=False):
+                continue
+            destinations = {hit.name for box in self.AREA_LINK_BOXES
+                            for hit in self.ocr(match=re.compile('^(平安京|逢魔之原)$'), box=self.box_of_screen(*box))}
+            if destinations:
+                if len(destinations) == 1 and area not in destinations:
+                    self.log_info(f"进入{area}地域（{target}）")
+                    return True
+                continue
+            # 切换箭头未显示时，槽位预览的物种也可确认地域。预览不召唤、不购买、不挑战。
+            self.click_relative(*self.BALL_SLOTS[self.CLASS_SLOT[target]], after_sleep=0.8)
+            preview = self._wait_stone_screen('summon', 'catch')
+            if not preview:
+                return False
+            matched = self._target_matches()
+            if preview == 'summon':
+                self.click_rect_random(self.SUMMON_CLOSE_BOX, after_sleep=0.5)
+            else:
+                self.click_relative(0.031, 0.048, after_sleep=0.5)
+            if not self._ensure_search_ui(recover=False):
+                return False
+            if matched:
+                self.log_info(f"已通过目标槽位确认{area}地域（{target}）")
+                return True
+        self.snapshot(f"契灵-未确认目标地域{area}")
+        return False
 
     def _ensure_search_ui(self, recover=True):
-        """探查页左下有「地域」入口。球槽满时右下的「探查」按钮会消失。"""
-        if self.wait_ocr(match=re.compile('^地域$'),
-                         box=self.box_of_screen(*self.AREA_BTN_BOX),
-                         raise_if_not_found=False, time_out=4):
+        """探查页必须位于前台；球槽满时右下的「探查」按钮会消失。"""
+        if self._wait_stone_screen('search'):
             return True
         if not recover:
             return False
@@ -367,22 +388,21 @@ class BondlingTask(BaseBattleTask):
         return False
 
     def _ensure_catch_ui(self):
-        """确认在结契界面（右下「挑战」按钮可读）。"""
-        return bool(self.wait_ocr(match=re.compile('挑战|开战'),
-                                  box=self.box_of_screen(*self.FIRE_BOX),
-                                  raise_if_not_found=False, time_out=4))
+        """确认可挑战的结契详情页位于前台。"""
+        return bool(self._wait_stone_screen('catch'))
 
     # ---------- 资源计数（读取失败返回 None，调用方按保守策略处理） ----------
 
     def _plate_left(self):
-        mode = self.config["Bondling Mode"]
-        box = self.PLATE_BOXES.get(mode)
-        if box is None:
+        box = self.PLATE_BOXES.get(self.config["Bondling Mode"])
+        if box is None or self._stone_screen() != 'catch':
             return None
-        hits = self.wait_ocr(match=re.compile(r'\d'), box=self.box_of_screen(*box),
-                             raise_if_not_found=False, time_out=2)
-        text = ''.join(b.name for b in (hits or []))
-        return self._first_int(text)
+        values = self.ocr(match=re.compile(r'^\s*[0-9]{1,3}\s*/\s*200\s*$'), box=self.box_of_screen(*box))
+        if len(values) == 1:
+            count = int(values[0].name.split('/')[0])
+            if count <= 200:
+                return count
+        return None
 
     def _stone_count(self):
         hits = self.wait_ocr(match=re.compile(r'\d'), box=self.box_of_screen(*self.STONE_BOX),
@@ -392,12 +412,52 @@ class BondlingTask(BaseBattleTask):
 
     # ---------- 探查（普通战斗攒球） ----------
 
+    def _wait_battle_entry(self, after_preset=False, capture=False):
+        """区分战斗、快速结算和准备页。应用探查预设后也可能仍在首页。"""
+        def state():
+            if self._stamina_recent():
+                return 'stopped'
+            if self.ocr(match=re.compile('^(自动|手动)$'), box=self.box_of_screen(0.015, 0.86, 0.085, 0.98)):
+                return 'battle'
+            if self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success')) or self.find_one(
+                    'Battle_Failure', threshold=0.9, box=self.B('Battle_Failure')):
+                return 'result'
+            if self.ocr(match='准备', box=self.box_of_screen(*self.PREP_READY_BOX)):
+                return 'ready'
+            if capture and (self.find_one('Bondling_ManualPlate', threshold=0.82,
+                                          box=self.box_of_screen(*self.MANUAL_PLATE_BOX)) or self.ocr(
+                    match=[self.CAP_WIN_TITLE, re.compile(r'^(?:放弃结契|再次结契|升至(?:10|20)级解锁)$')],
+                    box=self.box_of_screen(*self.CAP_RESULT_BOX))):
+                return 'result'
+            if after_preset and self._stone_screen() == 'search':
+                return 'search'
+            return None
+
+        screen = self.wait_until(state, time_out=8, settle_time=0)
+        if screen == 'ready':
+            self.prep_enter_battle()
+            after_preset = False
+            screen = self.wait_until(state, time_out=8, settle_time=0)
+        if screen not in ('battle', 'result', 'search', 'stopped'):
+            self.log_warning("未能确认契灵挑战已开始，停止任务", screenshot=True)
+            return 'error'
+        return screen
+
+    def _battle_controls(self, screen):
+        if screen == 'battle':
+            if self.trigger_count == 1:
+                self.change_auto()
+            else:
+                self.click_green()
+
     def _run_search(self, *, refill=False):
         """只刷探查时持续开战。结契补球时每打一场就重新检查目标槽位。"""
         self.log_info("契灵探查开始")
         retried = False
         empty = 0
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
+            if self._stamina_recent():
+                return self._stamina_quit("契灵探查")
             if not self._ensure_search_ui(recover=empty == 0):
                 self.log_warning("未能返回契灵探查页，结束任务")
                 return False
@@ -411,46 +471,53 @@ class BondlingTask(BaseBattleTask):
                 continue
             team = str(self.config.get("Explore Team Name") or "").strip()
             group = str(self.config.get("Explore Group Name") or "").strip()
+            self.Lock_team(self.LOCK_BOX)
+            screen = 'search'
             if (self.config.get("Explore Preset Enable") and team
                     and self._explore_team_ready != (group, team)):
-                if self.switch_team_by_page_panel(
+                if not self.switch_team_by_page_panel(
                         team, group,
                         entry_box=self._EXPLORE_PRESET_ENTRY_BOX,
                         entry_point=self._EXPLORE_PRESET_ENTRY_POINT,
                         group_box=self._EXPLORE_PRESET_GROUP_BOX,
                         name_box=self._EXPLORE_PRESET_NAME_BOX,
                         go_box=self._EXPLORE_PRESET_GO_BOX):
-                    self._explore_team_ready = (group, team)
-                    self._bondling_team_ready = None
-                    self.log_info(f"探索页「队伍预设」已换队「{team}」并出战")
-                else:
-                    self.log_warning(f"探索页「队伍预设」换队失败（找不到「{team}」或面板未响应），结束任务")
+                    self.log_warning(f"无法应用探查队伍「{team}」，结束任务")
                     return False
-            else:
-                self.click_box(button[0], after_sleep=1)
+                self._explore_team_ready = (group, team)
+                self._bondling_team_ready = None
+                if self._cap_hit('契灵', '探查阶段'):
+                    return True
+                screen = self._wait_battle_entry(after_preset=True)
+            if screen == 'search':
+                clicked = self.wait_click_ocr(match='探查', box=self.box_of_screen(*self.SEARCH_BTN_BOX),
+                                              time_out=2, raise_if_not_found=False, after_sleep=0.4)
+                if clicked and self._cap_hit('契灵', '探查阶段'):
+                    return True
+                # 预设出战的转场可能在两次识别间发生，按钮消失后按实际战斗画面接续。
+                screen = self._wait_battle_entry()
             empty = 0
-            # 上限 toast 探测：探查被拒时战斗不会开启，需立即识别避免死等 BattleTime
-            if self._cap_hit('契灵', '探查阶段'):
-                return True
-            if self.trigger_count == 1:
-                self.Lock_team(self.LOCK_BOX)   # 上锁直进最稳
-                self.log_info("首战自动检测")
-                self.change_auto()
-            else:
-                self.click_green()
+            if screen == 'stopped':
+                return self._stamina_quit("契灵探查")
+            if screen == 'error':
+                return False
+            self._battle_controls(screen)
             res = self.Find_finish(self.BattleTime)
+            if res == 3:
+                if self._stamina_recent():
+                    return self._stamina_quit("契灵探查")
+                self.log_warning("未确认探查结算，停止任务")
+                return False
             self.trigger_count += 1
+            self.count += 1
             if res == 2:
-                self.log_warning("探查战斗失败，重试一次")
+                self.log_warning("探查战败，已计入挑战次数")
                 if not retried:
                     retried = True
                     continue
                 self.snapshot("契灵-探查战败")
                 return False
             retried = False
-            if res == 3:
-                self.log_warning("探查战斗超时，跳过本场")
-            self.count += 1
             self._grind_rest("契灵探查")
             if refill:
                 return True
@@ -459,13 +526,11 @@ class BondlingTask(BaseBattleTask):
     # ---------- 结契（捕捉） ----------
 
     def _run_catch_mode(self):
-        """低/中/高盘子模式：探查首页点球槽进结契 → 自动配结契设置/术印联结/队伍预设 → 捕捉循环。
-        注意：盘子余量与抓捕剩余(x/99)只在结契页显示（探查首页顶部同位置是探查券计数），
-        因此在探查首页不读 _plate_left，进结契页后在 _run_catch 内检查；
-        点不进球槽（台上没球）时按配置转探查补球或鸣契石召唤。
-        探查零推进（次数/时限耗尽）时有出口不会空转；入口不拿「探查按钮」当门检（5 球满时它本就不在）。"""
+        """选择目标球槽。空槽按配置结束、召唤或完成一场探查后再检查。"""
         first = True
         while True:
+            if self._stamina_recent():
+                return self._stamina_quit("契灵结契")
             if self._time_up():
                 self.log_info("时间将尽，结契收尾")
                 return True
@@ -492,39 +557,12 @@ class BondlingTask(BaseBattleTask):
             if slot_res != 'catch':
                 self.snapshot("契灵-点不进球槽")
                 return False
-            # slot_res=='catch' 的唯一来源是 _click_ball_slot 双信号轮询刚在 FIRE_BOX 读到
-            # 「挑战/开战」（102/44 实证同框文案），结契页已就地确认，不再重复等一次同信号
-            # 一进结契页 fast-path：盘子为 0 且不可自动购买（未开开关或已无 + 号上限）→ 直接提前结束；
-            # 开了购盘开关且可买 → 先买 1 个再配设置：结契设置选盘子要求余量 > 0，
-            # 0 个会被「式盘不足」toast 拒选（见 _select_default_plate）
-            plate = self._plate_left()
-            if plate == 0 and not self._can_buy_plate():
-                self.log_warning(f"{self.config['Bondling Mode']}盘子已用完且不可自动购买（未开启或已达上限），提前结束结契")
-                return True
-            if plate == 0 and not self._try_buy_plate():
-                self.log_warning(f"{self.config['Bondling Mode']}盘子为 0 且自动购买失败，提前结束结契")
-                return True
-            # 结契设置配置失败（按钮/面板/选盘任一步）→ 失败收尾，不允许按旧配置硬打
-            if not self._apply_catch_settings():
-                return False
-            self._apply_spell_link()
-            group_name = str(self.config.get("Group Name") or "").strip()
-            if team_name := self._preset_swap_team():
-                # 结契页「队伍预设」出战会同时替换御魂和队伍；应用失败按失败收尾，
-                # 不允许按当前阵容硬打（未开开关/未填名=不换队直接打）
-                team_key = (group_name, team_name)
-                if self._bondling_team_ready != team_key:
-                    if not self._switch_bondling_preset(team_name, group_name=group_name):
-                        self.log_warning(f"结契页「队伍预设」换队失败（找不到「{team_name}」或面板未响应），结束结契")
-                        return False
-                    self._bondling_team_ready = team_key
-                    self._explore_team_ready = None
             res = self._run_catch()
             if res != 'next':
                 return res == 'done'
             if self._daily_capped('契灵'):
                 return True
-            first = True  # 捕获后回到探查页，允许重新导航一次。
+            first = True
 
     def _summon_mode(self):
         mode = self.config.get("Summon Mode", "探查")
@@ -584,7 +622,7 @@ class BondlingTask(BaseBattleTask):
           严禁带着旧盘子静默开打。"""
         pos = self.SETTINGS_PLATE_POS.get(mode)
         if pos is None:
-            return True
+            return False
         if self._is_circle_checked(pos):
             return True
         self.click_relative(*pos, after_sleep=0.6)
@@ -605,10 +643,11 @@ class BondlingTask(BaseBattleTask):
         5) 优先连接羁绊式神按 Priority Bond 选「是/否」；
         6) 点「确定」保存关闭。
         配置失败返回 False（调用方结束结契，不带着未配置/旧盘子的状态硬打）；成功或无需配置返回 True。"""
-        if getattr(self, '_catch_settings_applied', False):
-            return True
         mode = self.config.get("Bondling Mode", "低级盘子")
         if mode not in self.SETTINGS_PLATE_POS:
+            self.log_warning(f"无法选择式盘档位 {mode!r}")
+            return False
+        if getattr(self, '_catch_settings_applied', False):
             return True
         if not self.wait_click_ocr(match=re.compile('结契设置'),
                                    box=self.box_of_screen(*self.SETTINGS_BTN_BOX),
@@ -620,34 +659,45 @@ class BondlingTask(BaseBattleTask):
                              raise_if_not_found=False, time_out=3):
             self.log_warning("「结契设置」面板未打开，配置中止")
             return False
-        # 1) 结契极简模式：按 Minimal Mode 开关对齐
         want_minimal = bool(self.config.get("Minimal Mode", True))
-        cur_minimal = self._is_toggle_on(self.SETTINGS_MINIMAL_TRACK)
-        if cur_minimal is not None and cur_minimal != want_minimal:
-            self.click_relative(*self.SETTINGS_MINIMAL_POS, after_sleep=0.4)
-        # 2) 自动结契：未开启则强制点开
-        cur_auto = self._is_toggle_on(self.SETTINGS_AUTO_TRACK)
-        if cur_auto is False:
-            self.click_relative(*self.SETTINGS_AUTO_POS, after_sleep=0.4)
-            self.log_info("检测到「自动结契」未开启，已自动开启")
-        # 3) 选默认式盘（点右上角圆圈；不足弹 toast 拒选必须复核，失败留证收尾）
+        for track, pos, wanted in ((self.SETTINGS_MINIMAL_TRACK, self.SETTINGS_MINIMAL_POS, want_minimal),
+                                   (self.SETTINGS_AUTO_TRACK, self.SETTINGS_AUTO_POS, True)):
+            current = self._is_toggle_on(track)
+            if current is None:
+                self.snapshot("契灵-结契开关状态不明")
+                return False
+            if current != wanted:
+                self.click_relative(*pos, after_sleep=0.4)
         if not self._select_default_plate(mode):
             self.snapshot(f"契灵-{mode}在结契设置中选不中（式盘不足或未响应）")
             return False
-        # 4) 连续使用式盘：万象式盘(高级盘子)必定成功，无此单选，跳过不点
         want_cont = bool(self.config.get("Continuous Catch", False))
-        if mode != "高级盘子":
-            cont_pos = self.SETTINGS_CONT_YES if want_cont else self.SETTINGS_CONT_NO
-            self.click_relative(cont_pos[0], cont_pos[1], after_sleep=0.4)
-        # 5) 优先连接羁绊式神（三种盘子均有）
         want_bond = bool(self.config.get("Priority Bond", False))
-        bond_pos = self.SETTINGS_BOND_YES if want_bond else self.SETTINGS_BOND_NO
-        self.click_relative(bond_pos[0], bond_pos[1], after_sleep=0.4)
-        # 6) 确定保存
+        circles = [self.SETTINGS_BOND_YES if want_bond else self.SETTINGS_BOND_NO]
+        if mode != "高级盘子":
+            circles.append(self.SETTINGS_CONT_YES if want_cont else self.SETTINGS_CONT_NO)
+        for pos in circles:
+            if not self._is_circle_checked(pos):
+                self.click_relative(*pos, after_sleep=0.4)
+
+        def settings_match():
+            return (self._is_toggle_on(self.SETTINGS_MINIMAL_TRACK) == want_minimal
+                    and self._is_toggle_on(self.SETTINGS_AUTO_TRACK)
+                    and self._is_circle_checked(self.SETTINGS_PLATE_POS[mode])
+                    and all(self._is_circle_checked(pos) for pos in circles))
+
+        if not self.wait_until(settings_match, time_out=2, settle_time=0):
+            self.snapshot("契灵-结契设置未生效")
+            return False
         if not self.wait_click_ocr(match=re.compile('^确定$'),
                                    box=self.box_of_screen(*self.SETTINGS_OK_BOX),
                                    raise_if_not_found=False, time_out=3, after_sleep=0.8):
             self.log_warning("「结契设置」未找到确定按钮")
+            return False
+        if (not self._ensure_catch_ui()
+                or self.ocr(match=re.compile('结契极简模式|选择默认结契式盘'),
+                            box=self.box_of_screen(0.30, 0.15, 0.70, 0.42))):
+            self.snapshot("契灵-结契设置未关闭")
             return False
         self._catch_settings_applied = True
         cont_txt = "无须" if mode == "高级盘子" else ("是" if want_cont else "否")
@@ -662,33 +712,40 @@ class BondlingTask(BaseBattleTask):
             return True
         target = str(self.config.get("Spell Link") or "不切换").strip()
         pos = self.SPELL_LINK_POS.get(target)
-        if not pos:
+        if target == '不切换':
             self._spell_link_applied = True
             return True
+        if not pos:
+            self.log_warning(f"未知术印联结目标「{target}」")
+            return False
         if not self.wait_click_ocr(match=re.compile('术印联结'),
                                    box=self.box_of_screen(*self.SPELL_LINK_BTN_BOX),
                                    raise_if_not_found=False, time_out=3, after_sleep=0.8):
-            self.log_warning("未找到「术印联结」按钮，跳过切换")
+            self.log_warning("未找到「术印联结」按钮")
             return False
-        if not self.wait_ocr(match=re.compile('术印联结|选择一位阴阳师'),
-                             box=self.box_of_screen(0.25, 0.10, 0.75, 0.35),
+        panel = self.box_of_screen(*self.SPELL_PANEL_BOX)
+        if not self.wait_ocr(match=self.SPELL_PANEL_RE, box=panel,
                              raise_if_not_found=False, time_out=3):
-            self.log_warning("「术印联结」面板未打开，跳过切换")
+            self.log_warning("「术印联结」面板未打开")
             return False
         tx, ty = pos
         local_box = self.box_of_screen(max(0.0, tx - 0.08), max(0.0, ty - 0.14),
                                        min(1.0, tx + 0.08), min(1.0, ty + 0.14))
-        if self.wait_ocr(match=re.compile('已选|再次点击|取消选择'),
-                         box=local_box, raise_if_not_found=False, time_out=0.6):
-            self.log_info(f"术印联结已是「{target}」，不重复点击（防取消）")
-        else:
+        selected = re.compile('已选|再次点击|取消选择')
+        if not self.wait_ocr(match=selected, box=local_box, raise_if_not_found=False, time_out=0.6):
             self.click_relative(tx, ty, after_sleep=0.6)
-            self.log_info(f"已切换术印联结：{target}")
+            if not self.wait_ocr(match=selected, box=local_box, raise_if_not_found=False, time_out=2):
+                self.snapshot(f"契灵-术印联结未选中{target}")
+                return False
         # 点右上角关闭叉收起面板（模板优先，避开左上角误点神乐）
         if not self.wait_click_feature('Bondling_SpellLink_Close', threshold=0.75,
                                        box=self.box_of_screen(0.88, 0.04, 0.96, 0.16),
                                        raise_if_not_found=False, time_out=1.5, after_sleep=0.6):
             self.click_rect_random((0.910, 0.085, 0.928, 0.105), after_sleep=0.6)
+        if not self._ensure_catch_ui() or self.ocr(match=self.SPELL_PANEL_RE, box=panel):
+            self.snapshot("契灵-术印联结未关闭")
+            return False
+        self.log_info(f"术印联结已选中「{target}」")
         self._spell_link_applied = True
         return True
 
@@ -703,15 +760,46 @@ class BondlingTask(BaseBattleTask):
             go_box=self._PRESET_GO_BOX, confirm_box=self._PRESET_CONFIRM_BOX)
 
     def _stone_screen(self):
-        # 购买和奖励弹窗叠在鸣契页上，底下的标题、按钮仍可能被 OCR 读到。
-        for screen, text, rect in (
-                ('reward', '获得奖励', self.REWARD_SCROLL_BOX),
-                ('shop', '鸣契石', self.STONE_SHOP_TITLE),
-                ('summon', '请选择鸣契的契灵数量', self.SUMMON_TITLE_BOX),
-                ('catch', re.compile('^(挑战|开战)$'), self.FIRE_BOX),
-                ('search', '地域', self.AREA_BTN_BOX)):
-            if self.ocr(match=text, box=self.box_of_screen(*rect)):
-                return screen
+        """同帧读取前景标题，奖励、购买和设置层优先于下方页面。"""
+        frame = self.frame
+        if frame is None:
+            return None
+        panels = self.ocr(box=self.box_of_screen(*self.PANEL_TITLE_BOX), frame=frame)
+        names = {hit.name.strip() for hit in panels}
+        if '获得奖励' in names:
+            return 'reward'
+        titles = {hit.name.strip() for hit in panels
+                  if self.STONE_SHOP_TITLE[1] <= (hit.y + hit.height / 2) / self.height <= self.STONE_SHOP_TITLE[3]}
+        if '鸣契石' in titles:
+            return 'shop'
+        if titles.intersection(self.PLATE_ITEM_NAMES.values()):
+            return 'plate_shop'
+        if any(re.search(self.STONE_REMAINING, text) for text in names):
+            return 'unknown_shop'
+        if '请选择鸣契的契灵数量' in names:
+            return 'summon'
+        if names.intersection(('结契设置', '结契极简模式', '自动结契', '选择默认结契式盘')):
+            return 'settings'
+        if any(self.SPELL_PANEL_RE.search(text) for text in names):
+            return 'spell_link'
+        if '默认分组' in names:
+            return 'preset'
+
+        pages = self.ocr(box=self.box_of_screen(*self.PAGE_TITLE_BOX), frame=frame)
+        titles = {hit.name.strip(' ！!') for hit in pages}
+        if '地域' in titles and self.ocr(match='逢魔之原', box=self.box_of_screen(*self.AREA_BOXES['逢魔之原']), frame=frame):
+            return 'area'
+        if not titles.intersection(('契灵之境', '契灵结契')):
+            return None
+        actions = {hit.name.strip() for hit in self.ocr(box=self.box_of_screen(*self.PANEL_ACTION_BOX), frame=frame)}
+        if '出战' in actions:
+            return 'preset'
+        if actions.intersection(('继续挑战', '确认', '确定')):
+            return 'confirm'
+        if '契灵结契' in titles and self.ocr(match=re.compile('^(挑战|开战)$'), box=self.box_of_screen(*self.FIRE_BOX), frame=frame):
+            return 'catch'
+        if '契灵之境' in titles and self.ocr(match=re.compile('^地域$'), box=self.box_of_screen(*self.AREA_BTN_BOX), frame=frame):
+            return 'search'
         return None
 
     def _wait_stone_screen(self, *screens):
@@ -734,7 +822,14 @@ class BondlingTask(BaseBattleTask):
         self.click_rect_random(self.SUMMON_CLOSE_BOX, after_sleep=0.4)
         return 'empty' if self._wait_stone_screen('search') else 'error'
 
+    def _target_matches(self):
+        hits = self.ocr(box=self.box_of_screen(*self.TARGET_NAME_BOX))
+        name = ''.join(''.join(hit.name.split()) for hit in hits)
+        return bool(name) and name == self.config.get('Bondling Class')
+
     def _click_one_summon(self):
+        if self._stone_screen() != 'summon' or not self._target_matches():
+            return False
         button = self.ocr(match=re.compile(r'^1\s*鸣契$'), box=self.box_of_screen(*self.SUMMON_BTN_BOX))
         if button:
             self.click_box(button[0], after_sleep=0.4)
@@ -804,6 +899,9 @@ class BondlingTask(BaseBattleTask):
             self.log_info(f"契忆剩余 {funds}，购买一颗鸣契石需要 30")
             return 'empty' if self._close_stone_shop() else 'error'
 
+        if self._stone_screen() != 'shop' or not self._target_matches():
+            self.log_warning("鸣契石购买页无法核对目标契灵，结束结契")
+            return 'error'
         self.click_box(prices[0], after_sleep=0.3)
 
         def purchase_state():
@@ -847,6 +945,9 @@ class BondlingTask(BaseBattleTask):
         rect = (x - 0.03, y - 0.03, x + 0.03, y + 0.03)
         self.click_rect_random(rect, after_sleep=0.8)
         screen = self._wait_stone_screen('catch', 'summon')
+        if screen and not self._target_matches():
+            self.log_warning(f"未能核对契灵「{cls}」的名牌，结束结契")
+            return 'error'
         if screen != 'summon':
             return 'catch' if screen == 'catch' else 'error'
         if self._summon_mode() not in ('鸣契石召唤', '优先召唤再探查'):
@@ -868,118 +969,137 @@ class BondlingTask(BaseBattleTask):
         if screen == 'search':
             self.click_rect_random(rect, after_sleep=0.8)
             screen = self._wait_stone_screen('catch')
-        if screen == 'catch':
+        if screen == 'catch' and self._target_matches():
             self.log_info(f"已召唤「{cls}」，进入结契页")
             return 'catch'
         return 'error'
 
-    def _can_buy_plate(self):
-        """判断当前盘子是否「开启了自动购买且顶部仍有 + 按钮可买」（已达购买上限时无 + 号）。"""
-        mode = self.config.get("Bondling Mode", "低级盘子")
-        cfg_key = self.BUY_PLATE_KEY.get(mode)
-        plus_box = self.PLATE_PLUS_BOXES.get(mode)
-        if not cfg_key or not plus_box or not self.config.get(cfg_key, False):
-            return False
-        return bool(self.find_feature('Bondling_Plate_Plus',
-                                      box=self.box_of_screen(*plus_box), threshold=0.8))
-
     def _try_buy_plate(self):
-        """当前模式对应的独立购盘开关开启时，点顶部 + 购买 1 个式盘：
-        - 没弹出购买框 = 已达购买上限无 + 号 → 返回 False；
-        - 点购买后出现「获得奖励」= 购买成功 → 点左上空白关奖励卷轴 + 关购买框 → 复核余量 → 返回 True；
-        - 出现「契忆不足」或未见奖励 = 失败 → 点左上空白关购买框 → 返回 False。"""
-        mode = self.config.get("Bondling Mode", "低级盘子")
+        """所选式盘为 0 时再确认库存并购买一个。返回 bought、exhausted 或 error。"""
+        mode = self.config.get("Bondling Mode")
         cfg_key = self.BUY_PLATE_KEY.get(mode)
-        plus_pos = self.PLATE_PLUS_POS.get(mode)
-        if not cfg_key or not plus_pos or not self.config.get(cfg_key, False):
+        if not cfg_key:
+            return 'error'
+        if self.config.get(cfg_key) is not True:
+            return 'exhausted'
+        if not self.wait_until(lambda: self._plate_left() == 0 and self._target_matches(), time_out=2, settle_time=0):
+            self.log_warning("未确认目标契灵的所选式盘余量为零，结束结契")
+            return 'error'
+        plus = self.find_one('Bondling_Plate_Plus', box=self.box_of_screen(*self.PLATE_PLUS_BOXES[mode]), threshold=0.8)
+        if not plus:
+            self.log_info(f"{mode}余量为 0，当前没有购买入口")
+            return 'exhausted'
+        self.click_box(plus, after_sleep=0.4)
+        item = self.PLATE_ITEM_NAMES[mode]
+        if (not self._wait_stone_screen('plate_shop')
+                or not self.ocr(match=item, box=self.box_of_screen(*self.STONE_SHOP_TITLE))):
+            self.log_warning(f"未确认「{item}」购买页，结束结契")
+            return 'error'
+        remaining = self._stone_field(self.STONE_SHOP_LEFT, self.STONE_REMAINING)
+        def close_shop():
+            self.click_rect_random(self.REWARD_SCROLL_TAP_RECT, after_sleep=0.4)
+            return self._wait_stone_screen('catch') and self._target_matches()
+
+        if remaining == 0:
+            self.log_info(f"「{item}」购买名额已用完")
+            return 'exhausted' if close_shop() else 'error'
+        quantity = self._stone_field(self.STONE_SHOP_QUANTITY, r'([0-9]+)')
+        prices = self.ocr(match=re.compile(r'^[1-9][0-9]*$'), box=self.box_of_screen(*self.PLATE_SHOP_PRICE))
+        if remaining is None or quantity != 1 or len(prices) != 1:
+            self.log_warning(f"未确认「{item}」可购买一个及其价格，结束结契")
+            return 'error'
+        self.click_box(prices[0], after_sleep=0.3)
+
+        def result():
+            if self._stone_screen() == 'reward':
+                return 'reward'
+            if self.ocr(match='契忆不足', box=self.box_of_screen(*self.STONE_SHOP_NOTICE)):
+                return 'exhausted'
+            return None
+
+        state = self.wait_until(result, time_out=4, settle_time=0)
+        if state == 'exhausted':
+            return 'exhausted' if close_shop() else 'error'
+        if state != 'reward' or self.dismiss_reward_scroll() is not True:
+            self.log_warning(f"未确认「{item}」购买并关闭奖励页，结束结契")
+            return 'error'
+        screen = self._wait_stone_screen('plate_shop', 'catch')
+        if screen == 'plate_shop':
+            screen = 'catch' if close_shop() else None
+        if screen != 'catch' or not self._target_matches() or self._plate_left() != 1:
+            self.log_warning(f"购买后未核实「{item}」库存从 0 增至 1，结束结契")
+            return 'error'
+        self.log_info(f"已购买 1 个「{item}」")
+        return 'bought'
+
+    def _prepare_catch(self):
+        if not self._apply_catch_settings() or not self._apply_spell_link():
             return False
-        self.click_relative(plus_pos[0], plus_pos[1], after_sleep=0.8)
-        if not self.wait_ocr(match=re.compile('百物式盘|千咒式盘|万象式盘|剩余'),
-                             box=self.box_of_screen(0.40, 0.14, 0.60, 0.32),
-                             raise_if_not_found=False, time_out=2):
-            self.log_warning(f"{mode}没有购买弹窗（可能已达购买上限无 + 号）")
-            return False
-        # 默认数量为 1，直接点底部购买按钮
-        self.click_rect_random((0.44, 0.76, 0.56, 0.84), after_sleep=0.8)
-        if self.dismiss_reward_scroll(time_out=2.5) is not None:
-            # 「获得奖励」卷轴已点左上空白关掉（基类单源）；再点一次关闭购买框回结契页
-            self.click_rect_random((0.15, 0.18, 0.25, 0.28), after_sleep=0.6)
-            after = self._plate_left()
-            if after == 0:
-                self.log_warning(f"购买{mode}后复核余量仍为 0，结束结契")
+        group = str(self.config.get("Group Name") or "").strip()
+        team = self._preset_swap_team()
+        if team and self._bondling_team_ready != (group, team):
+            if not self._switch_bondling_preset(team, group_name=group):
+                self.log_warning(f"无法应用结契队伍「{team}」，结束任务")
                 return False
-            self.log_info(f"已自动购买 1 个{mode}（当前余量：{after if after is not None else '未知'}）")
+            self._bondling_team_ready = (group, team)
+            self._explore_team_ready = None
+        return True
+
+    def _confirm_low_plates(self):
+        box = self.box_of_screen(0.50, 0.55, 0.68, 0.67)
+        if self._plate_few_popup_handled or not self.wait_ocr(
+                match='继续挑战', box=box, raise_if_not_found=False, time_out=0.8):
             return True
-        # 契忆不足或购买失败：点左上空白主动关闭购买弹窗回结契页
-        self.click_rect_random((0.15, 0.18, 0.25, 0.28), after_sleep=0.6)
-        self.log_warning(f"购买{mode}失败（契忆不足或已达上限），已返回结契页")
-        return False
+        checked = self.wait_click_ocr(match='今日不再提示', box=self.box_of_screen(0.40, 0.46, 0.62, 0.55),
+                                      raise_if_not_found=False, time_out=1, after_sleep=0.3)
+        if not self.wait_click_ocr(match='继续挑战', box=box, raise_if_not_found=False,
+                                   time_out=2, after_sleep=0.4):
+            self.log_warning("少盘提示未能确认继续挑战，结束任务")
+            return False
+        self._plate_few_popup_handled = bool(checked)
+        return True
 
     def _run_catch(self):
-        """结契循环：失败→点「放弃结契」→同一只 boss 再挑战；成功→球被消耗，返回 'next' 回探查换下一球；
-        盘子/抓捕剩余用完或次数/时限/上限到达返回 'done' 正常结束整个结契任务；异常返回 'error'。"""
+        """结契后按前台落点继续。回到首页时交给上层重新选择目标槽位。"""
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
-            # 页面判别单帧合一：结契「挑战/开战」与探查「探查」是右下同一按钮区的两种文案
-            # （SEARCH_BTN_BOX (0.86,0.76,0.99,0.96) 完整落在 FIRE_BOX (0.85,0.74,1.0,0.97) 内，
-            # 102/44 实证两页文案零交叉，_click_ball_slot 双信号同构先例），一次合并 OCR 同帧区分。
-            # 捕获成功后游戏回探查首页，旧结构先烧满 _ensure_catch_ui 的 4s 超时才落到
-            # _ensure_search_ui——每球固定多等 ~3.5s（5-20 球/任务），现 ~0.3s 内落分支；
-            # 同帧既读到「挑战/开战」又读到「探查」时按结契页处理（与旧 ensure 只认「挑战|开战」一致）
-            in_catch = None  # True=结契页 / False=探查页 / None=两页皆未确认（走原恢复链）
-            deadline = time.time() + 4
-            while time.time() < deadline:
-                frame = self.executor.next_frame()
-                if frame is None:
-                    break
-                hits = self.ocr(match=re.compile('挑战|开战|探查'),
-                                box=self.box_of_screen(*self.FIRE_BOX), frame=frame)
-                if hits:
-                    texts = ''.join(b.name for b in hits)
-                    # 「挑战/开战」优先：同帧混杂时按结契页处理（与旧 ensure 只认「挑战|开战」一致）
-                    in_catch = '挑战' in texts or '开战' in texts
-                    break
-                self.sleep(0.3)
-            if not in_catch:
-                # 探查页在=正常换球收口；两页皆未确认（页面过渡/抓帧异常）沿用原恢复链
-                #（原 ensure 失败分支：_ensure_search_ui 成功→'next'，失败→留证报错）
-                if in_catch is False or self._ensure_search_ui():
-                    self.log_info("已回到探查界面，本轮结契结束")
-                    return 'next'
-                self.snapshot("契灵-结契界面丢失")
+            if self._stamina_recent():
+                self._stamina_quit("契灵结契")
+                return 'done'
+            screen = self._wait_stone_screen('catch', 'search')
+            if screen == 'search':
+                return 'next'
+            if screen != 'catch' or not self._target_matches():
+                self.log_warning("未确认目标契灵详情，结束结契", screenshot=True)
                 return 'error'
             plate = self._plate_left()
-            if plate == 0 and (not self._can_buy_plate() or not self._try_buy_plate()):
-                self.log_warning("盘子用完，结契结束")
-                return 'done'
-            if not self.wait_click_ocr(match=re.compile('挑战|开战'),
-                                       box=self.box_of_screen(*self.FIRE_BOX),
-                                       raise_if_not_found=False, time_out=4, after_sleep=1):
+            if plate is None:
+                self.log_warning("未读到目标式盘库存，结束结契", screenshot=True)
+                return 'error'
+            if plate == 0:
+                purchase = self._try_buy_plate()
+                if purchase != 'bought':
+                    return 'done' if purchase == 'exhausted' else 'error'
+            if not self._prepare_catch():
+                return 'error'
+            if not self._ensure_catch_ui() or not self._target_matches():
+                self.log_warning("挑战前未确认目标契灵详情", screenshot=True)
+                return 'error'
+            self.Lock_team(self.LOCK_BOX)
+            if not self.wait_click_ocr(match=re.compile('^(挑战|开战)$'), box=self.box_of_screen(*self.FIRE_BOX),
+                                       raise_if_not_found=False, time_out=3, after_sleep=0.4):
                 self.snapshot("契灵-找不到挑战按钮")
                 return 'error'
-            # 式盘较少(<10)时点挑战会弹「所需式盘较少，是否继续挑战?」→ OCR 勾今日不再提示 + 点继续挑战；
-            # 勾选后当日不再弹（游戏持久语义），两步点击全中才设门闸跳过后续轮次的 0.8s 探针，
-            # 未全中不设门闸，下轮继续探测兜底
-            if not getattr(self, '_plate_few_popup_handled', False):
-                if self.wait_ocr(match=re.compile('继续挑战'),
-                                 box=self.box_of_screen(0.50, 0.55, 0.68, 0.67),
-                                 raise_if_not_found=False, time_out=0.8):
-                    ok_check = self.wait_click_ocr(match=re.compile('今日不再提示'),
-                                                   box=self.box_of_screen(0.40, 0.46, 0.62, 0.55),
-                                                   raise_if_not_found=False, time_out=1, after_sleep=0.3)
-                    ok_go = self.wait_click_ocr(match=re.compile('继续挑战'),
-                                                box=self.box_of_screen(0.50, 0.55, 0.68, 0.67),
-                                                raise_if_not_found=False, time_out=2, after_sleep=1)
-                    if ok_check and ok_go:
-                        self._plate_few_popup_handled = True
-                    self.log_info("检测到式盘较少提示弹窗，已勾选今日不再提示并继续挑战")
+            if not self._confirm_low_plates():
+                return 'error'
             if self._cap_hit('契灵', '结契阶段'):
                 return 'done'
-            if self.trigger_count == 1:
-                self.Lock_team(self.LOCK_BOX)   # 上锁直进
-                self.log_info("首战自动检测")
-                self.change_auto()
-            else:
-                self.click_green()
+            screen = self._wait_battle_entry(capture=True)
+            if screen == 'stopped':
+                self._stamina_quit("契灵结契")
+                return 'done'
+            if screen == 'error':
+                return 'error'
+            self._battle_controls(screen)
             self._plate_exhausted = False
             win = self._catch_battle_wait()
             if win is None:
@@ -987,13 +1107,15 @@ class BondlingTask(BaseBattleTask):
             played = self.count
             self.trigger_count += 1
             self.count += 1
-            if getattr(self, '_plate_exhausted', False):
-                self.log_warning("战斗内检测到式盘不足已退出，结束结契")
+            if self._plate_exhausted:
+                self.log_warning("战斗内缺少可用式盘，已退出结契")
                 return 'done'
-            if win:
+            if win == 'settled':
+                self.log_info(f"已领取第 {played} 场奖励，未识别捕获结果")
+            elif win:
                 self.log_info(f"捕获成功（第 {played} 场）")
             else:
-                self.log_warning(f"捕获失败（第 {played} 场）——拿挑战奖励后重刷同一只")
+                self.log_info(f"本场未捕获契灵（第 {played} 场）")
             self._grind_rest("契灵结契")
         return 'done'
 
@@ -1003,7 +1125,6 @@ class BondlingTask(BaseBattleTask):
             self.log_warning("未找到退出结契的确认按钮，任务停止")
             self.snapshot("契灵-未确认退出结契")
             return False
-        self._plate_exhausted = exhausted
         # 确认后弹出失败结算页，点空白退出回到结契页
         for _ in range(3):
             if not (self.find_one('Battle_Failure', threshold=0.85, box=self.B('Battle_Failure'))
@@ -1012,40 +1133,75 @@ class BondlingTask(BaseBattleTask):
                                      raise_if_not_found=False, time_out=1.5)):
                 break
             self.click_rect_random((0.10, 0.15, 0.22, 0.28), after_sleep=0.6)
+        if not self._finish_catch_screens():
+            return False
+        self._plate_exhausted = exhausted
         return True
 
+    def _finish_catch_screens(self):
+        if not self._dismiss_continue_screens(max_rounds=3, probe_time_out=2.5, what="奖励碗"):
+            return False
+        screen = self._wait_stone_screen('reward', 'catch', 'search')
+        if screen == 'reward' and self.dismiss_reward_scroll() is not False:
+            screen = self._wait_stone_screen('catch', 'search')
+        if (screen in ('catch', 'search')
+                and not self.ocr(match=self.CAP_OVERLAY_RE, box=self.box_of_screen(*self.CAP_RESULT_BOX))
+                and not self.find_one('Battle_Failure', threshold=0.9, box=self.B('Battle_Failure'))
+                and not self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success'))):
+            return True
+        self.snapshot("契灵-结算界面未关闭")
+        return False
+
     def _catch_battle_wait(self):
-        """等待结契结果。捕获成功返回 True，失败或已退出返回 False，无法确认退出返回 None。"""
+        """胜负返回布尔值。仅见奖励时返回 settled；不能确认结算或退出时返回 None。"""
         result_box = self.box_of_screen(*self.CAP_RESULT_BOX)
         win = False
         cap_again = bool(self.config.get("Continuous Catch", False))
-        again_left = 10
+        retried_step = 0
+        retry_visible = False
+        exited = False
         plate_box = self.box_of_screen(*self.MANUAL_PLATE_BOX)
         plate_since = None
         plate_misses = None  # 首次出现前不计漏检。出现后连续消失两帧，本场停止查选盘。
 
         def check():
-            nonlocal win, again_left, plate_since, plate_misses
+            nonlocal win, retried_step, retry_visible, plate_since, plate_misses, exited
             # 单帧探测：内层等待会把外层 wait_until 的 0.2s 节流击穿到 ~83% 满速占空比
             hits = self.ocr(match=self.CAP_RESULT_RE, box=result_box)
-            text = ''.join(b.name for b in (hits or []))
-            if any(k in text for k in ('结契成功', '捕获成功', '升至10级解锁', '升至20级解锁', '联结成功')):
+            labels = [box.name.strip() for box in (hits or [])]
+            text = ''.join(labels)
+            if any(key in text for key in ('选择默认结契式盘', '连续使用式盘', '优先连接羁绊式神')):
+                self.snapshot("契灵-战斗中仍在结契设置")
+                win = None
+                return True
+            retry_visible = '再次结契' in labels
+            if (any(self.CAP_WIN_TITLE.fullmatch(label) for label in labels)
+                    or {'升至10级解锁', '升至20级解锁'}.issubset({''.join(s.split()) for s in labels})):
                 win = True
                 self.click_rect_random((0.05, 0.15, 0.15, 0.28))   # 点左上空白关展示页
                 return True
-            if '再次结契' in text and cap_again and again_left > 0:
-                plate_since = None
-                plate_misses = None
-                again_left -= 1
-                self.click_rect_random((0.53, 0.83, 0.70, 0.91))   # 「再次结契」按钮
-                self.log_info(f"再次结契（剩余 {again_left} 次）")
-                return False
-            if '放弃' in text:
+            if retry_visible and cap_again:
+                # 失败页渲染和退场都有延迟，同一个已用次数只点一次。
+                progress = self.CAP_PROGRESS.search(text)
+                if not progress:
+                    return False
+                used, limit = map(int, progress.groups())
+                if not (1 <= used <= limit <= 10):
+                    return False
+                if used < limit:
+                    if used > retried_step:
+                        retried_step = used
+                        plate_since = plate_misses = None
+                        self.click_rect_random((0.53, 0.83, 0.70, 0.91))
+                        self.log_info(f"再次结契（已用 {used}/{limit} 次）")
+                    return False
+            if any(label in ('放弃', '放弃结契') for label in labels):
                 win = False
                 self.click_rect_random((0.30, 0.83, 0.48, 0.91))   # 「放弃结契」按钮
                 return True
             if '式盘不足' in text:
-                win = False if self._exit_no_plate() else None
+                exited = self._exit_no_plate()
+                win = False if exited else None
                 return True
             if self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success')):
                 win = True  # 通用胜利兜底同样置 win，避免把胜利当失败并跳过成功横幅清理
@@ -1055,7 +1211,9 @@ class BondlingTask(BaseBattleTask):
                 self.click_rect_random((0.1, 0.1, 0.9, 0.47))
                 win = False
                 return True
-            if self.dismiss_reward_scroll(tap_rect=(0.2, 0.2, 0.3, 0.3)) is not None:
+            reward = self.dismiss_reward_scroll(tap_rect=(0.2, 0.2, 0.3, 0.3))
+            if reward is not None:
+                win = 'settled' if reward else None
                 return True     # 禁点屏幕中心（会弹物品详情），点左上空白
             if '失败' in text:
                 plate_since = None  # 失败标题先于按钮出现，等下一帧的「再次结契」或「放弃」。
@@ -1068,7 +1226,8 @@ class BondlingTask(BaseBattleTask):
                         plate_since = now
                     elif now - plate_since >= 4:
                         self.log_warning("手动选盘画面已持续 4 秒，退出本场结契")
-                        win = False if self._exit_no_plate() else None
+                        exited = self._exit_no_plate()
+                        win = False if exited else None
                         return True
                 elif plate_misses is not None:
                     plate_since = None
@@ -1079,17 +1238,21 @@ class BondlingTask(BaseBattleTask):
                            raise_if_not_found=False, post_action=lambda: self.sleep(0.2)):
             if win is None:
                 return None
-            self._bump('win' if win else 'lose')
-            # 成功与失败收尾拆分，避免无效空等：
-            # - 成功：展示页已点 → 等「结契成功」横幅主动点掉 → 等奖励碗「点击屏幕继续」点掉
-            # - 失败：「放弃结契」已点 → 直接等奖励碗「点击屏幕继续」点掉（不再扫横幅）
-            if win:
-                if self.wait_ocr(match=re.compile('结契成功|捕获成功'), box=result_box,
+            if win is True:
+                if self.wait_ocr(match=self.CAP_WIN_TITLE, box=result_box,
                                  raise_if_not_found=False, time_out=3):
                     self.click_rect_random((0.72, 0.82, 0.88, 0.92), after_sleep=0.4)
-            # 奖励碗逐屏收尾走基类共享实现（首轮 2.5s 耐性探测，收不到即超时兜底）
-            self._dismiss_continue_screens(max_rounds=3, probe_time_out=2.5, what="奖励碗")
+            if not exited and not self._finish_catch_screens():
+                return None
+            if win != 'settled':
+                self._bump('win' if win else 'lose')
             return win
+        if retry_visible:
+            self.snapshot("契灵-再次结契进度未更新")
+            return None
+        if self._stone_screen():
+            self.snapshot("契灵-战斗超时且不在战场")
+            return None
         self.log_warning("结契战斗结束超时（可能无盘子卡在选盘界面，尝试左上角退出）")
         self._bump('timeout_fight')
         return False if self._exit_no_plate(exhausted=False) else None

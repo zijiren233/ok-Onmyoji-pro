@@ -18,14 +18,16 @@ class PlateWatchTest(unittest.TestCase):
         self.task = task = BondlingTask(SimpleNamespace(scene=None), None)
         self.ui = ui = FakePrimitives()
         self.probes = []
-        task.config = {'Continuous Catch': False, 'BattleTime': 30}
+        task.config = {**task.default_config, 'Continuous Catch': False, 'BattleTime': 30}
         task.box_of_screen, task.B = ui.box_of_screen, ui.B
         task.ocr, task.wait_ocr = ui.ocr, ui.wait_ocr
         task.click_rect_random = ui.click_rect_random
         task.log_info = task.log_warning = Mock()
         task._exit_no_plate = Mock(return_value=True)
         task._bump = Mock()
-        task._dismiss_continue_screens = Mock()
+        task._dismiss_continue_screens = Mock(return_value=True)
+        task._wait_stone_screen = Mock(return_value='catch')
+        task.snapshot = Mock()
 
     def replay(self, frames):
         def find_one(name, **_):
@@ -38,7 +40,7 @@ class PlateWatchTest(unittest.TestCase):
             nonlocal now, plate, event
             for frame in frames:
                 now, plate, event = frame
-                self.ui.texts = [(0.5, 0.5, event)]
+                self.ui.texts = [(0.5, 0.5, label) for label in event.split('|')]
                 if check():
                     return True
             self.fail('回放结束前应有结算或缺盘提示')
@@ -47,6 +49,15 @@ class PlateWatchTest(unittest.TestCase):
         self.task.find_one = find_one
         self.task.dismiss_reward_scroll = lambda **_: True if event == '获得奖励' else None
         self.task.wait_until = poll
+
+        def return_to_page(*_):
+            nonlocal event
+            self.ui.texts = []
+            event = ''
+            return 'catch'
+
+        self.task._wait_stone_screen.side_effect = (
+            return_to_page if self.task._wait_stone_screen.return_value == 'catch' else None)
         with patch('src.tasks.BondlingTask.time.monotonic', side_effect=lambda: now):
             return self.task._catch_battle_wait()
 
@@ -78,8 +89,9 @@ class PlateWatchTest(unittest.TestCase):
         self.task._exit_no_plate.assert_called_once_with()
 
     def test_result_and_reward_take_priority_over_the_plate(self):
-        for result, win in (('捕获成功', True), ('放弃结契', False), ('Battle_Success', True),
-                            ('Battle_Failure', False), ('获得奖励', False)):
+        for result, win in (('捕获成功', True), ('联结成功|升至10级解锁|升至20级解锁', True),
+                            ('升至10级解锁|升至20级解锁', True), ('放弃结契', False), ('Battle_Success', True),
+                            ('Battle_Failure', False), ('获得奖励', 'settled')):
             with self.subTest(result=result):
                 self.probes.clear()
                 self.assertEqual(self.replay([(0, True, ''), (4, True, result)]), win)
@@ -92,7 +104,7 @@ class PlateWatchTest(unittest.TestCase):
 
     def test_retry_breaks_the_plate_timer(self):
         self.task.config['Continuous Catch'] = True
-        self.assertTrue(self.replay([(0, True, ''), (4, True, '再次结契'), (5, True, ''),
+        self.assertTrue(self.replay([(0, True, ''), (4, True, '连续结契中：1/5次|再次结契'), (5, True, ''),
                                      (6, False, '捕获成功')]))
         self.assertEqual(self.probes, [0, 5])
         self.assertIn(('rel', (0.615, 0.87)), self.ui.clicks)
@@ -101,10 +113,54 @@ class PlateWatchTest(unittest.TestCase):
     def test_retry_rearms_after_two_misses_and_waits_for_the_buttons(self):
         self.task.config['Continuous Catch'] = True
         self.assertFalse(self.replay([(0, True, ''), (1, False, ''), (2, False, ''),
-                                      (3, True, '结契失败'), (4, True, '再次结契'),
+                                      (3, True, '结契失败'), (4, True, '连续结契中：1/10次|再次结契'),
                                       (5, True, ''), (9, True, '')]))
         self.assertEqual(self.probes, [0, 1, 2, 5, 9])
         self.task._exit_no_plate.assert_called_once_with()
+
+    def test_retry_deduplicates_progress_and_stops_at_the_dialog_limit(self):
+        self.task.config['Continuous Catch'] = True
+        button = '|放弃结契|再次结契'
+        self.assertFalse(self.replay([(0, False, '结契失败' + button),
+                                      (1, False, '连续结契中：3/5次' + button),
+                                      (2, False, '连续结契中：3/5次' + button),
+                                      (3, False, '连续结契中：4/5次' + button),
+                                      (4, False, '连续结契中：5/5次' + button)]))
+        self.assertEqual(self.ui.clicks, [('rel', (0.615, 0.87)), ('rel', (0.615, 0.87)),
+                                          ('rel', (0.39, 0.87))])
+
+    def test_result_cannot_be_counted_until_rewards_close(self):
+        self.task._dismiss_continue_screens.return_value = False
+        self.assertIsNone(self.replay([(0, False, '捕获成功')]))
+        self.task._bump.assert_not_called()
+        self.task._dismiss_continue_screens.return_value = True
+        self.task._wait_stone_screen.return_value = 'reward'
+        self.assertIsNone(self.replay([(1, False, '放弃结契')]))
+        self.task._bump.assert_not_called()
+
+    def test_failure_overlay_can_remain_above_catch_page(self):
+        self.ui.texts = [(0.5, 0.6, '再次结契'), (0.9, 0.85, '挑战')]
+        self.task.find_one = self.ui.find_one
+        self.assertFalse(self.task._finish_catch_screens())
+
+    def test_spell_link_requires_selection_on_the_target_and_panel_close(self):
+        task = self.task
+        task.config['Spell Link'] = '藤原道长'
+        task.wait_click_ocr = Mock(return_value=True)
+        task.wait_click_feature = Mock(return_value=True)
+        task._ensure_catch_ui = Mock(return_value=True)
+        self.ui.texts = [(0.5, 0.2, '选择一位阴阳师'), (0.11, 0.35, '取消选择')]
+        task.click_relative = Mock()
+        self.assertFalse(task._apply_spell_link())
+        task.click_relative.assert_called_once_with(*task.SPELL_LINK_POS['藤原道长'], after_sleep=0.6)
+        task.wait_click_feature.assert_not_called()
+        task.click_relative.reset_mock()
+        self.ui.texts.append((0.87, 0.35, '再次点击'))
+        self.assertFalse(task._apply_spell_link())
+        task.click_relative.assert_not_called()
+        task.wait_click_feature.side_effect = lambda *_, **__: self.ui.texts.clear() or True
+        self.assertTrue(task._apply_spell_link())
+        task.click_relative.assert_not_called()
 
     def test_shortage_exit_requires_confirmation_to_finish_the_task(self):
         task = self.task
@@ -112,8 +168,9 @@ class PlateWatchTest(unittest.TestCase):
         task.config.update({'Bondling Mode': '低级盘子', 'AttackNumber': 1})
         task._daily_capped = task._time_up = task._cap_hit = Mock(return_value=False)
         task.Bondling_page = task._goto_area = task._ensure_search_ui = Mock(return_value=True)
-        task._apply_catch_settings = Mock(return_value=True)
-        task._apply_spell_link = task.in_home_and_back = task.Lock_team = task.change_auto = Mock()
+        task._apply_catch_settings = task._apply_spell_link = task._target_matches = Mock(return_value=True)
+        task.in_home_and_back = task.Lock_team = task.change_auto = Mock()
+        task._wait_battle_entry = Mock(return_value='battle')
         task._preset_swap_team = Mock(return_value=None)
         task._click_ball_slot = Mock(return_value='catch')
         task._plate_left = Mock(return_value=2)
@@ -138,11 +195,18 @@ class PlateWatchTest(unittest.TestCase):
 
     def test_timeout_does_not_retry_when_exit_cannot_be_confirmed(self):
         self.task.wait_until = Mock(return_value=False)
+        self.task._stone_screen = Mock(return_value=None)
         self.task._exit_no_plate.return_value = False
         self.assertIsNone(self.task._catch_battle_wait())
         self.task._exit_no_plate.assert_called_once_with(exhausted=False)
         self.task._bump.assert_called_once_with('timeout_fight')
         self.task._dismiss_continue_screens.assert_not_called()
+
+    def test_timeout_on_a_menu_preserves_that_page(self):
+        self.task.wait_until = Mock(return_value=False)
+        self.task._stone_screen = Mock(return_value='settings')
+        self.assertIsNone(self.task._catch_battle_wait())
+        self.task._exit_no_plate.assert_not_called()
 
 
 @requires_ok
@@ -170,6 +234,48 @@ class PlateTemplateTest(unittest.TestCase):
 
 
 class BondlingPlateFrameTest(VisionFrameTest):
+    def test_settings_cannot_be_counted_as_wins_or_exits(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task(BondlingTask)
+        task.wait_until = lambda check, **_: check()
+        task._bump, task.snapshot, task.click_rect_random = Mock(), Mock(), Mock()
+        for frame in ('144a', '144b', '144c', '145'):
+            with self.subTest(frame=frame):
+                self.set_frame(frame)
+                self.assertIsNone(task._catch_battle_wait())
+                task.click_rect_random.assert_not_called()
+                task._bump.assert_not_called()
+
+    def test_settings_require_target_controls_and_the_foreground_catch_page(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task(BondlingTask)
+        self.replay_wait_ocr(task)
+        task.wait_until = lambda check, **_: check()
+        task.snapshot, task.click_relative = Mock(), Mock()
+        task._ensure_catch_ui = lambda: task._stone_screen() == 'catch'
+
+        def settings_click(match, box, **_):
+            if not task.ocr(match=match, box=box):
+                return False
+            if match.search('结契设置'):
+                self.set_frame('144a')
+            elif saves_close:
+                self.set_frame('44')
+            return True
+
+        task.wait_click_ocr = settings_click
+        task.config.update({'Bondling Mode': '低级盘子', 'Minimal Mode': True,
+                            'Continuous Catch': False, 'Priority Bond': False})
+        for wants_bond, saves_close, expected in ((True, True, False), (False, False, False), (False, True, True)):
+            with self.subTest(wants_bond=wants_bond, saves_close=saves_close):
+                self.set_frame('44')
+                task.config['Priority Bond'] = wants_bond
+                task._catch_settings_applied = False
+                self.assertEqual(task._apply_catch_settings(), expected)
+                self.assertEqual(task._catch_settings_applied, expected)
+
     def test_settings_and_summon_screens_are_not_manual_plate_prompts(self):
         from src.tasks.BondlingTask import BondlingTask
 

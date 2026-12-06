@@ -21,14 +21,25 @@ class StoneShopFrameTest(VisionFrameTest):
         current = '301'
         self.set_frame(current)
         self.actions = []
-        x, y = task.BALL_SLOTS[task.CLASS_SLOT['狐火']]
+        x, y = task.BALL_SLOTS[task.CLASS_SLOT[task.config['Bondling Class']]]
         slot = (x - .03, y - .03, x + .03, y + .03)
 
         def advance(action):
             nonlocal current
             self.actions.append(action)
             current = transitions[(current, action)]
-            self.set_frame(current)
+            if current == 'fox_catch':
+                # 结契页原图是月魔兔。以鸣契原图的狐火名牌模拟召唤后同一目标的结契页。
+                self.set_frame('310')
+                h, w = task.frame.shape[:2]
+                x1, y1, x2, y2 = task.TARGET_NAME_BOX
+                region = (slice(round(y1*h), round(y2*h)), slice(round(x1*w), round(x2*w)))
+                plaque = task.frame[region].copy()
+                self.set_frame('44')
+                self.executor.frame = task.frame.copy()
+                task.frame[region] = plaque
+            else:
+                self.set_frame(current)
 
         def rect_click(rect, **_):
             rects = {slot: 'slot', task.SUMMON_CLOSE_BOX: 'leave', task.REWARD_SCROLL_TAP_RECT: 'reward',
@@ -43,7 +54,7 @@ class StoneShopFrameTest(VisionFrameTest):
         t = self.t
         for frame, screen, remaining, funds in (
                 ('301', 'search', None, None), ('302', 'summon', None, None), ('44', 'catch', None, None),
-                ('103', None, None, None), ('300', 'shop', 10, None), ('303', 'shop', 10, 6),
+                ('103', 'area', None, None), ('300', 'shop', 10, None), ('303', 'shop', 10, 6),
                 ('304', 'shop', 10, 6), ('305', 'shop', 10, 24), ('306', 'shop', 10, 33),
                 ('307', 'reward', 9, 3), ('308', 'shop', 9, 3), ('309', 'reward', None, None),
                 ('310', 'summon', None, None), ('311', 'shop', 0, 182), ('312', 'shop', 0, 182)):
@@ -60,7 +71,7 @@ class StoneShopFrameTest(VisionFrameTest):
     def test_buys_one_then_summons_one_and_opens_the_same_slot(self):
         transitions = {('301', 'slot'): '302', ('302', 'Bondling_Plate_Plus'): '306',
                        ('306', '30'): '307', ('307', 'reward'): '308', ('308', 'close_shop'): '310',
-                       ('310', '1鸣契'): '102', ('102', 'slot'): '44'}
+                       ('310', '1鸣契'): '102', ('102', 'slot'): 'fox_catch'}
         self.assertEqual(self.open_slot(transitions), 'catch')
         self.assertEqual(self.actions.count('30'), 1)
         self.assertEqual(self.actions.count('1鸣契'), 1)
@@ -73,7 +84,7 @@ class StoneShopFrameTest(VisionFrameTest):
                 ('305', 'close_shop'): '302', ('302', 'leave'): '301'}
         funded = {('301', 'slot'): '302', ('302', 'Bondling_Plate_Plus'): '306',
                   ('306', '30'): '307', ('307', 'reward'): '308', ('308', 'close_shop'): '310',
-                  ('310', '1鸣契'): '44'}
+                  ('310', '1鸣契'): 'fox_catch'}
         t.count = 1
         t._time_up = t._daily_capped = Mock(return_value=False)
         t._ensure_search_ui = t._apply_catch_settings = Mock(return_value=True)
@@ -123,7 +134,7 @@ class StoneShopFrameTest(VisionFrameTest):
         # 最后一颗购买前的实帧缺失。末次领奖 309 和返回鸣契 310 都取自实帧。
         t._stone_field = lambda rect, pattern: 1 if rect == t.STONE_SHOP_LEFT else read(rect, pattern)
         transitions = {('301', 'slot'): '302', ('302', 'Bondling_Plate_Plus'): '306',
-                       ('306', '30'): '309', ('309', 'reward'): '310', ('310', '1鸣契'): '44'}
+                       ('306', '30'): '309', ('309', 'reward'): '310', ('310', '1鸣契'): 'fox_catch'}
         self.assertEqual(self.open_slot(transitions), 'catch')
         t._mark_stone_purchase_capped.assert_called_once_with('2030-01-07')
 
@@ -137,7 +148,7 @@ class StoneShopFrameTest(VisionFrameTest):
         t._mark_stone_purchase_capped.assert_not_called()
         t._stone_field = lambda rect, pattern: 1 if rect == t.STONE_SHOP_LEFT else read(rect, pattern)
         partial.update({('306', '30'): '307', ('307', 'reward'): '308', ('308', 'close_shop'): '310',
-                        ('310', '1鸣契'): '44'})
+                        ('310', '1鸣契'): 'fox_catch'})
         self.assertEqual(self.open_slot(partial), 'catch')
         t._mark_stone_purchase_capped.assert_not_called()
 
@@ -168,15 +179,64 @@ class StoneShopFrameTest(VisionFrameTest):
 
     def test_in_stock_is_used_even_after_weekly_cap(self):
         self.t._stone_purchase_capped.return_value = True
-        self.assertEqual(self.open_slot({('301', 'slot'): '310', ('310', '1鸣契'): '44'}), 'catch')
+        self.assertEqual(self.open_slot({('301', 'slot'): '310', ('310', '1鸣契'): 'fox_catch'}), 'catch')
         self.t._stone_purchase_capped.assert_not_called()
 
     def test_purchase_screen_with_an_existing_stone_returns_to_summon_without_charge(self):
         transitions = {('301', 'slot'): '302', ('302', 'Bondling_Plate_Plus'): '308',
-                       ('308', 'close_shop'): '310', ('310', '1鸣契'): '44'}
+                       ('308', 'close_shop'): '310', ('310', '1鸣契'): 'fox_catch'}
         self.assertEqual(self.open_slot(transitions), 'catch')
         self.assertNotIn('30', self.actions)
         self.t._mark_stone_purchase_capped.assert_not_called()
+
+    def test_mismatched_target_stops_before_purchase_summon_or_challenge(self):
+        for frame in ('302', '310', '44'):
+            with self.subTest(frame=frame):
+                self.t.config['Bondling Class'] = '镇墓兽'
+                self.assertEqual(self.open_slot({('301', 'slot'): frame}), 'error')
+                self.assertEqual(self.actions, ['slot'])
+        self.t.config['Bondling Class'] = '狐火'
+        self.assertEqual(self.open_slot({('301', 'slot'): '310', ('310', '1鸣契'): '44'}), 'error')
+
+    def test_four_widths_distinguish_target_name_and_exact_plate_counter(self):
+        t = self.t
+        for width in (1280, 1600, 1920, 2560):
+            size = (width, width*9//16)
+            with self.subTest(width=width):
+                for frame in ('302', '306', '310'):
+                    _set_vision_frame(t, frame, size)
+                    t.config['Bondling Class'] = '狐火'
+                    self.assertTrue(t._target_matches())
+                    t.config['Bondling Class'] = '月魔兔'
+                    self.assertFalse(t._target_matches())
+                _set_vision_frame(t, '44', size)
+                self.assertTrue(t._target_matches())
+                for mode, count in zip(t.PLATE_BOXES, (0, 42, 43), strict=True):
+                    t.config['Bondling Mode'] = mode
+                    self.assertEqual(t._plate_left(), count)
+                for frame in ('145', '306', '311'):
+                    _set_vision_frame(t, frame, size)
+                    self.assertIsNone(t._plate_left())
+
+    def test_existing_plate_plus_never_pays_a_stone_shop_or_an_unrelated_panel(self):
+        t = self.t
+        t.config.update({'Bondling Class': '月魔兔', 'Bondling Mode': '中级盘子', 'Buy Mid Plate': True})
+        # 44 的中级加号确实可见。在回放中设库存已耗尽，开店后完全用真实画面识别。
+        t._plate_left = Mock(return_value=0)
+        for frame in ('306', '311', '144b', '44b'):
+            with self.subTest(frame=frame):
+                self.set_frame('44')
+                t.click_box = Mock(side_effect=lambda *_, **__: self.set_frame(frame))
+                self.assertEqual(t._try_buy_plate(), 'error')
+                t.click_box.assert_called_once()
+                self.assertEqual(t.click_box.call_args.args[0].name, 'Bondling_Plate_Plus')
+        for value in (False, 'false', 1):
+            with self.subTest(toggle=value):
+                t.config['Buy Mid Plate'] = value
+                self.set_frame('44')
+                t.click_box = Mock()
+                self.assertEqual(t._try_buy_plate(), 'exhausted')
+                t.click_box.assert_not_called()
 
     def test_empty_slot_never_buys_when_disabled_or_already_capped(self):
         for mode, buy, capped in (('鸣契石召唤', False, False), ('优先召唤再探查', True, True),

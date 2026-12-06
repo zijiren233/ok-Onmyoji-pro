@@ -279,39 +279,54 @@ class CallSiteRegressionTest(unittest.TestCase):
         self.assertTrue(task._dismiss_sweep_popups())          # 处理过弹窗：调用方继续循环
 
     def test_bondling_buy_plate_scroll_marks_success(self):
-        """契灵购盘：点购买后弹「获得奖励」=买到了（单源卷轴关掉 → 再点一次关购买框 →
-        复核余量）；没弹卷轴=契忆不足，同样关购买框但按失败收。"""
-        def make(on_click=None):
-            task = _fake_of(BondlingTask)
-            task.config = {"Bondling Mode": "低级盘子", "Buy Low Plate": True}
-            task._plate_left = lambda: 2
-            if on_click is not None:
-                task.on_click = on_click
-            return task
+        """只买指定商品一份，验证奖励关闭、回到原契灵，以及该盘库存从零变为一。"""
+        target = (0.28, 0.37, '月魔兔')
+        cases = (
+            # 商品、数量、付款结果、结契页余量、结果、付款次数
+            ('百物式盘', '1', 'reward', '1/200', 'bought', 1),
+            ('千咒式盘', '1', 'reward', '1/200', 'error', 0),
+            ('鸣契石', '1', 'reward', '1/200', 'error', 0),
+            ('百物式盘', '2', 'reward', '1/200', 'error', 0),
+            ('百物式盘', '1', 'insufficient', '0/200', 'exhausted', 1),
+            ('百物式盘', '1', 'stuck_insufficient', '0/200', 'error', 1),
+            ('百物式盘', '1', 'sold_out', '0/200', 'exhausted', 0),
+            ('百物式盘', '1', 'stuck_sold_out', '0/200', 'error', 0),
+            ('百物式盘', '1', 'no_response', '1/200', 'error', 1),
+            ('百物式盘', '1', 'stuck_reward', '1/200', 'error', 1),
+            ('百物式盘', '1', 'stuck_shop', '1/200', 'error', 1),
+            ('百物式盘', '1', 'reward', '0/200', 'error', 1),
+            ('百物式盘', '1', 'reward', '3/200', 'error', 1),
+            ('百物式盘', '1', 'reward', '/200', 'error', 1),
+        )
+        for item, quantity, response, after, expected, payments in cases:
+            with self.subTest(item=item, quantity=quantity, response=response, after=after):
+                task = _fake_of(BondlingTask)
+                task.config = {'Bondling Mode': '低级盘子', 'Buy Low Plate': True, 'Bondling Class': '月魔兔'}
+                task.features = [(0.518, 0.041, 'Bondling_Plate_Plus')]
+                task.texts = [target, (0.47, 0.043, '0/200')]
+                task.screen = 'catch'
+                task._stone_screen = lambda: task.screen
+                remaining = 0 if response.endswith('sold_out') else 3
+                shop = [(0.5, 0.19, item), (0.5, 0.235, f'(剩余{remaining}个)'), (0.47, 0.67, quantity),
+                        (0.52, 0.80, '60')]
 
-        def buy_then_scroll(task):
-            def on_click(kind, key):
-                if key == (0.5, 0.8):                    # 点「购买」→ 奖励卷轴出现
-                    task.texts.append(SCROLL_TITLE)
-                else:                                    # 点空白 → 卷轴关闭
-                    task.remove_text('获得奖励')
-            return on_click
+                def click(kind, key):
+                    if kind == 'box' and key == 'Bondling_Plate_Plus':
+                        task.screen, task.texts = 'plate_shop', shop.copy()
+                    elif kind == 'box' and key == '60':
+                        if response.endswith('insufficient'):
+                            task.texts.append((0.5, 0.33, '契忆不足'))
+                        elif response != 'no_response':
+                            task.screen, task.texts = 'reward', [SCROLL_TITLE]
+                    elif kind == 'rel' and key == REWARD_SCROLL_TAP:
+                        if task.screen == 'reward' and response != 'stuck_reward':
+                            task.screen, task.texts = 'plate_shop', shop.copy()
+                        elif task.screen == 'plate_shop' and not response.startswith('stuck_'):
+                            task.screen, task.texts = 'catch', [target, (0.47, 0.043, after)]
 
-        task = make()
-        task.on_click = buy_then_scroll(task)
-        task.texts = [(0.5, 0.2, '百物式盘')]            # 购买弹窗
-        self.assertTrue(task._try_buy_plate())
-        self.assertEqual(_taps(task), [('rel', (0.518, 0.041)),  # 顶部「+」
-                                        ('rel', (0.5, 0.8)),     # 「购买」
-                                        ('rel', REWARD_SCROLL_TAP),   # 关奖励卷轴（默认动作区）
-                                        ('rel', (0.2, 0.23))])   # 再关购买框（同中心点）
-
-        task = make()
-        task.texts = [(0.5, 0.2, '百物式盘')]            # 点购买后没弹卷轴 = 契忆不足
-        self.assertFalse(task._try_buy_plate())
-        self.assertEqual(_taps(task), [('rel', (0.518, 0.041)),
-                                        ('rel', (0.5, 0.8)),
-                                        ('rel', (0.2, 0.23))])
+                task.on_click = click
+                self.assertEqual(task._try_buy_plate(), expected)
+                self.assertEqual(task.clicks.count(('box', '60')), payments)
 
     def test_bondling_battle_scroll_settles_via_left_blank(self):
         """结契战斗等待：结算屏不是通用版式，「获得奖励」卷轴在场=战斗已结算——
@@ -322,10 +337,11 @@ class CallSiteRegressionTest(unittest.TestCase):
         task.on_click = lambda kind, key: task.remove_text('获得奖励')
         bumps = []
         task._bump = lambda key: bumps.append(key)
-        task._dismiss_continue_screens = lambda **kw: None
-        self.assertFalse(task._catch_battle_wait())            # 卷轴结算未知胜负，按未胜记账
+        task._dismiss_continue_screens = lambda **kw: True
+        task._wait_stone_screen = lambda *_: 'catch'
+        self.assertEqual(task._catch_battle_wait(), 'settled')
         self.assertEqual(_taps(task), [('rel', (0.25, 0.25))])  # 调用方自带动作区的中心
-        self.assertEqual(bumps, ['lose'])
+        self.assertEqual(bumps, [])
 
 
 if __name__ == "__main__":
