@@ -634,13 +634,9 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
 
     def _dismiss_continue_screens(self, max_rounds=3, probe_time_out=0.0,
                                   after_sleep=0.5, what="奖励弹窗",
-                                  tip=None, tip_box=None, click_rect=None):
-        """以「点击屏幕继续」tip 为门逐屏点掉结算追加弹窗（Bondling 奖励碗/突破三连胜
-        聚宝盆等同位第二屏，无按钮、点任意处关闭）。
-
-        probe_time_out=0 单帧探测（调用方刚确认过 tip 状态）；>0 首轮等 tip 渲染——
-        结算点掉到弹窗渲染之间有空白期，tip_gone 可能抢跑（空窗竞态），耐性探测封洞。
-        返回 False 表示耗尽且 tip 仍在（已 log_warning + snapshot 留证）。"""
+                                  tip=None, tip_box=None, click_rect=None, first_click_delay=0.0):
+        """看到「点击屏幕继续」后关闭结算弹窗。首点延迟用于等待动画，延迟后复核提示。
+        probe_time_out 指定首轮等提示出现的时长。点满 max_rounds 次后提示仍在则返回 False。"""
         tip = tip or self.CONTINUE_TIP_RE
         box = self.box_of_screen(*(tip_box or self.CONTINUE_TIP_BOX))
         rect = click_rect or self.CONTINUE_TAP_RECT
@@ -652,7 +648,14 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
                 hit = self.ocr(match=tip, box=box)
             if not hit:
                 return True
-            self.log_info(f"{what}待关，第 {i + 1}/{max_rounds} 次补点")
+            if i == 0:
+                if first_click_delay > 0:
+                    self.sleep(first_click_delay)
+                    if not self.ocr(match=tip, box=box):
+                        return True
+                self.log_info(f"点击关闭{what}")
+            else:
+                self.log_info(f"{what}仍在，第 {i} 次补点")
             self.click_rect_random(rect, after_sleep=after_sleep)
         if self.ocr(match=tip, box=box):   # 耗尽再复核一帧，防渲染延迟误报
             self.log_warning(f"{what}连续 {max_rounds} 轮未点掉，tip 仍在", notify=True)

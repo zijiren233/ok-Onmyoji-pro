@@ -484,10 +484,10 @@ class HomeNavMixin:
         self._coop_gate()
         return super().swipe_relative(*args, **kwargs)
 
-    def _find_home_features(self):
+    def _find_home_features(self, frame=None):
         """一次全屏多模板扫描找主页特征；静态装饰单独使用更高阈值，返回命中框列表。"""
         hits = self.find_feature(self._HOME_PROBE_FEATURES,
-                                 box=self.box_of_screen(0.0, 0.0, 1.0, 1.0), threshold=0.8)
+                                 box=self.box_of_screen(0.0, 0.0, 1.0, 1.0), threshold=0.8, frame=frame)
         return [b for b in hits
                 if b.name != self._HOME_STATIC_FEATURE or b.confidence >= self._HOME_STATIC_THRESHOLD]
 

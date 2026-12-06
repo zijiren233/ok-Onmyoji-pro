@@ -143,6 +143,47 @@ class PlateWatchTest(unittest.TestCase):
         self.task.find_one = self.ui.find_one
         self.assertFalse(self.task._finish_catch_screens())
 
+    def test_reward_bowl_waits_for_animation_then_clicks_only_while_visible(self):
+        task = self.task
+        del task._dismiss_continue_screens
+        task.find_one = Mock(return_value=None)
+        for visible, readings, expected_steps, closed in (
+                (False, [], ['wait'], True),
+                (True, [False], ['wait', 0.35, 'read'], True),
+                (True, [True, False], ['wait', 0.35, 'read', 'tap', 'read'], True),
+                (True, [True, True, False], ['wait', 0.35, 'read', 'tap', 'read', 'tap', 'read'], True),
+                (True, [True] * 4, ['wait', 0.35, 'read', 'tap', 'read', 'tap', 'read', 'tap', 'read'], False)):
+            with self.subTest(visible=visible, readings=readings):
+                steps, frames = [], iter(readings)
+                task.wait_ocr = lambda **_: steps.append('wait') or visible
+                task.sleep = steps.append
+                task.click_rect_random = lambda *_, **__: steps.append('tap')
+                task.log_info = Mock()
+
+                def read(match, **_):
+                    if match == task.CONTINUE_TIP_RE:
+                        steps.append('read')
+                        return next(frames)
+                    return []
+
+                task.ocr = read
+                self.assertEqual(task._finish_catch_screens(), closed)
+                self.assertEqual(steps, expected_steps)
+                taps = steps.count('tap')
+                expected_logs = (['点击关闭奖励碗'] if taps else []) + [
+                    f'奖励碗仍在，第 {i} 次补点' for i in range(1, taps)]
+                self.assertEqual([args[0][0] for args in task.log_info.call_args_list], expected_logs)
+
+    def test_other_continue_screens_click_on_first_detection_without_delay(self):
+        task = self.task
+        del task._dismiss_continue_screens
+        task.ocr = Mock(side_effect=[True, False])
+        task.sleep = Mock()
+        task.click_rect_random = Mock()
+        self.assertTrue(task._dismiss_continue_screens(max_rounds=1))
+        task.sleep.assert_not_called()
+        task.click_rect_random.assert_called_once_with(task.CONTINUE_TAP_RECT, after_sleep=0.5)
+
     def test_spell_link_requires_selection_on_the_target_and_panel_close(self):
         task = self.task
         task.config['Spell Link'] = '藤原道长'

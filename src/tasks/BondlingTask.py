@@ -2,7 +2,10 @@ import re
 import time
 from datetime import date, timedelta
 
+from ok import TaskDisabledException
+
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.bondling_stop import queue_return_home
 
 class BondlingTask(BaseBattleTask):
     """契灵探查、式盘选择与结契挑战。"""
@@ -14,7 +17,8 @@ class BondlingTask(BaseBattleTask):
 - 有目标契灵时先结契。目标槽位空时，「直接结束」收工，「探查」搜一场再检查目标槽位。「鸣契石召唤」每次召唤一只，无法召唤时结束。「优先召唤再探查」在无法召唤时转探查。
 - 开启「允许购买鸣契石」后，缺石时每次用 30 契忆购买 1 个，每周最多 10 个。契忆不足可在下一场后再买，本周售罄则等下周。
 - 式盘用完时，只有开启该档式盘的购买选项且游戏允许购买，才会购买一个。
-- 百物和千咒式盘可以开启「连续使用式盘」。关闭时，捕捉失败会放弃本次结契并重新挑战。手动选盘画面持续 4 秒时退出。"""
+- 百物和千咒式盘可以开启「连续使用式盘」。关闭时，捕捉失败会放弃本次结契并重新挑战。手动选盘画面持续 4 秒时退出。
+- 手动停止后返回庭院。在战斗中停止会退出当前挑战。"""
 
     FLOW_CHART = [
         ("start", "从探索进入契灵之境，选择目标地域"),
@@ -83,6 +87,7 @@ class BondlingTask(BaseBattleTask):
     SEARCH_BTN_BOX = (0.86, 0.76, 0.99, 0.96)  # 探查按钮（右下）
     FIRE_BOX = (0.85, 0.74, 1.0, 0.97)         # 结契「挑战」按钮（右下）
     LOCK_BOX = (0.52, 0.88, 0.70, 0.98)        # 结契页(x≈0.565)与探查首页(x≈0.655)底栏「阵容」锁
+    BATTLE_MODE_BOX = (0.015, 0.86, 0.085, 0.98)  # 战斗内左下的「自动/手动」
     # 顶部盘子计数与 + 购买按钮
     PLATE_BOXES = {
         "低级盘子": (0.40, 0.01, 0.51, 0.08),
@@ -243,10 +248,13 @@ class BondlingTask(BaseBattleTask):
     def run(self):
         self._humanize_reset()
         t0 = time.time()
+        owner = self.executor.current_task
         try:
             return self._run_impl()
+        except TaskDisabledException:
+            queue_return_home(self, owner)
+            raise
         finally:
-            # 契灵全程不开加成，无需收尾关加成；回主页由 _run_impl 成功路径自行完成
             self.log_summary(t0, "契灵小结", notify=bool(self.config.get("Summary Notify", True)))
 
     def _run_impl(self):
@@ -417,7 +425,7 @@ class BondlingTask(BaseBattleTask):
         def state():
             if self._stamina_recent():
                 return 'stopped'
-            if self.ocr(match=re.compile('^(自动|手动)$'), box=self.box_of_screen(0.015, 0.86, 0.085, 0.98)):
+            if self.ocr(match=re.compile('^(自动|手动)$'), box=self.box_of_screen(*self.BATTLE_MODE_BOX)):
                 return 'battle'
             if self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success')) or self.find_one(
                     'Battle_Failure', threshold=0.9, box=self.B('Battle_Failure')):
@@ -759,9 +767,10 @@ class BondlingTask(BaseBattleTask):
             group_box=self._PRESET_GROUP_BOX, name_box=self._PRESET_NAME_BOX,
             go_box=self._PRESET_GO_BOX, confirm_box=self._PRESET_CONFIRM_BOX)
 
-    def _stone_screen(self):
+    def _stone_screen(self, frame=None):
         """同帧读取前景标题，奖励、购买和设置层优先于下方页面。"""
-        frame = self.frame
+        if frame is None:
+            frame = self.frame
         if frame is None:
             return None
         panels = self.ocr(box=self.box_of_screen(*self.PANEL_TITLE_BOX), frame=frame)
@@ -1139,7 +1148,7 @@ class BondlingTask(BaseBattleTask):
         return True
 
     def _finish_catch_screens(self):
-        if not self._dismiss_continue_screens(max_rounds=3, probe_time_out=2.5, what="奖励碗"):
+        if not self._dismiss_continue_screens(max_rounds=3, probe_time_out=2.5, what="奖励碗", first_click_delay=0.35):
             return False
         screen = self._wait_stone_screen('reward', 'catch', 'search')
         if screen == 'reward' and self.dismiss_reward_scroll() is not False:
