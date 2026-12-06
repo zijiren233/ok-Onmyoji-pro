@@ -5,7 +5,7 @@ import re
 from PySide6.QtCore import QObject
 
 from ok import Logger
-from src.config_store import write_json_atomic
+from src.config_store import BONDLING_TASK_NAME, migrate_bondling_summon, write_json_atomic
 from src.tasks import abyss_order
 
 logger = Logger.get_logger(__name__)
@@ -151,7 +151,9 @@ _HUMANIZE_RE = re.compile(r'^\s*([01])\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)
 def _migrate_task_config(data, filename, *, is_profile=False):
     """就地迁移单个任务配置 dict；返回是否有改动。"""
     changed = False
-    if filename == "AbyssShadowsTask.json" and not is_profile:
+    if filename == "BondlingTask.json" and not is_profile:
+        changed = migrate_bondling_summon(data)
+    elif filename == "AbyssShadowsTask.json" and not is_profile:
         changed = abyss_order.migrate_orders(data)
         changed |= abyss_order.repair_order_types(data, logger.warning)
     humanize = data.get("Humanize")
@@ -193,7 +195,9 @@ def migrate_packed_task_configs(configs_dir):
     if not os.path.isdir(configs_dir):
         return 0
     for root, _dirs, files in os.walk(configs_dir):
-        is_profile = "task_profiles" in os.path.relpath(root, configs_dir).split(os.sep)
+        parts = os.path.relpath(root, configs_dir).split(os.sep)
+        is_profile = "task_profiles" in parts
+        bondling_profiles = parts[-2:] == ["task_profiles", BONDLING_TASK_NAME]
         for name in files:
             if not name.endswith(".json"):
                 continue
@@ -207,7 +211,10 @@ def migrate_packed_task_configs(configs_dir):
             if not isinstance(data, dict):
                 continue
             try:
-                if _migrate_task_config(data, name, is_profile=is_profile):
+                changed = _migrate_task_config(data, name, is_profile=is_profile)
+                if bondling_profiles:
+                    changed |= migrate_bondling_summon(data)
+                if changed:
                     write_json_atomic(path, data)
                     migrated += 1
                     logger.info(f"任务配置迁移：{path}")

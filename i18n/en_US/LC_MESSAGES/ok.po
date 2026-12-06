@@ -587,3 +587,27 @@ msgstr "Apply the team and its Souls on the Kirin detail page. The task stops if
 
 msgid "本次伤害"
 msgstr "Damage dealt"
+
+msgid "Summon Mode"
+msgstr "Summon mode"
+
+msgid "Buy Summon Stone"
+msgstr "Allow summon stone purchases"
+
+msgid "鸣契石召唤"
+msgstr "Summon with a stone"
+
+msgid "直接结束"
+msgstr "End the task"
+
+msgid "探查"
+msgstr "Explore"
+
+msgid "优先召唤再探查"
+msgstr "Summon first, then explore"
+
+msgid "目标槽位空时生效。鸣契石召唤每次使用 1 个石头，无法召唤时结束。优先召唤再探查会在无法召唤时探查一场，再检查目标槽位。"
+msgstr "Applies when the target slot is empty. Summon with a stone spends one stone and stops if summoning is unavailable. Summon first, then explore runs one exploration battle instead and checks the slot again."
+
+msgid "缺少鸣契石时用 30 契忆购买 1 个，每周最多 10 个。契忆不足时跳过本次购买。"
+msgstr "When you run out of summon stones, spend 30 units of Bondling currency (契忆) to buy one, up to 10 stones per week. Skip the purchase if funds are insufficient."

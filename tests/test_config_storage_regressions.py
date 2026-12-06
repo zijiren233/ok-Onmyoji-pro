@@ -41,6 +41,78 @@ class AtomicStoreTest(unittest.TestCase):
 
 @requires_ok
 class HistoricalConfigShapeTest(unittest.TestCase):
+    def test_bondling_summon_preserves_old_switch_combinations_and_explicit_new_values(self):
+        from src.config_store import migrate_bondling_summon
+
+        for old, expected in (
+            ({"Stone Enable": True, "Search Enable": True}, "优先召唤再探查"),
+            ({"Stone Enable": True, "Search Enable": False}, "鸣契石召唤"),
+            ({"Stone Enable": False, "Search Enable": True}, "探查"),
+            ({"Stone Enable": False, "Search Enable": False}, "直接结束"),
+            ({"Stone Enable": True}, "优先召唤再探查"),
+            ({"Search Enable": False}, "直接结束"),
+        ):
+            with self.subTest(old=old):
+                settings = {**old, "_enabled": True}
+                self.assertTrue(migrate_bondling_summon(settings))
+                self.assertEqual(settings, {"Summon Mode": expected, "Buy Summon Stone": False, "_enabled": True})
+                self.assertFalse(migrate_bondling_summon(settings))
+        current = {"Summon Mode": "直接结束", "Buy Summon Stone": True}
+        mixed = {**current, "Stone Enable": True}
+        migrate_bondling_summon(mixed)
+        self.assertEqual(mixed, current)
+
+    def test_bondling_migration_covers_instance_files_and_named_profiles(self):
+        import json
+        from src.config_store import BONDLING_TASK_NAME, write_json_atomic
+        from src.globals import migrate_packed_task_configs
+        from src.task_profiles import profile_store
+
+        old = {"Search Enable": False, "Stone Enable": True}
+        expected = {"Summon Mode": "鸣契石召唤", "Buy Summon Stone": False}
+        with tempfile.TemporaryDirectory() as folder:
+            for root in (Path(folder), Path(folder, "instance_2")):
+                write_json_atomic(root / "BondlingTask.json", old)
+                write_json_atomic(root / "task_profiles" / BONDLING_TASK_NAME / "周末.json", old)
+            other = Path(folder, "task_profiles", "其他任务", "BondlingTask.json")
+            write_json_atomic(other, old)
+            self.assertEqual(migrate_packed_task_configs(folder), 4)
+            self.assertEqual(migrate_packed_task_configs(folder), 0)
+            self.assertEqual(json.loads(other.read_text(encoding="utf-8")), old)
+            for root in (Path(folder), Path(folder, "instance_2")):
+                self.assertEqual(json.loads((root / "BondlingTask.json").read_text(encoding="utf-8")), expected)
+                store = profile_store(BONDLING_TASK_NAME, root)
+                live = {"Buy Summon Stone": True}
+                applied, skipped = store.apply("周末", live, expected)
+                self.assertEqual((set(applied), skipped, live), (set(expected), [], expected))
+
+    def test_old_bondling_backups_restore_live_and_referenced_profiles(self):
+        from types import SimpleNamespace
+        from src import batch_model, config_backup, scheduler_model
+        from src.config_store import BONDLING_TASK_NAME as name
+        from src.task_profiles import profile_store
+
+        old = {"Stone Enable": False, "Search Enable": False}
+        expected = {"Summon Mode": "直接结束", "Buy Summon Stone": False}
+        bundle = {"kind": "task", "task": name, "task_names": {"BondlingTask": name},
+                  "tasks": {"BondlingTask": old}, "profiles": {name: {"旧档案": {"Stone Enable": True}}}}
+        with tempfile.TemporaryDirectory() as folder:
+            live = SimpleNamespace(default_config=expected, config={"Buy Summon Stone": True})
+            config_backup.import_task_bundle(bundle, name, live, folder)
+            self.assertEqual(live.config, expected)
+            ref = {"task": name, "profile": "旧档案"}
+            global_bundle = {**bundle, "kind": "global", "schedule": {"plans": [{"name": "晚间", "rows": [ref]}]},
+                             "batches": {"batches": [{"name": "晚间", "items": [ref]}]}}
+            _summary, problems = config_backup.import_bundle(global_bundle, folder)
+            self.assertEqual(problems, [])
+            self.assertEqual(config_backup.read_task_user_config("BondlingTask", folder), expected)
+            rows = scheduler_model.load_schedule(use_cache=False, config_folder=folder)["plans"][0]["rows"]
+            items = batch_model.load_batches(use_cache=False, config_folder=folder)["batches"][0]["items"]
+            for record in (rows[0], items[0]):
+                subscribed = profile_store(record["task"], folder)
+                self.assertEqual(subscribed.load(record["profile"]),
+                                 {"Summon Mode": "优先召唤再探查", "Buy Summon Stone": False})
+
     def test_invalid_backup_sections_leave_existing_config_intact(self):
         from src.config_backup import import_bundle, read_bundle_file, write_bundle_file
 

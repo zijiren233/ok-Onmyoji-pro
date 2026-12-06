@@ -11,7 +11,7 @@ from pathlib import PureWindowsPath
 from ok import Logger
 from ok.util.file import read_json_file
 
-from src.config_store import write_json_atomic
+from src.config_store import BONDLING_TASK_NAME, migrate_bondling_summon, write_json_atomic
 from src.tasks import abyss_order
 
 logger = Logger.get_logger(__name__)
@@ -88,6 +88,8 @@ class ConfigProfiles:
             raise ValueError(f'档案名不合法：{name!r}（允许中文/字母/数字/空格/_-()，≤40 字符）')
         keys = user_keys if user_keys is not None else config
         data = {k: config.get(k) for k in keys if not str(k).startswith('_')}
+        if self.task_key == BONDLING_TASK_NAME:
+            migrate_bondling_summon(data)
         count = len(data)
         if self.task_key == abyss_order.TASK_NAME:
             data[abyss_order.ORDER_VERSION] = 1
@@ -108,6 +110,8 @@ class ConfigProfiles:
             data = None
         if data is None:
             logger.warning(f'配置档案读取失败：{self.task_key} / {name}')
+        elif self.task_key == BONDLING_TASK_NAME:
+            migrate_bondling_summon(data)
         elif self.task_key == abyss_order.TASK_NAME:
             abyss_order.migrate_orders(data)
             abyss_order.repair_order_types(data, logger.warning)

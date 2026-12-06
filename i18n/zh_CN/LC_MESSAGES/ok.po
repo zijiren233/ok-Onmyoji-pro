@@ -267,9 +267,6 @@ msgstr "成绩模式"
 msgid "Script"
 msgstr "脚本"
 
-msgid "Search Enable"
-msgstr "无球自动探查补球"
-
 msgid "Secret Group Name"
 msgstr "秘闻队伍分组名"
 
@@ -284,9 +281,6 @@ msgstr "术印联结"
 
 msgid "Start From Progress"
 msgstr "从寮进度开始"
-
-msgid "Stone Enable"
-msgstr "鸣契石召唤"
 
 msgid "Strange Trace"
 msgstr "奇怪的痕迹"
@@ -608,3 +602,27 @@ msgstr "挑战前在麒麟详情页应用队伍和御魂。换队失败会结束
 
 msgid "本次伤害"
 msgstr "本次伤害"
+
+msgid "Summon Mode"
+msgstr "召唤模式"
+
+msgid "Buy Summon Stone"
+msgstr "允许购买鸣契石"
+
+msgid "鸣契石召唤"
+msgstr "鸣契石召唤"
+
+msgid "直接结束"
+msgstr "直接结束"
+
+msgid "探查"
+msgstr "探查"
+
+msgid "优先召唤再探查"
+msgstr "优先召唤再探查"
+
+msgid "目标槽位空时生效。鸣契石召唤每次使用 1 个石头，无法召唤时结束。优先召唤再探查会在无法召唤时探查一场，再检查目标槽位。"
+msgstr "目标槽位空时生效。鸣契石召唤每次使用 1 个石头，无法召唤时结束。优先召唤再探查会在无法召唤时探查一场，再检查目标槽位。"
+
+msgid "缺少鸣契石时用 30 契忆购买 1 个，每周最多 10 个。契忆不足时跳过本次购买。"
+msgstr "缺少鸣契石时用 30 契忆购买 1 个，每周最多 10 个。契忆不足时跳过本次购买。"

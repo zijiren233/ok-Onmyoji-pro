@@ -14,7 +14,7 @@ from ok import Logger
 from ok.util.config import Config
 from ok.util.file import read_json_file
 
-from src.config_store import write_json_atomic
+from src.config_store import migrate_bondling_summon, write_json_atomic
 from src.tasks import abyss_order
 
 logger = Logger.get_logger(__name__)
@@ -43,6 +43,8 @@ def _read_user_config(path):
         return None
     if os.path.basename(path) == "AbyssShadowsTask.json":
         abyss_order.migrate_orders(data)
+    elif os.path.basename(path) == "BondlingTask.json":
+        migrate_bondling_summon(data)
     return {k: v for k, v in data.items() if not str(k).startswith("_")}
 
 
@@ -53,6 +55,8 @@ def _restore_task_config(cls_name, folder, cfg):
     data = current if isinstance(current, dict) else {}
     if cls_name == "AbyssShadowsTask":
         abyss_order.migrate_orders(data)
+    elif cls_name == "BondlingTask":
+        migrate_bondling_summon(data)
     data.update({k: v for k, v in cfg.items() if not k.startswith("_")})
     write_json_atomic(path, data)
 
@@ -117,8 +121,8 @@ def _check_bundle_sections(bundle):
         _check_table(bundle["batches"], ("batches",))
 
 
-def _upgrade_abyss_orders(bundle):
-    """校验顺序输入框类型，兼容版本 1 的暗域名称顺序。"""
+def _upgrade_task_settings(bundle):
+    """在应用或写入备份前迁移契灵设置和旧版暗域顺序。"""
     tasks = dict(bundle.get("tasks") or {})
     profiles = dict(bundle.get("profiles") or {})
 
@@ -134,6 +138,10 @@ def _upgrade_abyss_orders(bundle):
 
     if "AbyssShadowsTask" in tasks:
         tasks["AbyssShadowsTask"] = upgrade(tasks["AbyssShadowsTask"])
+    if isinstance(tasks.get("BondlingTask"), dict):
+        config = dict(tasks["BondlingTask"])
+        migrate_bondling_summon(config)
+        tasks["BondlingTask"] = config
     named = profiles.get(abyss_order.TASK_NAME)
     if isinstance(named, dict):
         profiles[abyss_order.TASK_NAME] = {name: upgrade(cfg) for name, cfg in named.items()}
@@ -317,7 +325,7 @@ def import_bundle(bundle, config_folder=None, live_tasks=None):
     """
     from src import batch_model as bm
     _check_bundle_sections(bundle)
-    bundle = _upgrade_abyss_orders(bundle)
+    bundle = _upgrade_task_settings(bundle)
     folder = _folder(config_folder)
     summary = []
     restored_tasks = 0
@@ -359,7 +367,7 @@ def import_task_bundle(bundle, task_name, task=None, config_folder=None):
     if bundle.get("kind") != "task" or bundle.get("task") != task_name:
         return None, [f"备份文件不属于任务「{task_name}」"]
     _check_bundle_sections(bundle)
-    bundle = _upgrade_abyss_orders(bundle)
+    bundle = _upgrade_task_settings(bundle)
     summary = []
     cls_name = next((c for c, n in (bundle.get("task_names") or {}).items() if n == task_name), "")
     cfg = (bundle.get("tasks") or {}).get(cls_name or "", {})
