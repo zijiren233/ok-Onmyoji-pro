@@ -75,6 +75,8 @@ class MatchedRoomBattleMixin:
             self.wait_until(challenge_or_departure, time_out=6, settle_time=0, raise_if_not_found=False,
                             post_action=lambda: self.sleep(0.3))
         state = page if page in ('battle', 'settled') else self._matched_ready_up(self.MATCH_READY_WAIT)
+        if state == 'disbanded':
+            return False
         if state not in ('battle', 'settled'):
             # 挑战点了但准备页/战斗界面始终未亮：战斗实际未开始，快速失败
             # 不进 _wait_battle_result 空等整个单场超时（真蛇快速失败同口径）
@@ -104,12 +106,17 @@ class MatchedRoomBattleMixin:
 
     def _matched_ready_up(self, wait):
         """处理准备页，或确认已经直接进入战斗。"""
-        def reward(_clicked):
-            return 'settled' if self._dungeon_reward_visible() else None
+        def landing(_clicked):
+            if self._still_in_room():
+                return None
+            if self._battle_clear_time_visible():
+                return 'settled'
+            if self._hub_page_visible() or self._find_home_features():
+                return 'disbanded'
 
-        state = self._battle_ready_up(wait, self.READY_BOX, self.AUTO_READY_BOX, on_unknown=reward)
+        state = self._battle_ready_up(wait, self.READY_BOX, self.AUTO_READY_BOX, on_unknown=landing)
         if state == 'ready':
-            state, _ = self.wait_battle_start(self._match_battle_state, timeout=wait, rect=self.READY_BOX)
+            state, _ = self.wait_battle_start(timeout=wait, rect=self.READY_BOX, on_unknown=landing)
         return state
 
     def _wait_battle_result(self):
@@ -117,14 +124,7 @@ class MatchedRoomBattleMixin:
         if not self._round_entered:
             self.log_warning("匹配战斗未开启（未点到挑战/准备），本轮按失败处理")
             return False
-        if not super()._wait_battle_result():
-            return False
-        if self.wait_until(lambda: not (self.battle_result_visible() or self._dungeon_reward_visible()),
-                           time_out=3, settle_time=0,
-                           raise_if_not_found=False, post_action=lambda: self.sleep(0.3)):
-            return True
-        self.log_warning('本场结算画面仍未关闭，结束匹配连战')
-        return False
+        return super()._wait_battle_result()
 
     def _exit_matched_room(self):
         """仍在房间时先退队，再回庭院。已完成的场次保留。"""

@@ -24,6 +24,8 @@ class EventVisionFrameTest(VisionFrameTest):
         cases = [
             (('313', '314', '314', '313', '314', '314', '314', '211'), 'battle', [6]),
             (('127', '313', '211'), 'battle', []),
+            (('129c', '129c'), 'not_started', []),
+            (('129c', '313', '211'), 'battle', []),
             (('313', '314', '195'), 'settled', []),
             (('313', '313', '313'), None, []),
         ]
@@ -69,6 +71,34 @@ class EventVisionFrameTest(VisionFrameTest):
             with patch.object(task, 'find_feature', return_value=[]):
                 self.assertTrue(task.ryoutoppa_battle())
                 self.assertTrue(task.ryou_certainly_done)
+
+    def test_raid_retreat_reads_prompt_and_button_on_one_frame(self):
+        for first, replacement, should_exit in (('61', None, True), ('43', None, False), ('61', '43', False)):
+            with self.subTest(first=first, replacement=replacement):
+                self.set_frame(first)
+                task = self.task(RealmRaidTask)
+                task._raid_page_visible = lambda: True
+                task.click_relative = Mock()
+                task._raid_cap_hit = lambda _: False
+                task._wait_raid_entry = lambda: ('battle', False)
+                task.wait_click_feature = Mock(return_value=True)
+                task.wait_until = lambda condition, **_: condition()
+                task.click_box = Mock()
+                read = task.ocr
+
+                def ocr(**kwargs):
+                    hits = read(**kwargs)
+                    if replacement and kwargs.get('match') is task.BATTLE_EXIT_PROMPT_RE:
+                        self.set_frame(replacement)
+                    return hits
+
+                task.ocr = ocr
+                self.assertEqual(task._raid_retreat_once(0.6, 0.7), should_exit)
+                self.assertEqual(bool(task.click_box.call_count), should_exit)
+                self.assertEqual(task.wait_click_feature.call_args.args[0],
+                                 'Battle_Failure' if should_exit else 'Battle_Back')
+                if should_exit:
+                    self.assertEqual(task.click_box.call_args.args[0].name, '确定')
 
     def test_raid_tickets_levels_attempts_and_settlement(self):
         task = self.task(RealmRaidTask)

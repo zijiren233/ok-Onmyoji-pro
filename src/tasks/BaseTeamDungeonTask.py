@@ -258,11 +258,6 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
     # ---------- 公共步骤 ----------
 
-    def _dungeon_reward_visible(self):
-        """胜利横幅后展示奖励按钮或通关时间。"""
-        return bool(self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish')) or self.ocr(
-            match=re.compile('通关时间'), box=self.box_of_screen(0.04, 0.71, 0.30, 0.92)))
-
     def _prepare_dungeon_round(self):
         """逐场处理准备鼓。已进战时首场确认自动，续场按配置点绿标。"""
         member = self.config['UserStatus'] == '队员'
@@ -275,7 +270,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             in_room = getattr(self, '_still_in_room', None)
             if following and in_room and in_room():
                 return None
-            if self._dungeon_reward_visible():
+            if self._battle_clear_time_visible():
                 return 'settled'
             hub = getattr(self, '_hub_page_visible', None)
             if following and ((hub and hub()) or self.base_scene()):
@@ -301,7 +296,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         self.Lock_team(self.LOCK_BOX, lock=lock)
 
     def _wait_battle_result(self):
-        """等待单场战斗结算，失败或超时返回 False。"""
+        """关闭本场结算，胜利画面和奖励页都消失后才计数。"""
         res = self.Find_finish(self.BattleTime)
         if res != 1:
             self.log_warning("战斗失败！！" if res == 2 else "战斗超时！！")

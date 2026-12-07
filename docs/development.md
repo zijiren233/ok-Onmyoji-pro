@@ -25,6 +25,8 @@
 
 改任务名时同时检查任务映射、旧名称迁移、配置档案、调度和批次引用。改显示文案时保留已持久化的配置键和选项值，更新对应的 gettext 翻译并重新编译。
 
+通用战斗入口在 `src/tasks/mixins/battle_entry.py`，结算在 `battle_settlement.py`。使用 `Find_finish()` 的任务收到 `1` 时可以累计胜场，收到 `2` 时按失败处理。页面超时或奖励仍未关闭时返回 `3`。
+
 任务类的 `README` 可写小节、普通段落和列表。流程图由 `FLOW_CHART` 定义，参考表可由 `FLOW_TABLES` 提供。界面和 PNG 共用渲染器，流程图语法见 `src/ui/flow_dsl.py`。
 
 ## 验证

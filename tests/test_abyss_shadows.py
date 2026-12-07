@@ -78,6 +78,7 @@ TAG = (0.330, 0.242, '精英')                      # 怪物页类型签
 GO_BTN = (0.906, 0.875, '前往')                   # 怪物页菱形前往
 CHALLENGE_BTN = (0.904, 0.874, '挑战')            # 怪物页菱形挑战（就近怪/走图后）
 CONFIRM = (0.588, 0.608, '确定')                  # 退出确认弹窗
+EXIT_DIALOG = [(0.5, 0.40, '确认退出战斗吗？'), (0.41, 0.61, '取消'), CONFIRM]
 EXIT_CENTER = (0.030, 0.049)                      # BATTLE_EXIT_RECT 中心
 SCORE_LABEL = (0.085, 0.141, '当前成绩')
 SCORE_NUM = (0.162, 0.186, '5000000')             # 战斗内当前成绩 500 万
@@ -754,8 +755,8 @@ class BattleScoreTargetTest(unittest.TestCase):
 
                 def on_click(kind, key):
                     if kind == 'rel' and key == EXIT_CENTER:
-                        task.texts.append(CONFIRM)
-                    elif kind == 'ocr' and key == '确定':
+                        task.texts.extend(EXIT_DIALOG)
+                    elif kind == 'box' and key == '确定':
                         task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])
                     elif kind == 'rel' and key == CONTINUE_CENTER:
                         task.texts.clear()
@@ -804,8 +805,8 @@ class BattleScoreTargetTest(unittest.TestCase):
 
         def click(kind, value):
             if kind == 'rel' and value == EXIT_CENTER:
-                task.texts.append(CONFIRM)
-            elif kind == 'ocr' and value == '确定':
+                task.texts.extend(EXIT_DIALOG)
+            elif kind == 'box' and value == '确定':
                 task.texts = [SETTLE_TXT, (0.508, 0.657, '1'), TIP]
             elif kind == 'rel' and value == CONTINUE_CENTER:
                 task.texts.clear()
@@ -1152,8 +1153,8 @@ class FightFlowTest(unittest.TestCase):
                 task.texts = [SCORE_LABEL, SCORE_NUM, BATTLE_HP]
             elif kind == 'rel' and k == EXIT_CENTER:
                 order.append('exit')
-                task.texts.append(CONFIRM)
-            elif kind == 'ocr' and key == '确定':
+                task.texts.extend(EXIT_DIALOG)
+            elif kind == 'box' and key == '确定':
                 order.append('ok')
                 task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])
             elif kind == 'rel' and k == CONTINUE_CENTER:
@@ -1168,8 +1169,8 @@ class FightFlowTest(unittest.TestCase):
         self.assertIn(('box', '挑战'), names)
         self.assertLess(names.index(('box', '前往')), names.index(('box', '挑战')))
         self.assertEqual(names.count(('rel', EXIT_CENTER)), 1)
-        self.assertIn(('ocr', '确定'), names)
-        self.assertLess(names.index(('rel', EXIT_CENTER)), names.index(('ocr', '确定')))
+        self.assertIn(('box', '确定'), names)
+        self.assertLess(names.index(('rel', EXIT_CENTER)), names.index(('box', '确定')))
         self.assertIn(('rel', CONTINUE_CENTER), names)
         self.assertEqual(task.change_auto_calls, 1)
 
@@ -1653,8 +1654,8 @@ class FightFlowTest(unittest.TestCase):
                     if kind == 'box' and key == '挑战':
                         task.texts = [SCORE_LABEL, score, BATTLE_HP]
                     elif kind == 'rel' and key == EXIT_CENTER:
-                        task.texts.append(CONFIRM)
-                    elif kind == 'ocr' and key == '确定':
+                        task.texts.extend(EXIT_DIALOG)
+                    elif kind == 'box' and key == '确定':
                         task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])     # 提前退出即结算
                     elif kind == 'rel' and key == CONTINUE_CENTER:
                         task.texts.clear()
@@ -2060,9 +2061,14 @@ class LoopAndResumeTest(unittest.TestCase):
                 task = self._loop_task()
                 task.config["Score Mode"] = mode
                 watched = []
+                controls = []
+                task.apply_battle_controls = lambda *, first_battle: controls.append(first_battle) or True
                 task._battle_watch = lambda card, key, target: watched.append(target) or (True, 55)
                 self.assertTrue(task._hunt_loop(resume=('battle', '孔雀暗域')))
                 self.assertEqual(watched, [expected])
+                self.assertEqual(controls, [True])
+                task._apply_abyss_controls()
+                self.assertEqual(controls, [True, False])
                 self.assertEqual([c for c in task.calls if c[0] == 'enter'],
                                  [('enter', r) for r in task.BOOK_POINTS])
 
@@ -2085,10 +2091,10 @@ class LoopAndResumeTest(unittest.TestCase):
 
     def test_resume_cancels_exit_without_a_saved_target_and_confirmed_score(self):
         task = self._loop_task()
-        task.texts = [(0.5, 0.4, '确认退出战斗吗？'), CONFIRM, (0.41, 0.61, '取消')]
-        task._battle_watch = lambda *a, **kw: (('ocr', '取消') in task.clicks, None)
+        task.texts = EXIT_DIALOG.copy()
+        task._battle_watch = lambda *a, **kw: (('box', '取消') in task.clicks, None)
         self.assertTrue(task._hunt_loop(('battle', None)))
-        self.assertNotIn(('ocr', '确定'), task.clicks)
+        self.assertNotIn(('box', '确定'), task.clicks)
 
     def test_resume_scene_missing_region_falls_back_to_first(self):
         """崩溃恢复-区名读不出：回退首区续打（后续区正常切）。"""
@@ -2624,6 +2630,32 @@ class AbyssOcrFrameTest(unittest.TestCase):
             with self.subTest(frame=number):
                 _set_vision_frame(self.task, number)
                 self.assertEqual(self.task.select_page_state(), expected)
+
+    def test_resumed_exit_checks_prompt_on_the_frame_that_supplies_the_button(self):
+        from unittest.mock import patch
+
+        task = self.task
+        for score, next_frame, expected_button in ((9, '276', '确定'), (0, '276', '取消'),
+                                                   (9, '266', None), (0, '288', None), (9, '277', None)):
+            with self.subTest(score=score, next_frame=next_frame):
+                _set_vision_frame(task, '276')
+
+                def poll(check, **_):
+                    _set_vision_frame(task, next_frame)
+                    return check()
+
+                with (patch.object(task, 'wait_until', side_effect=poll),
+                      patch.object(task, 'click_box') as click, patch.object(task, '_apply_abyss_controls') as controls,
+                      patch.object(task, '_settle_click_through', return_value=(True, 71)) as settle,
+                      patch.object(task, '_battle_watch', return_value=(True, 71)) as watch):
+                    result = task._resume_battle({'key': '神龙暗域#1', 'target': 1, 'confirmed_score': score})
+                self.assertEqual(bool(click.call_args), expected_button is not None)
+                if expected_button:
+                    self.assertEqual(click.call_args.args[0].name, expected_button)
+                self.assertEqual(bool(controls.call_count), expected_button == '取消')
+                self.assertEqual(bool(watch.call_count), expected_button is not None)
+                self.assertEqual(bool(settle.call_count), next_frame == '277')
+                self.assertEqual(result, (True, 71) if expected_button or next_frame == '277' else (False, None))
 
     def test_return_home_cancels_opening_and_accepts_exit(self):
         from unittest.mock import patch

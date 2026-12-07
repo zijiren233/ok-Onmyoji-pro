@@ -182,7 +182,7 @@ class TeamHubNavigator:
     def _match_battle_state(self):
         if state := self.battle_entry_state():
             return state
-        return 'settled' if self._dungeon_reward_visible() else None
+        return 'settled' if self._battle_clear_time_visible() else None
 
     def _match_fight_page(self):
         """房主可能已经开战。只识别当前页，点鼓和结算交给单场流程。"""

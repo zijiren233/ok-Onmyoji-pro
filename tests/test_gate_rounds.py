@@ -103,6 +103,29 @@ class GateReadyLoopTest(unittest.TestCase):
         self.assertTrue(task._ready_loop(target=36))
         self.assertNotIn(('rel', EXIT_CENTER), task.clicks)
 
+    def test_exit_confirmation_rejects_a_frame_change_after_reading_the_prompt(self):
+        task = self._task([(0.455, 0.04, '第37轮')])
+        task.wait_until = lambda condition, **_: condition() or condition()
+        prompt = (0.50, 0.395, '退出后根据当前消灭数立即结算奖励，但今日将无法再参与阴界之门')
+        task.on_click = lambda *_: setattr(task, 'texts', [prompt, CONFIRM])
+        original_read = task.ocr
+        checked_frames = []
+
+        def ocr(**kwargs):
+            hits = original_read(**kwargs)
+            if kwargs['box'] == task.EXIT_TEXT_BOX and any(hit.name == prompt[2] for hit in hits):
+                checked_frames.append(kwargs['frame'])
+                task.frame = FakeFrame()
+                task.texts = [(0.50, 0.395, '确认切换阵容？'), CONFIRM]
+            if kwargs.get('match') == '确定':
+                self.assertIs(kwargs['frame'], checked_frames[-1])
+            return hits
+
+        task.ocr = ocr
+        self.assertFalse(task._watch_target(36))
+        self.assertEqual(len(checked_frames), 1)
+        self.assertNotIn(('box', '确定'), task.clicks)
+
     def test_natural_end_settlement_clicked(self):
         for target in (0, 70):
             with self.subTest(target=target):
@@ -193,6 +216,19 @@ class GateReadyLoopTest(unittest.TestCase):
         task.on_click = on_click
         self.assertTrue(task._to_gate_main())
         self.assertIn(('box', '阴界之门 攻打中'), task.clicks)
+
+    def test_stuck_drum_between_rounds_stops_after_three_clicks(self):
+        task = self._task([DRUM])
+
+        def replay(check, **_):
+            for _ in range(16):
+                task.frame = FakeFrame()
+                if state := check():
+                    return state
+
+        task.wait_until = replay
+        self.assertFalse(task._watch_target(51))
+        self.assertEqual(task.clicks, [('box', '准备')] * 3)
 
     def test_title_without_settlement_cannot_complete_a_new_challenge(self):
         task = self._task([TITLE])

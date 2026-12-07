@@ -68,7 +68,7 @@ class AutoMatchTest(unittest.TestCase):
     def _task(self, item='石距', hook=None):
         task = _make_fake(TeamHubNavigator)
         task.battle_entry_state = Mock(return_value=None)
-        task._dungeon_reward_visible = Mock(return_value=False)
+        task._battle_clear_time_visible = Mock(return_value=False)
         task.ready_drum_button = Mock(return_value=None)
         task.texts = [(0.356, 0.931, '组队')]   # 154 底栏组队文字（大厅入口）
         task.frame = FakeFrame()

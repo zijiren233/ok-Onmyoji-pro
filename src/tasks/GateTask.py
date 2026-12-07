@@ -210,13 +210,7 @@ class GateTask(BaseBattleTask):
 
     def _ready_loop(self, target=0):
         """准备鼓用于开战。目标轮取自战斗顶栏，打满 70 轮则等游戏自然结算。"""
-        def entry_state():
-            if self.ocr(match=_SETTLE_RE, box=self.box_of_screen(*self.MODE_SETTLE_BOX)):
-                return 'settled'
-            if self._current_round() is not None:
-                return 'battle'
-
-        state, _ = self.wait_battle_start(entry_state, timeout=18, rect=self.READY_BOX)
+        state, _ = self.wait_battle_start(self._gate_battle_state, timeout=18, rect=self.READY_BOX)
         if state == 'settled':
             return self._settle_click_through()
         if state != 'battle':
@@ -224,6 +218,12 @@ class GateTask(BaseBattleTask):
             return False
         self.change_auto()
         return self._watch_target(target)
+
+    def _gate_battle_state(self):
+        if self.ocr(match=_SETTLE_RE, box=self.box_of_screen(*self.MODE_SETTLE_BOX)):
+            return 'settled'
+        if self._current_round() is not None:
+            return 'battle'
 
     def _current_round(self):
         hits = self.ocr(match=_ROUND_RE, box=self.box_of_screen(*self.CURRENT_ROUND_BOX))
@@ -236,12 +236,11 @@ class GateTask(BaseBattleTask):
     def _watch_target(self, target):
         rounds = ConsecutiveThreshold(1)
         settle_box = self.box_of_screen(*self.MODE_SETTLE_BOX)
-        check_drum = None
         highest = 0
         deadline = time.monotonic() + self.BattleTime
 
         def observe():
-            nonlocal highest, deadline, check_drum
+            nonlocal highest, deadline
             number = self._current_round()
             if rounds.observe(number):
                 # 用两帧共同支持的轮次刷新超时，单帧误读到高层不能盖过后续进度。
@@ -253,12 +252,10 @@ class GateTask(BaseBattleTask):
             if number is None:
                 if self.ocr(match=_SETTLE_RE, box=settle_box):
                     return 'settled'
-                if check_drum is None:
-                    check_drum = self.new_ready_drum_check(rect=self.READY_BOX)
-                if button := check_drum():
-                    self.click_box(button, after_sleep=0.5)
-            else:
-                check_drum = None
+                if self.ready_drum_button(self.READY_BOX):
+                    state, _ = self.wait_battle_start(self._gate_battle_state, timeout=18, rect=self.READY_BOX)
+                    if state != 'battle':
+                        return state or 'timeout'
             if time.monotonic() >= deadline:
                 return 'settled' if self.ocr(match=_SETTLE_RE, box=settle_box) else 'timeout'
             return None
@@ -274,18 +271,23 @@ class GateTask(BaseBattleTask):
         self.click_rect_random(self.BATTLE_EXIT_RECT, after_sleep=0.3)
 
         def exit_or_settlement():
-            if self.ocr(match=_SETTLE_RE, box=settle_box):
-                return 'settled'
-            prompt = ''.join(hit.name for hit in self.ocr(box=self.box_of_screen(*self.EXIT_TEXT_BOX)))
+            frame = self.frame
+            if frame is None:
+                return None
+            if self.ocr(match=_SETTLE_RE, box=settle_box, frame=frame):
+                return 'settled' if self.frame is frame else None
+            prompt = ''.join(hit.name for hit in self.ocr(box=self.box_of_screen(*self.EXIT_TEXT_BOX), frame=frame))
             if '退出后根据当前消灭数立即结算' in prompt and '无法再参与阴界之门' in prompt:
-                return self.ocr(match='确定', box=self.box_of_screen(*self.POPUP_OK_BOX))
+                buttons = self.ocr(match='确定', box=self.box_of_screen(*self.POPUP_OK_BOX), frame=frame)
+                if buttons and self.frame is frame:
+                    return buttons[0]
 
         result = self.wait_until(exit_or_settlement, time_out=5, settle_time=0)
         if not result:
             self.log_warning("未能确认阴界之门的退出结算弹窗", screenshot=True)
             return False
         if result != 'settled':
-            self.click_box(result[0], after_sleep=0.5)
+            self.click_box(result, after_sleep=0.5)
         return self._settle_click_through()
 
     def _settle_click_through(self):

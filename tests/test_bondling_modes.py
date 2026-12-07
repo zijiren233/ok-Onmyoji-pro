@@ -220,6 +220,24 @@ class BondlingModeTest(unittest.TestCase):
 
 
 class BondlingBattleEntryFrames(VisionFrameTest):
+    def test_capture_timeout_only_opens_exit_on_a_confirmed_battle(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task(BondlingTask)
+        task.wait_until = Mock(return_value=None)
+        task.snapshot = Mock()
+        task._exit_no_plate = Mock(return_value=True)
+        for number, battle in (('05', False), ('266', False), ('286', False), ('276', False),
+                               ('76', True), ('274', True)):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                task._exit_no_plate.reset_mock()
+                self.assertIs(task._catch_battle_wait(), False if battle else None)
+                if battle:
+                    task._exit_no_plate.assert_called_once_with(exhausted=False)
+                else:
+                    task._exit_no_plate.assert_not_called()
+
     def test_entry_requires_battle_controls_in_the_gameplay_corner(self):
         from src.tasks.BondlingTask import BondlingTask
 

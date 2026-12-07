@@ -559,6 +559,28 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
         self.assertFalse(t._start_youkai_battle(t._wait_youkai_entry(60)))
         self.assertEqual(t.change_auto_calls, 0)
 
+    def test_member_waits_for_the_next_battle_after_a_loading_frame(self):
+        from unittest.mock import Mock
+
+        t = _make_task(GoldYoukaiTask, UserStatus='队员', AttackNumber=2)
+        t.wait_click_feature = Mock(return_value=True)
+        t.click_green = Mock()
+        t.add_text(0.05, 0.92, '自动')
+        t._wait_and_click_settle = Mock(side_effect=lambda rect: t.remove_text('自动') or True)
+
+        def poll(check, **kw):
+            if state := check():
+                return state
+            t.add_text(0.05, 0.92, '自动')
+            return check()
+
+        t.wait_until = poll
+        self.assertTrue(t.Member_battle())
+        self.assertEqual(t._wait_and_click_settle.call_count, 2)
+        self.assertEqual(t.count, 3)
+        self.assertEqual(t.change_auto_calls, 1)
+        t.click_green.assert_called_once()
+
     def test_bright_drum_after_all_retries_stops_before_settlement(self):
         from unittest.mock import Mock
 

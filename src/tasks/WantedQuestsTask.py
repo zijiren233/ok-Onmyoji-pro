@@ -231,8 +231,7 @@ class WantedQuestsTask(BaseBattleTask):
             if self.ocr(match=re.compile('^挑战$'),
                         box=self.box_of_screen(*self._SECRET_CHALLENGE_BOX)):
                 return 'dungeon'
-            if self.ocr(match=re.compile('^准备$'),
-                        box=self.box_of_screen(*self.PREP_READY_BOX)):
+            if self.ready_drum_button():
                 return 'ready'
             return False
         return self.wait_until(landed, time_out=10, settle_time=0, raise_if_not_found=False,

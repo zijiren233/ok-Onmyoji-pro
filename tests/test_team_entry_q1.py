@@ -243,12 +243,25 @@ class SoulZonesIdentityTest(unittest.TestCase):
         self.assertFalse(t._hub_matched)  # 标志在 leader_battle 消费复位
 
     def test_leader_battle_scene_path_untouched(self):
+        from unittest.mock import patch
+
         t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=1)
         t.ready_drum_button = lambda rect=None: None
         self.assertFalse(t._hub_matched)
         t.add_text(0.17, 0.765, '通关时间00:23')  # 66/67 结算常驻文字：桩环境假胜一轮
+        t.click_rect_random = lambda *args, **kw: t.remove_text('通关时间00:23')
+
+        def poll(check, **kw):
+            for _ in range(6):
+                t.frame = FakeFrame()
+                if state := check():
+                    return state
+            return None
+
+        t.wait_until = poll
         # 队长走基类队长循环（大厅标志未置位时不误入匹配路分支）
-        self.assertTrue(t.leader_battle())
+        with patch('src.tasks.mixins.battle_settlement.time.monotonic', side_effect=range(100)):
+            self.assertTrue(t.leader_battle())
         self.assertEqual(t.back_home_calls, 1)  # SoulZones LEADER_EXIT_HOME_AND_BACK=False → Back_Home
 
     def _room_task(self, texts_with_room=True, remove_on_second_wait=False):
@@ -599,7 +612,13 @@ class YoukaiIdentityTest(unittest.TestCase):
         """打完一场房间即散：回主页重新匹配继续下一场（散房不再收工）。"""
         t = self._youkai_task(ExperienceYoukaiTask, UserStatus='自动匹配', **{'AttackNumber': 0})
         t.add_text(0.122, 0.057, '协战队伍')   # 初始在房
-        t.add_text(0.06, 0.93, '预设')         # 开打信号常驻（每轮立刻可读）
+        def wait_turn(check, **kw):
+            if kw['time_out'] == t.MATCH_ROOM_AUTO_START_TIMEOUT and t._still_in_room():
+                t.remove_text('协战队伍')
+                t.add_text(0.06, 0.93, '预设')
+            return check()
+
+        t.wait_until = wait_turn
         rooms = []
         settles = []
 

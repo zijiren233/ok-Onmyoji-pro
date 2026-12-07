@@ -195,10 +195,15 @@ class FightRecoveryTest(unittest.TestCase):
                 restored = self.task(folder)
                 restored.texts = [(0.5, 0.40, '确认退出战斗吗？'), (0.41, 0.61, '取消'), (0.58, 0.61, '确定')]
                 restored._battle_watch = Mock(return_value=(True, 71))
+                restored.apply_battle_controls = Mock(return_value=True)
                 with patch('src.tasks.AbyssShadowsTask.time.time', return_value=120):
                     self.assertTrue(restored._hunt_loop(('battle', None)))
-                self.assertEqual([key for kind, key in restored.clicks if kind == 'ocr'], [expected])
+                self.assertEqual([key for kind, key in restored.clicks if kind == 'box'], [expected])
                 restored._battle_watch.assert_called_once_with({}, self.key, target=None if expected == '确定' else target)
+                if expected == '取消':
+                    restored.apply_battle_controls.assert_called_once_with(first_battle=True)
+                else:
+                    restored.apply_battle_controls.assert_not_called()
 
     def test_interrupted_unreadable_settlement_prefers_actual_damage_on_replay(self):
         for state, final, want in (('settlement', 129, [129]), ('settlement', 0, []), ('scene', None, [7])):

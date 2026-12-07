@@ -215,11 +215,13 @@ class PlateWatchTest(unittest.TestCase):
         task._preset_swap_team = Mock(return_value=None)
         task._click_ball_slot = Mock(return_value='catch')
         task._plate_left = Mock(return_value=2)
-        task.executor.next_frame = lambda: object()
+        task.executor.frame = object()
+        task.executor.next_frame = lambda: task.executor.frame
         task.wait_until = self.ui.wait_until
+        task.click_box = self.ui.click_box
         task.wait_click_ocr, task.find_one = self.ui.wait_click_ocr, self.ui.find_one
         task.Back_Home, task.snapshot = Mock(), Mock()
-        self.ui.texts = [(0.9, 0.85, '挑战'), (0.42, 0.32, '百物式盘不足')]
+        self.ui.texts = [(0.9, 0.85, '挑战'), (0.42, 0.32, '百物式盘不足'), (0.58, 0.6, '确认')]
         self.assertFalse(task._run_impl())
         self.assertFalse(task._plate_exhausted)
         self.assertEqual(task.count, 1)
@@ -228,7 +230,8 @@ class PlateWatchTest(unittest.TestCase):
         task._dismiss_continue_screens.assert_not_called()
         task.Back_Home.assert_not_called()
 
-        self.ui.texts.append((0.58, 0.6, '确认'))
+        self.assertNotIn(('box', '确认'), self.ui.clicks)
+        self.ui.texts.append((0.48, 0.45, '确定退出战斗吗？'))
         self.assertTrue(task._run_impl())
         self.assertTrue(task._plate_exhausted)
         self.assertEqual(task.count, 2)
@@ -237,6 +240,7 @@ class PlateWatchTest(unittest.TestCase):
     def test_timeout_does_not_retry_when_exit_cannot_be_confirmed(self):
         self.task.wait_until = Mock(return_value=False)
         self.task._stone_screen = Mock(return_value=None)
+        self.task.battle_controls_visible = Mock(return_value=True)
         self.task._exit_no_plate.return_value = False
         self.assertIsNone(self.task._catch_battle_wait())
         self.task._exit_no_plate.assert_called_once_with(exhausted=False)

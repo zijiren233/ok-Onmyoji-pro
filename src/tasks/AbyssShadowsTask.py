@@ -74,6 +74,7 @@ class AbyssShadowsTask(BaseBattleTask):
     """按个人奖励名额和成绩目标调度各暗域的挑战。"""
 
     TEAM_SESSION = True
+    _auto_checked = False
 
     README = abyss_guide.README
     FLOW_CHART = abyss_guide.FLOW_CHART
@@ -790,7 +791,7 @@ class AbyssShadowsTask(BaseBattleTask):
         if entry == 'settlement':
             settled, damage = self._settle_click_through()
             return ('ok', damage) if settled else ('failed', None)
-        self.change_auto()
+        self._apply_abyss_controls()
         settled, damage = self._battle_watch(card, region_key, target=target)
         return ('ok', damage) if settled else ('failed', None)
 
@@ -951,6 +952,32 @@ class AbyssShadowsTask(BaseBattleTask):
 
     _TARGET_UNSET = object()
 
+    def _apply_abyss_controls(self):
+        if self.apply_battle_controls(first_battle=not self._auto_checked):
+            self._auto_checked = True
+
+    def _resume_battle(self, pending):
+        if pending:
+            key, target = pending['key'], pending['target']
+        else:
+            key = '恢复场'
+            target = 1 if self.config.get("Score Mode") == "摸一下" else None
+        if self.ocr(match=self.BATTLE_EXIT_PROMPT_RE, box=self.box_of_screen(*self.BATTLE_EXIT_PROMPT_BOX)):
+            confirmed = pending.get('confirmed_score', 0) if pending else 0
+            reached = target is not None and confirmed >= max(1, target)
+            match, box = (_OK_RE, self.POPUP_OK_BOX) if reached else ('取消', self.POPUP_CANCEL_BOX)
+            button = self.wait_until(lambda: self._exit_confirmation(box, button_match=match), time_out=3,
+                                     settle_time=0, post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
+            if not button:
+                if self.ocr(match=_SETTLE_RE, box=self.box_of_screen(*self.SETTLE_BOX)):
+                    return self._settle_click_through()
+                return False, None
+            self.click_box(button, after_sleep=1)
+            if reached:
+                return self._battle_watch({}, key, target=None)
+        self._apply_abyss_controls()
+        return self._battle_watch({}, key, target=target)
+
     def _battle_watch(self, card, region_key, target=_TARGET_UNSET):
         """等待结算，本场成绩达到所需点数时提前退出。"""
         if target is self._TARGET_UNSET:
@@ -960,9 +987,9 @@ class AbyssShadowsTask(BaseBattleTask):
         checkpoint = self._ledger.data.get('pending')
         observed = checkpoint.get('confirmed_score', 0) if checkpoint else 0
         checker = ConsecutiveThreshold(1)
+        settle_box = self.box_of_screen(*self.SETTLE_BOX)
         while time.time() < deadline and self.enabled:
-            if self.wait_ocr(match=_SETTLE_RE, box=self.box_of_screen(*self.SETTLE_BOX),
-                             raise_if_not_found=False, time_out=0.5):
+            if self.ocr(match=_SETTLE_RE, box=settle_box):
                 break
             # 等自然结算的打法只需确认一次参与，最终伤害从结算页读取。
             needs_score = target is not None or not observed
@@ -1127,6 +1154,7 @@ class AbyssShadowsTask(BaseBattleTask):
     def _hunt_loop(self, resume=None):
         """按区域优先顺序挑战奖励怪，再按配置回打或帮打。"""
         self._ledger_load()
+        self._auto_checked = False
         self._skip_keys = set()
         self._dead_strikes = {}
         self._fought_run = set()
@@ -1158,20 +1186,7 @@ class AbyssShadowsTask(BaseBattleTask):
                 if resume[0] == 'settlement':
                     settled, damage = self._settle_click_through()
                 else:
-                    target = 1 if self.config.get("Score Mode") == "摸一下" else None
-                    if pending:
-                        target = pending['target']
-                    if self.ocr(match=re.compile('确认退出战斗'), box=self.box_of_screen(*self.POPUP_TEXT_BOX)):
-                        confirmed = pending.get('confirmed_score', 0) if pending else 0
-                        if target is not None and confirmed >= max(1, target):
-                            button, box = _OK_RE, self.POPUP_OK_BOX
-                            target = None  # 已接续这次退场，等结算，不再重复退出。
-                        else:
-                            button, box = '取消', self.POPUP_CANCEL_BOX
-                        if not self.wait_click_ocr(match=button, box=self.box_of_screen(*box),
-                                                   time_out=3, raise_if_not_found=False, after_sleep=1):
-                            return False
-                    settled, damage = self._battle_watch({}, pending['key'] if pending else '恢复场', target=target)
+                    settled, damage = self._resume_battle(pending)
                 if not settled:
                     self.log_warning("恢复战斗时未能离开结算画面", screenshot=True, notify=True)
                     return False

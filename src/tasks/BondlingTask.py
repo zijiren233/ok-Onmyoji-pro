@@ -1246,7 +1246,8 @@ class BondlingTask(BaseBattleTask):
         if retry_visible:
             self.snapshot("契灵-再次结契进度未更新")
             return None
-        if self._stone_screen():
+        if self._stone_screen() or not (self.battle_controls_visible()
+                                       or self.find_one('Bondling_ManualPlate', threshold=0.82, box=plate_box)):
             self.snapshot("契灵-战斗超时且不在战场")
             return None
         self.log_warning("结契战斗结束超时（可能无盘子卡在选盘界面，尝试左上角退出）")

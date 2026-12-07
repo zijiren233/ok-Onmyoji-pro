@@ -409,7 +409,14 @@ class RealmRaidTask(BaseBattleTask):
                 return 'settled'
             return self.battle_entry_state()
 
-        return self.wait_battle_start(observe)
+        entry, clicked = self.wait_battle_start(observe)
+        if entry is None:
+            # 过场短暂残留进攻按钮，给开战完整的等待窗口后才判定仍在卡片面板。
+            box = self.box_of_screen(0.22, 0.18, 0.99, 0.98)
+            if (self.find_one('RealmRaid_Attack', threshold=0.7, box=box)
+                    or self.ocr(match=re.compile('^进攻$'), box=box)):
+                return 'not_started', clicked
+        return entry, clicked
 
     def _raid_retreat_once(self, x, y):
         """进入指定卡片后立即退战（点卡 → 进攻 → 战斗返回 → 确定 → 失败结算），不消耗突破券。
@@ -438,17 +445,18 @@ class RealmRaidTask(BaseBattleTask):
                 return self.Find_finish(self.BattleTime) == 2
             if entry != 'battle':
                 return False
-            if self.wait_click_feature('Battle_Back', threshold=0.7,
-                                       box=self.box_of_screen(0, 0, 0.1, 0.1),
-                                       raise_if_not_found=False, time_out=8, after_sleep=0.1):
-                # 点完返回后尽快点确定，避免进入首回合技能动画
-                if self.ocr_and_click('确定', box=self.box_of_screen(0.54, 0.55, 0.62, 0.70),
-                                      time_out=3):
-                    if self.wait_click_feature('Battle_Failure', threshold=0.7,
-                                               box=self.B('Battle_Failure'),
-                                               raise_if_not_found=False, time_out=10, after_sleep=0.5):
-                        self._bump('retreat')  # 主动退战与战败分开统计
-                        return True
+            if not self.wait_click_feature('Battle_Back', threshold=0.7, box=self.box_of_screen(0, 0, 0.1, 0.1),
+                                           raise_if_not_found=False, time_out=8, after_sleep=0.1):
+                return False
+            button = self.wait_until(self._exit_confirmation, time_out=3, settle_time=0,
+                                     post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
+            if not button:
+                return False
+            self.click_box(button, after_sleep=0.5)
+            if self.wait_click_feature('Battle_Failure', threshold=0.7, box=self.B('Battle_Failure'),
+                                       raise_if_not_found=False, time_out=10, after_sleep=0.5):
+                self._bump('retreat')
+                return True
             return False
         finally:
             self._coop_gate_suspend = saved_gate
@@ -726,6 +734,8 @@ class RealmRaidTask(BaseBattleTask):
         ]
         if target in state.dead_targets:
             skip_reason = "此前挑战失败"
+        elif target in state.unattackable:
+            skip_reason = "本盘无法挑战"
         elif target in broken_now:
             skip_reason = "已破"
         elif target in failed_now and target not in state.touched and viable_others:
@@ -746,12 +756,7 @@ class RealmRaidTask(BaseBattleTask):
                     self.personal_wait_refresh = True
                     return 'break', None
                 return 'continue', None  # 刷新成功：整盘换新，从第1个重新开始
-        self.count = self.count % 9 + 1
-        if self.count == 1:
-            # 绕盘一圈回到 1：翻面换向，死亡标记保留至刷新时清空，换向后重置连续跳过计数
-            self.forward = not self.forward
-            state.retreated = False
-            state.empty_streak = 0
+        self._advance_raid_card(state)
         return 'continue', None
 
     def _run_retreat_four(self, state, target, x, y, broken_now):
@@ -780,7 +785,7 @@ class RealmRaidTask(BaseBattleTask):
 
     def _enter_raid_target(self, state, target, x, y):
         """点击目标卡片并进攻，处理补锁、每日上限检测及首战准备/自动检查。
-        返回 'entered' | 'capped' | 'not_started'。"""
+        返回 'entered' | 'capped' | 'no_tickets' | 'not_started'。"""
         if self._raid_page_visible():
             if state.relock_once:
                 self.log_info("锁住阵容")
@@ -803,14 +808,20 @@ class RealmRaidTask(BaseBattleTask):
         if not started:
             return 'not_started'
 
-        state.empty_streak = 0
-        state.touched.add(target)  # 标记本会话已交手，后续不再按失败标记重复计败
         self.log_info(f"点击第 {target} 个")
         # 点「进攻」后立即检测每日上限提示，命中则直接结束个人阶段
         if self._raid_cap_hit('个人阶段'):
             return 'capped'
 
         entry, state.relock_once = self._wait_raid_entry()
+        if entry == 'not_started':
+            self.click_relative(*self._TAB_POINTS['personal'], after_sleep=0.5)
+            if self._personal_tickets() == 0:
+                self.log_info("个人突破券已用尽，结束个人阶段")
+                return 'no_tickets'
+            return 'not_started'
+        state.empty_streak = 0
+        state.touched.add(target)  # 后续不再按该目标的失败标记重复计败。
         if entry != 'battle':
             return 'entered'  # 进攻已点，由结算流程核对结果。
         self.apply_battle_controls(first_battle=not state.team_ready)
@@ -821,9 +832,9 @@ class RealmRaidTask(BaseBattleTask):
         """记录无法进入战斗的目标，连续满 9 个时尝试刷新换盘。
         返回 'advance' | 'continue' | 'break'。"""
         state.empty_streak += 1
-        state.unattackable.add(target)  # 两次尝试均未找到进攻按钮，从可打目标判定中剔除
+        state.unattackable.add(target)
         state.retry = 0
-        self.log_warning(f"第 {target} 个目标没找到进攻，跳过（已连续 {state.empty_streak} 个目标无法挑战）")
+        self.log_warning(f"第 {target} 个目标未能开战，跳过（已连续 {state.empty_streak} 个目标无法挑战）")
         if state.empty_streak >= 9:
             if not self._try_refresh_board(state):
                 self.personal_wait_refresh = True
@@ -868,17 +879,14 @@ class RealmRaidTask(BaseBattleTask):
                 what=f"三连胜奖励弹窗(第{self.count}个)", probe_time_out=0.7)
         return 'done'
 
-    def _advance_raid_turn(self, state):
-        """推进单轮挑战计数、第 9 格翻面换向并触发战间短休。"""
-        self.log_info(f"挑战第 {self.count} 个对手，本轮第 {self.trigger_count}/{state.attack_num} 场")
+    def _advance_raid_card(self, state):
+        """移到下一张卡，扫完九张后换向。"""
         if self.count == 9:
             # 打完第 9 个目标后翻面换向并重置本轮退四与连续跳过计数；死亡标记保留至刷新时清空
             self.forward = not self.forward
             state.retreated = False
             state.empty_streak = 0
         self.count = self.count % 9 + 1
-        self.trigger_count += 1
-        self._grind_rest("结界突破")
 
     def realmraid_battle(self, max_attacks=None):
         state = self._init_raid_session(max_attacks)
@@ -907,9 +915,14 @@ class RealmRaidTask(BaseBattleTask):
             enter_status = self._enter_raid_target(state, target, x, y)
             if enter_status == 'capped':
                 return False
+            if enter_status == 'no_tickets':
+                return True
             if enter_status == 'entered':
                 if self._settle_raid_battle(state, target) == 'retry':
                     continue
+                self.log_info(f"挑战第 {target} 个对手，本轮第 {self.trigger_count}/{state.attack_num} 场")
+                self.trigger_count += 1
+                self._grind_rest("结界突破")
             else:
                 miss_action = self._handle_unattackable_target(state, target)
                 if miss_action == 'break':
@@ -917,7 +930,7 @@ class RealmRaidTask(BaseBattleTask):
                 if miss_action == 'continue':
                     continue
 
-            self._advance_raid_turn(state)
+            self._advance_raid_card(state)
         return True
 
     # 寮页左下「阵容」木牌按钮（金色挂锁图标 ≈0.17,0.86；搜索框覆盖整个按钮）
@@ -1179,22 +1192,21 @@ class RealmRaidTask(BaseBattleTask):
             # 点「进攻」后先检测每日上限提示（不限时段），命中即干净收尾
             if self._raid_cap_hit('寮阶段'):
                 return True
-            if _in_ryou_limited_window() \
-                    and self.ocr(match=re.compile("进攻"),
-                                 box=self.box_of_screen(0.32, 0.18, 0.87, 0.92)):
-                # 点进攻后面板仍存在表示未进入战斗，根据剩余次数区分单卡不可挑战与次数耗尽
-                left = self._ryou_attempts()
-                if left:
-                    self.log_warning(f"第 {target} 个点了进攻没进战斗（剩余次数 {left}），这张卡不可挑战，换下一张")
-                    self.snapshot(f"寮页-第{target}个未开战")
-                    skipped.add(target)
-                    self._ryou_reenter()  # 面板还开着：回主页再进寮页把它关掉
-                    continue
-                self.log_info("次数耗尽结束战斗")
-                self.snapshot("寮页-次数耗尽")
-                return True
-
             entry, relock = self._wait_raid_entry()
+            if entry == 'not_started':
+                if _in_ryou_limited_window():
+                    left = self._wait_ryou_attempts()
+                    if left is None:
+                        self.log_warning("未读到寮突破剩余次数，跳过本轮寮阶段")
+                        return False
+                    if left == 0:
+                        self.log_info("次数耗尽结束战斗")
+                        return True
+                self.log_warning(f"第 {target} 个目标未能开战，换下一张")
+                self.snapshot(f"寮页-第{target}个未开战")
+                skipped.add(target)
+                self._ryou_reenter()
+                continue
             if entry == 'battle':
                 self.apply_battle_controls(first_battle=not auto_checked)
                 auto_checked = True

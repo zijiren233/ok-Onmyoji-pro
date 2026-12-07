@@ -21,6 +21,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
+from tests._vision_frames import VisionFrameTest
 
 if OK_AVAILABLE:
     from src.tasks.BaseBattleTask import BaseBattleTask
@@ -640,6 +641,25 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         self.assertEqual(task.find_finish_inputs, [])   # 未开打：无弃场代价
         self.assertEqual(task.exit_calls, [True])       # 从准备页盲点箭头退出（on_prep）
         self.assertTrue(any('准备页未响应' in w for w in task.warnings))
+
+
+class SecretLandingFramesTest(VisionFrameTest):
+    def test_wait_for_lit_drum_before_following_next_round(self):
+        task = self.task(WantedQuestsTask)
+        task.click_box = self.fail
+        states = []
+
+        def replay(check, **_):
+            for page in ('313', '314'):
+                self.set_frame(page)
+                state = check()
+                states.append(state)
+                if state:
+                    return state
+
+        task.wait_until = replay
+        self.assertEqual(task._secret_wait_next_round(), 'ready')
+        self.assertEqual(states, [False, 'ready'])
 
 
 @_requires_ok

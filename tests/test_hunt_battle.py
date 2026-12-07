@@ -54,11 +54,12 @@ class HuntBattleTest(unittest.TestCase):
                 return result
             for sample in upcoming:
                 frame_index, frame = sample
+                task.executor.frame = frame
                 if result := condition():
                     return result
             return None
 
-        def ocr(box, match=None):
+        def ocr(box, match=None, **_):
             texts = []
             if box == task.RESULT_BOX and frame.result is not None:
                 texts = ["本次伤害", str(frame.result)]

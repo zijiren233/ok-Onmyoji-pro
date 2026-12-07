@@ -347,10 +347,28 @@ class MatchedRoomFramesTest(VisionFrameTest):
                 self.set_frame(page)
                 task = self.task(NianBeastTask)
                 task._round_entered = True
-                task.Find_finish = Mock(return_value=1)
+                task._stamina_recent = lambda: False
+                task.snapshot = Mock()
+                task.click_rect_random = Mock()
+                task._bump = Mock()
                 task.wait_until = lambda check, **_: check()
                 self.assertFalse(task._wait_battle_result())
-                task.Find_finish.assert_called_once()
+                self.assertTrue(task.click_rect_random.called)
+                task._bump.assert_called_once_with('timeout_fight')
+
+    def test_disband_intercepts_the_ready_wait_on_the_first_home_or_lobby_frame(self):
+        for number in ('175', '166'):
+            with self.subTest(number=number):
+                task = self.task(NianBeastTask)
+                self.set_frame(number)
+
+                def check_current(check, **kw):
+                    state = check()
+                    self.assertTrue(state, f"散房后不应继续等待 {kw['time_out']} 秒")
+                    return state
+
+                task.wait_until = check_current
+                self.assertEqual(task._matched_ready_up(task.MATCH_READY_WAIT), 'disbanded')
 
 
 if __name__ == "__main__":

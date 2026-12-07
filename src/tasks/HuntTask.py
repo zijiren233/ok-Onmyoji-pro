@@ -198,13 +198,6 @@ class HuntTask(BaseBattleTask):
         hits = self.ocr(match='本次伤害', box=self.box_of_screen(*self.RESULT_BOX))
         return hits[0] if hits else None
 
-    def _exit_confirmation(self):
-        prompt = self.ocr(match=self.BATTLE_EXIT_PROMPT_RE, box=self.box_of_screen(*self.BATTLE_EXIT_PROMPT_BOX))
-        if prompt:
-            buttons = self.ocr(match=re.compile(r'^(确定|确认)$'), box=self.box_of_screen(*self.POPUP_OK_BOX))
-            return buttons[0] if buttons else None
-        return None
-
     def _wait_hunt_result(self, target):
         threshold = ConsecutiveThreshold(target) if target is not None else None
         exit_clicks = confirm_clicks = 0

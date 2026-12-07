@@ -152,14 +152,36 @@ class GameplayFrameTest(VisionFrameTest):
                 task._time_up = task._stamina_recent = lambda: False
                 task.Back_Home = task._lock_team = task._member_first_settle_extra = Mock()
                 task.wait_click_feature = Mock(return_value=False)
-                task.wait_until = lambda check, **kw: check()
-                task.Find_finish = Mock(side_effect=lambda _: self.set_frame(next_frame) or 1)
+
+                def wait_current(check, **kw):
+                    if kw['time_out'] == task.MEMBER_READY_WAIT and task.count == 2:
+                        self.set_frame(next_frame)
+                    return check()
+
+                task.wait_until = wait_current
+                task.Find_finish = Mock(side_effect=lambda _: self.set_frame('55') or 1)
                 task.change_auto = Mock()
                 task.click_green = Mock()
                 self.assertTrue(task.Member_battle())
                 task.change_auto.assert_called_once()
                 self.assertEqual(task.click_green.call_count, int(next_frame == '76'))
                 self.assertEqual(task.Find_finish.call_count, 1 if next_frame == '175' else 2)
+
+    def test_soul_match_does_not_count_a_reward_page_twice(self):
+        for page in ('67', '194'):
+            with self.subTest(page=page):
+                self.set_frame(page)
+                task = self.task(SoulZonesTask)
+                task.config.update(UserStatus='自动匹配', AttackNumber=2)
+                task._time_up = task._stamina_recent = lambda: False
+                task.wait_until = lambda check, **kw: check()
+                task.snapshot = task.Back_Home = Mock()
+                task._bump = Mock()
+                task.click_rect_random = Mock()  # 点击未让奖励页关闭
+                self.assertFalse(task._matched_member_loop())
+                self.assertTrue(task.click_rect_random.called)
+                task._bump.assert_called_once_with('timeout_fight')
+                self.assertEqual(task.count, 1)
 
     def test_room_hub_home_and_battle_are_distinguishable(self):
         task = self.task(SekijiTask)
@@ -226,6 +248,29 @@ class GameplayFrameTest(VisionFrameTest):
         task.change_auto.assert_not_called()
         self.assertEqual(clicks, ['准备', task.LEADER_SETTLE_RECT, task.LEADER_SETTLE_RECT])
         self.assertTrue(task._still_in_room())
+
+    def test_youkai_preparation_applies_controls_only_after_entering_battle(self):
+        for count, landing in ((1, '76'), (2, '76'), (1, '235'), (2, '235')):
+            with self.subTest(round=count, landing=landing):
+                self.set_frame('234')
+                task = self.task(ExperienceYoukaiTask)
+                task.count = count
+                task.click_box = Mock(side_effect=lambda *a, **kw: self.set_frame(landing))
+                task.change_auto = Mock()
+                task.click_green = Mock()
+
+                def replay(check, **kw):
+                    for _ in range(4):
+                        self.executor.frame = self.executor.frame.copy()
+                        if state := check():
+                            return state
+                    return None
+
+                task.wait_until = replay
+                self.assertTrue(task._start_youkai_battle('prep'))
+                task.click_box.assert_called_once()
+                self.assertEqual(task.change_auto.call_count, int(count == 1 and landing == '76'))
+                self.assertEqual(task.click_green.call_count, int(count == 2 and landing == '76'))
 
     def test_youkai_stuck_result_is_not_a_completed_round(self):
         from src.tasks.GoldYoukaiTask import GoldYoukaiTask
@@ -332,14 +377,18 @@ class GameplayFrameTest(VisionFrameTest):
         task = self.task(SoulZonesTask)
         task._stamina_recent = lambda: False
         task.sleep = task.snapshot = task._bump = Mock()
-        task.wait_until = lambda condition, **kw: condition()
-        task.wait_ocr = lambda box, match, **kw: task.ocr(box=box, match=match)
-        task.wait_feature = lambda name, box, threshold, **kw: task.find_one(name, threshold=threshold, box=box)
+        def replay(check, **_):
+            for _ in range(4):
+                self.executor.frame = self.executor.frame.copy()
+                if result := check():
+                    return result
+
+        task.wait_until = replay
         for number, expected in [('65', 2), ('67', 1), ('194', 1), ('211', 3), ('76', 3),
                                  ('234', 3), ('193', 3), ('190', 3)]:
             with self.subTest(frame=number):
                 self.set_frame(number)
-                task.click_rect_random = Mock()
+                task.click_rect_random = Mock(side_effect=lambda *a, **kw: self.set_frame('193'))
                 self.assertEqual(task.Find_finish(1), expected)
                 self.assertEqual(task.click_rect_random.called, expected != 3)
         self.set_frame('66')

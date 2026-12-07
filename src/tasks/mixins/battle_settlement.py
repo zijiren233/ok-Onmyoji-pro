@@ -1,0 +1,127 @@
+"""通用胜败横幅、式神经验与奖励页的识别和收尾。"""
+import re
+import time
+
+
+class BattleSettlementMixin:
+    def _dismiss_continue_screens(self, max_rounds=3, probe_time_out=0.0,
+                                  after_sleep=0.5, what="奖励弹窗",
+                                  tip=None, tip_box=None, click_rect=None, first_click_delay=0.0):
+        """看到「点击屏幕继续」后关闭结算弹窗。首点延迟用于等待动画，延迟后复核提示。
+        probe_time_out 指定首轮等提示出现的时长。点满 max_rounds 次后提示仍在则返回 False。"""
+        tip = tip or self.CONTINUE_TIP_RE
+        box = self.box_of_screen(*(tip_box or self.CONTINUE_TIP_BOX))
+        rect = click_rect or self.CONTINUE_TAP_RECT
+        for i in range(max_rounds):
+            if probe_time_out > 0 and i == 0:
+                hit = self.wait_ocr(match=tip, box=box, raise_if_not_found=False,
+                                    time_out=probe_time_out)
+            else:
+                hit = self.ocr(match=tip, box=box)
+            if not hit:
+                return True
+            if i == 0:
+                if first_click_delay > 0:
+                    self.sleep(first_click_delay)
+                    if not self.ocr(match=tip, box=box):
+                        return True
+                self.log_info(f"点击关闭{what}")
+            else:
+                self.log_info(f"{what}仍在，第 {i} 次补点")
+            self.click_rect_random(rect, after_sleep=after_sleep)
+        if self.ocr(match=tip, box=box):   # 耗尽再复核一帧，防渲染延迟误报
+            self.log_warning(f"{what}连续 {max_rounds} 轮未点掉，tip 仍在", notify=True)
+            self.snapshot(f"{what}-未关")
+            return False
+        return True
+
+    def _battle_clear_time_visible(self):
+        return bool(self.ocr(match=re.compile('通关时间'), box=self.box_of_screen(0.04, 0.71, 0.30, 0.92)))
+
+    def battle_result_visible(self):
+        return bool(self._settlement_page())
+
+    def _settlement_page(self, *, read_tip=False, read_time=False):
+        for name in ('Battle_Success', 'Battle_Failure'):
+            if hit := self.find_one(name, threshold=0.9, box=self.B(name)):
+                return name, hit
+        if button := self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish')):
+            return 'reward', button
+        if read_time and self._battle_clear_time_visible():
+            return 'clear_time', self.CONTINUE_TAP_RECT
+        if read_tip:
+            tip = self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX))
+            if tip:
+                # 庭院也有同样的继续提示。至少两个式神等级才能确认是战斗经验页。
+                levels = self.ocr(match=re.compile(r'^LV\.?\s*\d+', re.I), box=self.box_of_screen(0.26, 0.45, 0.89, 0.54))
+                if len(levels) >= 2:
+                    return 'experience', tip[0]
+        return None
+
+    def Find_finish(self, battle_time):
+        """等待并关闭本场结算。1 为胜利，2 为失败，3 为超时或结算未关闭。"""
+        if self._stamina_recent():
+            self.log_warning('体力不足拦截：本轮挑战未生效，跳过结算等待')
+            return 3
+
+        polls = 0
+
+        def observe():
+            nonlocal polls
+            polls += 1
+            # 战斗中每轮查模板，隔轮才做 OCR。经验页和通关时间共用这个识别预算。
+            frame = self.frame
+            page = self._settlement_page(read_tip=polls % 4 == 1, read_time=polls % 4 == 3)
+            return page if self.frame is frame else None
+
+        page = self.wait_until(observe, time_out=battle_time, settle_time=0, post_action=lambda: self.sleep(0.2))
+        if page:
+            lost = page[0] == 'Battle_Failure'
+            if self._close_battle_settlement(page):
+                self._bump('lose' if lost else 'win')
+                return 2 if lost else 1
+            self.log_warning('结算页面未关闭')
+            self.snapshot('结算页面未关闭')
+        else:
+            self.log_warning('战斗结束超时')
+            self.snapshot('战斗结束超时')
+        self._bump('timeout_fight')
+        return 3
+
+    def _close_battle_settlement(self, page):
+        """横幅、经验和通关时间后留出奖励动画窗口，奖励或失败页关闭后即可交还。"""
+        previous = None
+        attempts = 0
+        for _ in range(6):
+            kind, target = page
+            attempts = attempts + 1 if kind == previous else 1
+            if attempts > 3:
+                break
+            previous = kind
+            last_frame = self.frame
+            grace = 0 if kind in ('reward', 'Battle_Failure') else 3
+            close_after = time.monotonic() + grace
+            self.click_rect_random(target, after_sleep=0.65)
+            empty_frames = 0
+
+            def followup():
+                nonlocal empty_frames, last_frame
+                frame = self.frame
+                if frame is None or frame is last_frame:
+                    return None
+                last_frame = frame
+                found = self._settlement_page(read_tip=True, read_time=True)
+                if self.frame is not frame:
+                    return None
+                if found:
+                    return found
+                empty_frames += 1
+                return 'closed' if empty_frames >= 2 and time.monotonic() >= close_after else None
+
+            page = self.wait_until(followup, time_out=grace + 2, settle_time=0,
+                                   post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
+            if page == 'closed':
+                return True
+            if not page:
+                break
+        return False

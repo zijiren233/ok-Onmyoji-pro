@@ -98,11 +98,15 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             return 'prep'
         return None
 
-    def _wait_youkai_entry(self, timeout, *, matched=False):
+    def _wait_youkai_entry(self, timeout, *, matched=False, following=False):
         def entered():
+            if self._still_in_room():
+                return None
             if state := self._youkai_entry_state():
                 return state
-            if matched and not self._still_in_room() and (self._hub_page_visible() or self._find_home_features()):
+            if (matched or following) and (self._hub_page_visible() or self._find_home_features()):
+                return 'disbanded'
+            if following and self.base_scene():
                 return 'disbanded'
             return None
 
@@ -123,8 +127,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
         elif self._preset_swap_team():
             self.log_warning('已跳过准备页，无法应用指定队伍')
             return False
-        if state != 'settled':
-            self.change_auto()
+        if state == 'battle':
+            self.apply_battle_controls(first_battle=self.count == 1)
         return True
 
     def _wait_and_click_settle(
@@ -318,12 +322,6 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             if self._stamina_recent():
                 # 体力收工按完成计（首轮生效，体力恢复后可再跑）
                 return self._stamina_quit("妖怪队员跟随")
-            state = None
-            if self.count > 1 and not self._still_in_room():
-                state = self._youkai_entry_state()
-                if not state:
-                    self.log_info("队伍已散，队员收工")
-                    break
             # 仅第一场战斗前需要接受队长邀请
             if self.count == 1:
                 self.log_info("等待邀请")
@@ -340,7 +338,11 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                     return False
                 self.log_info("进入队伍")
 
-            if not self._start_youkai_battle(state or self._wait_youkai_entry(120)):
+            state = self._wait_youkai_entry(120, following=self.count > 1)
+            if state == 'disbanded':
+                self.log_info("队伍已散，队员收工")
+                break
+            if not self._start_youkai_battle(state):
                 return False
 
             if self._wait_and_click_settle(self.LEADER_SETTLE_RECT):
