@@ -13,6 +13,11 @@ from tests._support import requires_ok
 ASSETS = Path(os.environ.get('OK_ASSET_LIB') or Path.home() / '.zcode/assets/ok-Onmyoji')
 
 
+def requires_local_frames(*numbers):
+    available = all(any(ASSETS.glob(f'{number}_*.png')) for number in numbers)
+    return unittest.skipUnless(available, f'需要本地截图 {", ".join(numbers)}')
+
+
 @requires_ok
 @unittest.skipUnless(ASSETS.is_dir() and find_spec('onnxocr'), '需要本地截图和应用 OCR')
 class VisionFrameTest(unittest.TestCase):

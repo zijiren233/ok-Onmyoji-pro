@@ -23,7 +23,7 @@ def _return_action(task, frame):
         return 'dialog', confirm if leave else read('取消', (0.31, 0.51, 0.5, 0.70))
     if screen == 'confirm':
         return 'cancel', read('取消', (0.31, 0.51, 0.5, 0.70))
-    if abandon := read(re.compile('^(放弃结契|放弃)$'), (0.27, 0.77, 0.51, 0.95)):
+    if abandon := read(task.CAP_ABANDON_RE, task.CAP_ABANDON_BOX):
         return 'abandon', abandon
     if read(task.CONTINUE_TIP_RE, task.CONTINUE_TIP_BOX):
         return 'continue', task.box_of_screen(*task.CONTINUE_TAP_RECT)

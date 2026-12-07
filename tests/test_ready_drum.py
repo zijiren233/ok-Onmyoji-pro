@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tests._support import requires_ok
-from tests._vision_frames import VisionFrameTest
+from tests._vision_frames import VisionFrameTest, requires_local_frames
 
 
 @requires_ok
@@ -123,6 +123,48 @@ class ReadyDrumSequenceTest(unittest.TestCase):
 
 
 class ReadyDrumFrameTest(VisionFrameTest):
+    @requires_local_frames('321a', '321', '322')
+    def test_bondling_auto_and_manual_toggle_on_distinct_frames(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        for frames, expected in ((('321a', '321'), []), (('322', '321'), []),
+                                 (('322', '322', '321'), ['手动'])):
+            with self.subTest(frames=frames):
+                task = self.task(BondlingTask)
+                clicks = []
+                self.set_frame(frames[0])
+                self.assertEqual(task._read_battle_controls()[0].name, '手动' if frames[0] == '322' else '自动')
+                def replay(check, **_):
+                    for page in frames:
+                        self.set_frame(page)
+                        self.executor.frame = self.executor.frame.copy()
+                        if state := check():
+                            return state
+                task.wait_until = replay
+                task.click = lambda button, **_: clicks.append(button.name)
+                self.assertTrue(task.change_auto())
+                self.assertEqual(clicks, expected)
+
+    @requires_local_frames('320', '321a', '321', '322')
+    def test_scaled_bondling_mode_labels_and_skill_fallback(self):
+        import cv2
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task(BondlingTask)
+        task.wait_until = lambda check, **_: check()
+        task.click = Mock()
+        for page in ('321a', '321', '322', '320'):
+            self.set_frame(page)
+            source = self.executor.frame
+            for width in (960, 1280, 1600, 1920, 2560):
+                with self.subTest(page=page, width=width):
+                    height = width * 9 // 16
+                    self.executor.frame = cv2.resize(source, (width, height))
+                    self.executor.method = SimpleNamespace(width=width, height=height)
+                    self.assertEqual(task.battle_controls_visible(), page != '320')
+                    self.assertEqual(task.change_auto(), page in ('321a', '321'))
+                    task.click.assert_not_called()
+
     def test_a_missed_or_misread_drum_keeps_the_first_bright_frame(self):
         from src.tasks.BaseBattleTask import BaseBattleTask
 

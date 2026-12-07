@@ -60,6 +60,7 @@ class ChangeAutoVictoryTest(unittest.TestCase):
             green_rects = []
 
         task = FakeBattle()
+        task.frame = object()
         task.config = {"Green Enable": 0}   # GreenNum=0，跳过绿标分支
         task.features = list(features)
         task.texts = list(texts)
@@ -90,19 +91,26 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         self.assertEqual(task.clicks, [])
         self.assertEqual(task.ocr.call_count, 1)
 
-    def test_manual_mode_clicks_toggle(self):
-        """底栏读到「手动」：点击切换（真实框架会再轮询确认，桩内单轮即返回）。"""
+    def test_one_manual_read_does_not_toggle(self):
         task = self._task(features=[], texts=[(0.05, 0.92, '手动')])
-        task.change_auto()
-        self.assertIn(('click', '手动'), task.clicks)
+        self.assertFalse(task.change_auto())
+        self.assertEqual(task.clicks, [])
+
+    def test_conflicting_mode_labels_do_not_confirm_or_toggle(self):
+        task = self._task([], [(0.05, 0.92, '手动'), (0.051, 0.92, '自动')])
+        self.assertIsNone(task.battle_entry_state())
+        self.assertFalse(task.change_auto())
+        self.assertEqual(task.clicks, [])
 
     def test_manual_then_auto_multi_round_confirms(self):
-        """多轮重试链：第一轮见「手动」点击切换，第二轮复验见「自动」确认 True。"""
+        """两帧手动后切换，自动出现后只点一次绿标。"""
         task = self._task(features=[], texts=[(0.05, 0.92, '手动')])
 
         def fake_wait_until(condition, **kw):
-            r = condition()          # 桩只跑两轮：首轮切手动，次轮复验
-            return r if r else condition()
+            for _ in range(3):
+                task.frame = object()
+                if state := condition():
+                    return state
 
         task.wait_until = fake_wait_until
 
@@ -114,6 +122,36 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         task.on_click = _on_click
         self.assertTrue(task.change_auto())
         self.assertEqual(task.clicks, [('click', '手动'), ('rel', (0.1, 0.75))])
+
+    def test_manual_retry_needs_fresh_reads_after_response_window(self):
+        manual = '手动'
+        for states, expect_times in (
+                ([(0, manual), (0.2, manual), (1.015, manual), (1.7, '自动')], [0.2]),
+                ([(0, manual), (0.2, manual), (1.8, manual), (2.0, '原帧'), (2.1, '漏读'),
+                  (2.3, manual), (2.5, manual), (4.2, manual), (4.4, manual)], [0.2, 2.5]),
+                ([(0, manual), (0.2, '原帧'), (0.4, '自动')], []),
+                ([(0, manual), (0.2, '技能栏'), (0.4, '自动')], [])):
+            with self.subTest(states=states):
+                task = self._task([], [])
+                clicks = []
+                task.on_click = lambda *_: clicks.append(now)
+                task.log_warning = mock.Mock()
+                def poll(check, **_):
+                    nonlocal now
+                    for timestamp, label in states:
+                        now = timestamp
+                        if label != '原帧':
+                            task.frame = object()
+                            task.texts = [(0.05, 0.92, manual if label == '技能栏' else label)]
+                            if label == '技能栏':
+                                task.texts += [(0.60, 0.97, '妖术'), (0.80, 0.97, '普攻')]
+                        if state := check():
+                            return state
+                now = 0
+                task.wait_until = poll
+                with mock.patch.object(base_battle_module.time, 'monotonic', side_effect=lambda: now):
+                    self.assertEqual(task.change_auto(), states[-1][1] == '自动')
+                self.assertEqual(clicks, expect_times)
 
     def test_entry_control_is_consumed_once_only_on_its_recent_frame(self):
         import numpy as np
@@ -139,6 +177,25 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         self.assertIsNone(task.battle_entry_state())
         task.texts.append((0.56, 0.975, '妖术'))
         self.assertEqual(task.battle_entry_state(), 'battle')
+        self.assertFalse(task.change_auto())
+        task.texts.append((0.77, 0.975, '普攻'))
+        self.assertTrue(task.change_auto())
+        self.assertEqual(task.clicks, [])
+
+    def test_settlement_after_toggle_ends_wait_without_retry_or_green(self):
+        task = self._task([], [(0.05, 0.92, '手动')])
+        task.green_rects = {1: (0.08, 0.71, 0.12, 0.79)}
+        task.config['Green Enable'] = 1
+        def poll(check, **_):
+            for settled in (False, False, True):
+                task.frame = object()
+                if settled:
+                    task.features = [(0.3, 0.3, 'Battle_Success')]
+                if state := check():
+                    return state
+        task.wait_until = poll
+        self.assertTrue(task.change_auto())
+        self.assertEqual(task.clicks, [('click', '手动')])
 
     def test_prepare_battle_only_applies_controls_after_confirming_battle(self):
         for state in ('battle', 'settled', None):

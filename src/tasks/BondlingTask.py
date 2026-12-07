@@ -163,6 +163,8 @@ class BondlingTask(BaseBattleTask):
     BALL_SLOTS = [(0.19, 0.72), (0.35, 0.75), (0.55, 0.69), (0.74, 0.70)]
     MANUAL_PLATE_BOX = (0.42, 0.50, 0.60, 0.78)
     CAP_RESULT_BOX = (0.20, 0.30, 0.96, 0.94)  # 结契失败（放弃/再次结契）与结契成功展示页（联结成功/升至 N 级解锁）合并框
+    CAP_ABANDON_BOX = (0.27, 0.77, 0.51, 0.95)
+    CAP_ABANDON_RE = re.compile(r'^(?:放弃结契|放弃)$')
 
     # 结契结算合并正则（覆盖：成功展示页/失败放弃/式盘不足）
     CAP_RESULT_RE = re.compile(r'结契成功|捕获成功|升至\s*(?:10|20)\s*级解锁|联结成功|结契失败|捕获失败|'
@@ -1150,8 +1152,12 @@ class BondlingTask(BaseBattleTask):
             self.log_warning("未找到退出结契的确认按钮，任务停止")
             self.snapshot("契灵-未确认退出结契")
             return False
-        # 确认后弹出失败结算页，点空白退出回到结契页
+        # 退战后可能出现带操作按钮的结契失败页，也可能出现通用失败横幅。
         for _ in range(3):
+            if self.ocr(match=self.CAP_ABANDON_RE, box=self.box_of_screen(*self.CAP_ABANDON_BOX)):
+                if not self._leave_failed_catch():
+                    return False
+                break
             if not (self.find_one('Battle_Failure', threshold=0.85, box=self.B('Battle_Failure'))
                     or self.wait_ocr(match=re.compile('失败|点击屏幕继续|再次挑战'),
                                      box=self.box_of_screen(0.25, 0.15, 0.80, 0.98),
@@ -1175,6 +1181,21 @@ class BondlingTask(BaseBattleTask):
                 and not self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success'))):
             return True
         self.snapshot("契灵-结算界面未关闭")
+        return False
+
+    def _leave_failed_catch(self):
+        box = self.box_of_screen(*self.CAP_ABANDON_BOX)
+
+        def visible():
+            return self.ocr(match=self.CAP_ABANDON_RE, box=box)
+
+        def click():
+            if buttons := visible():
+                self.click_box(buttons[0], after_sleep=0.35)
+
+        if self.click_entry_confirm(click, lambda: not visible(), signal='gone', pre_check=False):
+            return True
+        self.log_warning("未能确认「放弃结契」按钮已关闭，停止结契", screenshot=True)
         return False
 
     def _catch_battle_wait(self):
@@ -1221,8 +1242,7 @@ class BondlingTask(BaseBattleTask):
                         self.log_info(f"再次结契（已用 {used}/{limit} 次）")
                     return False
             if any(label in ('放弃', '放弃结契') for label in labels):
-                win = False
-                self.click_rect_random((0.30, 0.83, 0.48, 0.91))   # 「放弃结契」按钮
+                win = False if self._leave_failed_catch() else None
                 return True
             if '式盘不足' in text:
                 exited = self._exit_no_plate()
