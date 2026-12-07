@@ -337,8 +337,7 @@ class CallSiteRegressionTest(unittest.TestCase):
         task.on_click = lambda kind, key: task.remove_text('获得奖励')
         bumps = []
         task._bump = lambda key: bumps.append(key)
-        task._dismiss_continue_screens = lambda **kw: True
-        task._wait_stone_screen = lambda *_: 'catch'
+        task._stone_screen = lambda **_: 'catch'
         self.assertEqual(task._catch_battle_wait(), 'settled')
         self.assertEqual(_taps(task), [('rel', (0.25, 0.25))])  # 调用方自带动作区的中心
         self.assertEqual(bumps, [])

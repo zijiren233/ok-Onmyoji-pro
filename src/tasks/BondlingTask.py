@@ -1169,17 +1169,55 @@ class BondlingTask(BaseBattleTask):
         self._plate_exhausted = exhausted
         return True
 
+    @classmethod
+    def _capture_success(cls, labels):
+        return (any(cls.CAP_WIN_TITLE.fullmatch(label) for label in labels)
+                or {'升至10级解锁', '升至20级解锁'}.issubset({''.join(s.split()) for s in labels}))
+
+    def _catch_settlement_page(self):
+        frame = self.frame
+        if self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX), frame=frame):
+            return 'bowl', frame
+        screen = self._stone_screen(frame=frame)
+        if screen == 'reward':
+            return screen, frame
+        if screen not in (None, 'catch', 'search'):
+            return None
+        hits = self.ocr(match=self.CAP_RESULT_RE, box=self.box_of_screen(*self.CAP_RESULT_BOX), frame=frame)
+        labels = [hit.name.strip() for hit in hits]
+        if self._capture_success(labels):
+            return 'showcase', frame
+        if (screen and not any(self.CAP_OVERLAY_RE.search(label) for label in labels)
+                and not any(self.find_one(name, threshold=0.9, box=self.B(name), frame=frame)
+                            for name in ('Battle_Failure', 'Battle_Success'))):
+            return screen, frame
+        return None
+
     def _finish_catch_screens(self):
-        if not self._dismiss_continue_screens(max_rounds=3, probe_time_out=2.5, what="奖励碗", first_click_delay=0.35):
-            return False
-        screen = self._wait_stone_screen('reward', 'catch', 'search')
-        if screen == 'reward' and self.dismiss_reward_scroll() is not False:
-            screen = self._wait_stone_screen('catch', 'search')
-        if (screen in ('catch', 'search')
-                and not self.ocr(match=self.CAP_OVERLAY_RE, box=self.box_of_screen(*self.CAP_RESULT_BOX))
-                and not self.find_one('Battle_Failure', threshold=0.9, box=self.B('Battle_Failure'))
-                and not self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success'))):
-            return True
+        """每次转场后重新确认前景。只在回到结契详情或探查页后完成本场。"""
+        # 成功展示动画可能吞下首点；奖励碗也可能在展示页关闭后才出现。
+        showcase_taps = 0
+        for _ in range(7):
+            page = self.wait_until(self._catch_settlement_page, time_out=5, settle_time=0,
+                                   post_action=lambda: self.sleep(0.2))
+            if not page:
+                break
+            screen, frame = page
+            if self.frame is not frame:
+                continue
+            if screen in ('catch', 'search'):
+                return True
+            if screen == 'showcase':
+                if showcase_taps >= 3:
+                    self.log_warning("已点击三次，捕获展示页仍未关闭")
+                    break
+                if self._click_on_frame(frame, self.click_rect_random, (0.05, 0.15, 0.15, 0.28), after_sleep=0.8):
+                    showcase_taps += 1
+            elif screen == 'bowl':
+                if not self._dismiss_continue_screens(what="奖励碗", first_click_delay=0.35):
+                    break
+            elif self.dismiss_reward_scroll() is False:
+                break
         self.snapshot("契灵-结算界面未关闭")
         return False
 
@@ -1221,10 +1259,8 @@ class BondlingTask(BaseBattleTask):
                 win = None
                 return True
             retry_visible = '再次结契' in labels
-            if (any(self.CAP_WIN_TITLE.fullmatch(label) for label in labels)
-                    or {'升至10级解锁', '升至20级解锁'}.issubset({''.join(s.split()) for s in labels})):
+            if self._capture_success(labels):
                 win = True
-                self.click_rect_random((0.05, 0.15, 0.15, 0.28))   # 点左上空白关展示页
                 return True
             if retry_visible and cap_again:
                 # 失败页渲染和退场都有延迟，同一个已用次数只点一次。
@@ -1283,10 +1319,6 @@ class BondlingTask(BaseBattleTask):
                            raise_if_not_found=False, post_action=lambda: self.sleep(0.2)):
             if win is None:
                 return None
-            if win is True:
-                if self.wait_ocr(match=self.CAP_WIN_TITLE, box=result_box,
-                                 raise_if_not_found=False, time_out=3):
-                    self.click_rect_random((0.72, 0.82, 0.88, 0.92), after_sleep=0.4)
             if not exited and not self._finish_catch_screens():
                 return None
             if win != 'settled':

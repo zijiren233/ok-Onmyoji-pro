@@ -27,7 +27,7 @@ class PlateWatchTest(unittest.TestCase):
         task.log_info = task.log_warning = Mock()
         task._exit_no_plate = Mock(return_value=True)
         task._bump = Mock()
-        task._dismiss_continue_screens = Mock(return_value=True)
+        task._finish_catch_screens = Mock(return_value=True)
         task._wait_stone_screen = Mock(return_value='catch')
         task.snapshot = Mock()
 
@@ -54,14 +54,6 @@ class PlateWatchTest(unittest.TestCase):
         self.task.dismiss_reward_scroll = lambda **_: True if event == '获得奖励' else None
         self.task.wait_until = poll
 
-        def return_to_page(*_):
-            nonlocal event
-            self.ui.texts = []
-            event = ''
-            return 'catch'
-
-        self.task._wait_stone_screen.side_effect = (
-            return_to_page if self.task._wait_stone_screen.return_value == 'catch' else None)
         with patch('src.tasks.BondlingTask.time.monotonic', side_effect=lambda: now):
             return self.task._catch_battle_wait()
 
@@ -139,22 +131,21 @@ class PlateWatchTest(unittest.TestCase):
                                           ('box', '放弃结契')])
 
     def test_result_cannot_be_counted_until_rewards_close(self):
-        self.task._dismiss_continue_screens.return_value = False
+        self.task._finish_catch_screens.return_value = False
         self.assertIsNone(self.replay([(0, False, '捕获成功')]))
         self.task._bump.assert_not_called()
-        self.task._dismiss_continue_screens.return_value = True
-        self.task._wait_stone_screen.return_value = 'reward'
         self.assertIsNone(self.replay([(1, False, '放弃结契')]))
         self.task._bump.assert_not_called()
 
     def test_failure_overlay_can_remain_above_catch_page(self):
         self.ui.texts = [(0.5, 0.6, '再次结契'), (0.9, 0.85, '挑战')]
         self.task.find_one = self.ui.find_one
-        self.assertFalse(self.task._finish_catch_screens())
+        self.task.executor.frame = object()
+        self.task._stone_screen = Mock(return_value='catch')
+        self.assertIsNone(self.task._catch_settlement_page())
 
     def test_reward_bowl_waits_for_animation_then_clicks_only_while_visible(self):
         task = self.task
-        del task._dismiss_continue_screens
         task.find_one = Mock(return_value=None)
         for visible, readings, expected_steps, closed in (
                 (False, [], ['wait'], True),
@@ -176,7 +167,8 @@ class PlateWatchTest(unittest.TestCase):
                     return []
 
                 task.ocr = read
-                self.assertEqual(task._finish_catch_screens(), closed)
+                self.assertEqual(task._dismiss_continue_screens(probe_time_out=2.5, what="奖励碗",
+                                                              first_click_delay=0.35), closed)
                 self.assertEqual(steps, expected_steps)
                 taps = steps.count('tap')
                 expected_logs = (['点击关闭奖励碗'] if taps else []) + [
@@ -185,7 +177,6 @@ class PlateWatchTest(unittest.TestCase):
 
     def test_other_continue_screens_click_on_first_detection_without_delay(self):
         task = self.task
-        del task._dismiss_continue_screens
         task.ocr = Mock(side_effect=[True, False])
         task.sleep = Mock()
         task.click_rect_random = Mock()
@@ -236,7 +227,7 @@ class PlateWatchTest(unittest.TestCase):
         self.assertEqual(task.count, 1)
         task.snapshot.assert_called_once_with('契灵-未确认退出结契')
         task._bump.assert_not_called()
-        task._dismiss_continue_screens.assert_not_called()
+        task._finish_catch_screens.assert_not_called()
         task.Back_Home.assert_not_called()
 
         self.assertNotIn(('box', '确认'), self.ui.clicks)
@@ -254,7 +245,7 @@ class PlateWatchTest(unittest.TestCase):
         self.assertIsNone(self.task._catch_battle_wait())
         self.task._exit_no_plate.assert_called_once_with(exhausted=False)
         self.task._bump.assert_called_once_with('timeout_fight')
-        self.task._dismiss_continue_screens.assert_not_called()
+        self.task._finish_catch_screens.assert_not_called()
 
     def test_timeout_on_a_menu_preserves_that_page(self):
         self.task.wait_until = Mock(return_value=False)
@@ -302,6 +293,39 @@ class PlateTemplateTest(unittest.TestCase):
 
 
 class BondlingPlateFrameTest(VisionFrameTest):
+    @requires_local_frames('323', '324')
+    def test_skill_showcase_retries_then_closes_the_reward_bowl(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        for landing in ('44', '301', None):
+            with self.subTest(landing=landing):
+                task = self.task(BondlingTask)
+                task.wait_until = lambda check, **_: check()
+                task.sleep = Mock()
+                task.snapshot = Mock()
+                task._bump = Mock()
+                taps = []
+                self.set_frame('323')
+
+                def click(rect, **_):
+                    if rect == task.CONTINUE_TAP_RECT:
+                        self.assertEqual(taps, ['showcase'] * 3)
+                        taps.append('bowl')
+                        self.set_frame(landing)
+                    else:
+                        self.assertEqual(rect, (0.05, 0.15, 0.15, 0.28))
+                        taps.append('showcase')
+                        if landing and len(taps) == 3:
+                            self.set_frame('324')
+
+                task.click_rect_random = click
+                self.assertIs(task._catch_battle_wait(), True if landing else None)
+                self.assertEqual(taps, ['showcase'] * 3 + (['bowl'] if landing else []))
+                if landing:
+                    task._bump.assert_called_once_with('win')
+                else:
+                    task._bump.assert_not_called()
+
     @requires_local_frames('320')
     def test_failure_page_retries_a_missed_abandon_and_checks_the_landing(self):
         from src.tasks.BondlingTask import BondlingTask
