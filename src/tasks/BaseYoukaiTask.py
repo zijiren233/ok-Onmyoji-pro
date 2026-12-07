@@ -13,7 +13,6 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
     HUB_ITEM: str = ""
     SUMMARY_TITLE = "妖气小结"
     SUCCESS_BOX = (0.2, 0, 0.5, 0.43)
-    READY_RECT = (0.89, 0.79, 0.95, 0.85)  # 准备页右下鼓面
     LEADER_SETTLE_RECT: tuple[float, float, float, float] | None = None
     ALONE_SETTLE_RECT: tuple[float, float, float, float] | None = None
 
@@ -76,6 +75,13 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             self.log_warning(f"{self.DUNGEON_LABEL}战斗准备页「预设」面板换队失败"
                              f"（找不到队伍「{team_name}」或面板未响应），结束任务")
             return False
+        return True
+
+    def _ready_with_preset(self):
+        if not self._prep_page_preset_swap():
+            return False
+        # 队友或游戏自动准备可能已开战，没看到鼓时交给战斗与结算判定。
+        self.wait_click_ready_drum(4)
         return True
 
     def _wait_and_click_settle(
@@ -224,9 +230,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 post_action=lambda: self.sleep(0.3),
             ):
                 self.sleep(2)
-                if not self._prep_page_preset_swap():
+                if not self._ready_with_preset():
                     return False
-                self.click_rect_random(self.READY_RECT)
             elif self._preset_swap_team():
                 self.log_warning("未找到准备页，无法应用指定队伍")
                 return False
@@ -268,9 +273,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             ):
                 self.sleep(2)
                 self.log_info("检测到预设")
-                if not self._prep_page_preset_swap():
+                if not self._ready_with_preset():
                     return False
-                self.click_rect_random(self.READY_RECT)
                 self.log_info("检测是否为自动")
                 self.change_auto()
             elif self._preset_swap_team():
@@ -322,14 +326,12 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 post_action=lambda: self.sleep(0.3),
             ):
                 self.log_info("开始战斗")
-                if not self._prep_page_preset_swap():
+                if not self._ready_with_preset():
                     return False
             else:
                 self.log_warning("未检测到战斗准备页面")
                 return False
 
-            self.sleep(1)
-            self.click_rect_random(self.READY_RECT)
             self.log_info("检测是否为自动")
             self.change_auto()
 
@@ -408,9 +410,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 self.Back_Home()
                 continue
             self.sleep(1)
-            if not self._prep_page_preset_swap():
+            if not self._ready_with_preset():
                 return False
-            self.click_rect_random(self.READY_RECT)
             self.log_info("检测是否为自动")
             self.change_auto()
             # 妖气副本结算画面独立，超时后返回 False 结束任务

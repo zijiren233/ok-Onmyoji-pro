@@ -210,14 +210,15 @@ class GateTask(BaseBattleTask):
 
     def _ready_loop(self, target=0):
         """准备鼓用于开战。目标轮取自战斗顶栏，打满 70 轮则等游戏自然结算。"""
+        check_drum = self.new_ready_drum_check(rect=self.READY_BOX)
+
         def entry_state():
-            buttons = self.ocr(match='准备', box=self.box_of_screen(*self.READY_BOX))
-            if buttons:
-                return 'ready', buttons[0]
-            if self._current_round() is not None:
-                return 'battle', None
             if self.ocr(match=_SETTLE_RE, box=self.box_of_screen(*self.MODE_SETTLE_BOX)):
                 return 'settled', None
+            if self._current_round() is not None:
+                return 'battle', None
+            if button := check_drum():
+                return 'ready', button
 
         entry = self.wait_until(entry_state, time_out=18, settle_time=0, post_action=lambda: self.sleep(0.3))
         if not entry:
@@ -242,11 +243,12 @@ class GateTask(BaseBattleTask):
     def _watch_target(self, target):
         rounds = ConsecutiveThreshold(1)
         settle_box = self.box_of_screen(*self.MODE_SETTLE_BOX)
+        check_drum = None
         highest = 0
         deadline = time.monotonic() + self.BattleTime
 
         def observe():
-            nonlocal highest, deadline
+            nonlocal highest, deadline, check_drum
             number = self._current_round()
             if rounds.observe(number):
                 # 用两帧共同支持的轮次刷新超时，单帧误读到高层不能盖过后续进度。
@@ -258,9 +260,12 @@ class GateTask(BaseBattleTask):
             if number is None:
                 if self.ocr(match=_SETTLE_RE, box=settle_box):
                     return 'settled'
-                ready = self.ocr(match='准备', box=self.box_of_screen(*self.READY_BOX))
-                if ready:
-                    self.click_box(ready[0], after_sleep=0.5)
+                if check_drum is None:
+                    check_drum = self.new_ready_drum_check(rect=self.READY_BOX)
+                if button := check_drum():
+                    self.click_box(button, after_sleep=0.5)
+            else:
+                check_drum = None
             if time.monotonic() >= deadline:
                 return 'settled' if self.ocr(match=_SETTLE_RE, box=settle_box) else 'timeout'
             return None

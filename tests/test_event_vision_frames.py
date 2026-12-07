@@ -20,6 +20,31 @@ if OK_AVAILABLE:
 
 class EventVisionFrameTest(VisionFrameTest):
 
+    def test_raid_waits_for_stable_drum_or_direct_entry(self):
+        cases = [
+            (('313', '314', '314', '313', '314', '314', '314', '211'), 'battle', [6]),
+            (('127', '313', '211'), 'battle', []),
+            (('313', '314', '195'), 'settled', []),
+            (('313', '313', '313'), None, []),
+        ]
+        for frames, expected, click_frames in cases:
+            with self.subTest(frames=frames):
+                task = self.task(RealmRaidTask)
+                clicks = []
+
+                def poll(condition, **_):
+                    for index, frame in enumerate(frames):
+                        self.set_frame(frame)
+                        self.executor.frame = self.executor.frame.copy()
+                        task.click_box = lambda _button, **_kw: clicks.append(index)
+                        if state := condition():
+                            return state
+                    return None
+
+                task.wait_until = poll
+                self.assertEqual(task._wait_raid_entry(), (expected, bool(click_frames)))
+                self.assertEqual(clicks, click_frames)
+
     def test_raid_skips_lineup_on_zero_tickets_and_completed_guild(self):
         task = self.task(RealmRaidTask)
         task.config.update({'Preset Enable': True, 'Team Name': '突破', 'Tickets': 0})

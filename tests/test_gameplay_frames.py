@@ -88,9 +88,18 @@ class GameplayFrameTest(VisionFrameTest):
         task.sleep = Mock()
         task.wait_feature = lambda name, box, threshold, **kw: task.find_one(name, threshold=threshold, box=box)
         self.set_frame('234')
-        self.assert_ocr(task, '234', '准备', task.READY_RECT)
+        drum_face = (0.89, 0.79, 0.95, 0.85)
+        self.assert_ocr(task, '234', '准备', drum_face)
         task.config['AttackNumber'] = 1
-        task.wait_until = lambda condition, **kw: condition() or None
+
+        def replay_wait(condition, **kw):
+            for _ in range(3):
+                self.executor.frame = self.executor.frame.copy()
+                if result := condition():
+                    return result
+            return None
+
+        task.wait_until = replay_wait
         task._time_up = task._stamina_recent = lambda: False
         task.wait_click_feature = Mock(return_value=True)  # 已接受邀请
         task.change_auto = Mock()
@@ -100,9 +109,17 @@ class GameplayFrameTest(VisionFrameTest):
             clicks.append(rect)
             self.set_frame(('235', '236', '114')[len(clicks) - 1])
 
+        def click_drum(box, **kw):
+            h, w = self.executor.frame.shape[:2]
+            x1, y1, x2, y2 = drum_face
+            self.assertTrue(x1 <= (box.x + box.width / 2) / w <= x2)
+            self.assertTrue(y1 <= (box.y + box.height / 2) / h <= y2)
+            advance('准备')
+
+        task.click_box = click_drum
         task.click_rect_random = advance
         self.assertTrue(task.Member_battle())
-        self.assertEqual(clicks, [task.READY_RECT, task.LEADER_SETTLE_RECT, task.LEADER_SETTLE_RECT])
+        self.assertEqual(clicks, ['准备', task.LEADER_SETTLE_RECT, task.LEADER_SETTLE_RECT])
         self.assertTrue(task._still_in_room())
 
     def test_youkai_stuck_result_is_not_a_completed_round(self):

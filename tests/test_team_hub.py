@@ -39,6 +39,20 @@ class FakeFrame:
     shape = (1080, 1920, 3)
 
 
+class FakePrepDrum:
+    """单步模拟已经稳定的准备页，跨帧识别由准备鼓回放单独覆盖。"""
+
+    def ready_drum_button(self, rect=None):
+        hits = self.ocr(match='准备', box=self.box_of_screen(*(rect or self.PREP_READY_BOX)))
+        return hits[0] if hits else None
+
+    def wait_click_ready_drum(self, timeout, *, rect=None):
+        if button := self.ready_drum_button(rect):
+            self.click_box(button)
+            return True
+        return False
+
+
 class FakePrimitives:
     """可编程桩：texts/features 为当前帧可见元素，on_click/on_swipe 驱动状态迁移。"""
 

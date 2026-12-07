@@ -36,8 +36,8 @@ class _RaidSessionState:
     empty_streak: int = 0                             # 连续无可挑战目标的次数
     refreshed_once: bool = False                      # 卡盘时是否已尝试过刷新
     lineup_checked: bool = False                      # 本阶段已在个人盘面检查阵容锁
-    team_ready: bool = False                          # 首战已检测过准备界面与自动战斗
-    relock_once: bool = False                         # 首战意外停在准备界面开战后，回棋盘补锁一次
+    team_ready: bool = False                          # 首战已检查自动战斗
+    relock_once: bool = False                         # 从准备页开战后，回棋盘时检查阵容锁
     saw_broken: bool = False                          # 本盘是否已见过破标，用于识别「有破标→无破标」的换新盘过渡
     dg_block: bool = False                            # 本盘已完成判级或暂无法降级，换新盘后重置
 
@@ -402,6 +402,26 @@ class RealmRaidTask(BaseBattleTask):
         finally:
             self._coop_gate_suspend = saved_gate
 
+    def _wait_raid_entry(self):
+        """进攻后等待战斗或结算。准备鼓稳定亮起时点鼓，并记录下一场前需要补锁。"""
+        check_drum = self.new_ready_drum_check()
+        clicks = 0
+
+        def observe():
+            nonlocal clicks
+            if (self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX))
+                    or any(self.find_one(name, threshold=0.9, box=self.B(name))
+                           for name in ('Battle_Success', 'Battle_Failure'))):
+                return 'settled'
+            if self.ocr(match=re.compile('^(?:自动|手动)$'), box=self.box_of_screen(0.015, 0.86, 0.085, 0.98)):
+                return 'battle'
+            if clicks < 3 and (button := check_drum()):
+                self.click_box(button, after_sleep=0.5)
+                clicks += 1
+
+        state = self.wait_until(observe, time_out=8, settle_time=0, post_action=lambda: self.sleep(0.2))
+        return state, bool(clicks)
+
     def _raid_retreat_once(self, x, y):
         """进入指定卡片后立即退战（点卡 → 进攻 → 战斗返回 → 确定 → 失败结算），不消耗突破券。
         进攻模板未命中时补点一次并用 OCR 兜底；退战期间暂挂协作邀请门禁以减少退出确认延迟。
@@ -423,6 +443,11 @@ class RealmRaidTask(BaseBattleTask):
                     return False
             # 点「进攻」后立即检测每日上限提示，命中则置标记并提前结束，避免白等返回键与空转降级
             if self._raid_cap_hit('退战'):
+                return False
+            entry, _ = self._wait_raid_entry()
+            if entry == 'settled':
+                return self.Find_finish(self.BattleTime) == 2
+            if entry != 'battle':
                 return False
             if self.wait_click_feature('Battle_Back', threshold=0.7,
                                        box=self.box_of_screen(0, 0, 0.1, 0.1),
@@ -796,17 +821,11 @@ class RealmRaidTask(BaseBattleTask):
         if self._raid_cap_hit('个人阶段'):
             return 'capped'
 
-        if self.trigger_count == 1 and not state.team_ready:
-            self.log_info("进入检测1")
-            # 若未锁定而进入准备界面，直接开战并在下一场前补锁。
-            if self.wait_click_ocr(match=re.compile(r'准备|挑战'),
-                                   box=self.box_of_screen(0.78, 0.68, 1.0, 0.95),
-                                   raise_if_not_found=False, time_out=2, after_sleep=1):
-                self.log_info("首战停在准备界面，已点击准备开战")
-                state.relock_once = True
+        entry, state.relock_once = self._wait_raid_entry()
+        if entry != 'battle':
+            return 'entered'  # 进攻已点，由结算流程核对结果。
+        if not state.team_ready:
             state.team_ready = True
-
-            self.log_info("检测是否为自动")
             self.change_auto()
         else:
             self.click_green()
@@ -1047,6 +1066,9 @@ class RealmRaidTask(BaseBattleTask):
 
     def _prepare_ryou_lineup(self):
         self._apply_pending_raid_team('ryou')
+        self._lock_ryou_lineup()
+
+    def _lock_ryou_lineup(self):
         state, box = self._ryou_lock_state()
         if state == 'unlocked':
             self.click(box, after_sleep=0.8)
@@ -1074,7 +1096,8 @@ class RealmRaidTask(BaseBattleTask):
             7: (0.40, 0.775, 0.56, 0.895),
             8: (0.67, 0.775, 0.83, 0.895),
         }
-        unlocked_by_us = False
+        relock = False
+        auto_checked = False
         prepare_lineup = self.config["Preset Enable"]
 
         # 寮突破策略：按破标归位 8 卡，跳过带失败标记或当日失败名单的寮；
@@ -1141,13 +1164,9 @@ class RealmRaidTask(BaseBattleTask):
             if prepare_lineup:
                 self._prepare_ryou_lineup()
                 prepare_lineup = False
-            if unlocked_by_us and self.trigger_count == 2:
-                # 第二次战斗前重新点击「阵容」锁回阵容，后续战斗直进
-                if self.wait_click_ocr(match=re.compile(r'阵容'),
-                                       box=self.box_of_screen(*self._RYOU_LOCK_BOX),
-                                       raise_if_not_found=False, time_out=3, after_sleep=0.5):
-                    self.log_info("已点击阵容按钮重新锁住阵容")
-                unlocked_by_us = False
+            elif relock:
+                self._lock_ryou_lineup()
+                relock = False
             x, y = self._rect_random_point(group_rows[target])
             self.sleep(1)
             self.click_relative(x, y, after_sleep=0.5)
@@ -1189,21 +1208,13 @@ class RealmRaidTask(BaseBattleTask):
                 self.snapshot("寮页-次数耗尽")
                 return True
 
-            if self.trigger_count == 1:
-                self.log_info("进入检测1")
-                # 阵容未锁时会停在准备界面。
-                if self.wait_click_ocr(match=re.compile(r'准备|挑战'),
-                                       box=self.box_of_screen(0.78, 0.68, 1.0, 0.95),
-                                       raise_if_not_found=False, time_out=2, after_sleep=1):
-                    self.log_info("首战停在准备界面，已点击准备开战")
-                    # 解锁态开战，第二战前点「阵容」锁回
-                    unlocked_by_us = True
-
-                self.log_info("检测是否为自动")
-                self.change_auto()
-            else:
-                self.click_green()
-
+            entry, relock = self._wait_raid_entry()
+            if entry == 'battle':
+                if auto_checked:
+                    self.click_green()
+                else:
+                    self.change_auto()
+                    auto_checked = True
             res = self.Find_finish(self.BattleTime)
             if res == 1:
                 self.log_info(f"第{target}个 挑战成功，继续")

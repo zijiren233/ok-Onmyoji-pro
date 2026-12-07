@@ -17,7 +17,7 @@ sys.path.insert(0, REPO_ROOT)
 from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 
 if OK_AVAILABLE:
-    from unittest.mock import patch
+    from unittest.mock import Mock, patch
 
     from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
     from src.tasks.NianBeastTask import NianBeastTask
@@ -89,23 +89,30 @@ class MatchedRoomBattleTest(unittest.TestCase):
     def test_round_member_follow_ready_only(self):
         """挑战钮缺位=成员跟随：准备页「准备」点中即置位链路标记，切自动后交结算。"""
         t = self._room_task(in_room=True)
-        t.add_text(0.9, 0.8, "准备")  # 准备页按钮（真蛇同框 READY_BOX 内，OCR 兜底路径）
+        t.features.append((0.91, 0.65, "Trueorochi_Auto_Ready"))
+        drum = object()
+        t.new_ready_drum_check = Mock(return_value=lambda: drum)
+        t.click_box = Mock()
         with patch.object(BaseTeamDungeonTask, "_wait_battle_result", lambda self: True):
             self.assertTrue(t._matched_round())
         self.assertTrue(t._round_entered)
         self.assertNotIn(("feature", "Challenge_Featrue"), t.clicks)  # 成员视角无挑战钮
-        self.assertIn(("ocr", "准备"), t.clicks)
+        t.new_ready_drum_check.assert_called_once_with(rect=t.READY_BOX)
+        t.click_box.assert_called_once_with(drum, after_sleep=0.5)
+        self.assertIn(("feature", "Trueorochi_Auto_Ready"), t.clicks)
         self.assertGreaterEqual(t.change_auto_calls, 1)
 
     def test_round_leader_clicks_challenge(self):
-        """队长位：房间右下「挑战」点中（实测位）+ 准备页置位，链路标记成立。"""
+        """队长点房间「挑战」后直接开战，跳过准备鼓。"""
         t = self._room_task(in_room=True)
         t.features.append((0.93, 0.83, "Challenge_Featrue"))  # ROOM_CHALLENGE_BOX 内
-        t.add_text(0.9, 0.8, "准备")
+        t.add_text(0.06, 0.92, "妖术")  # 房主已锁定阵容，点挑战后直接开战
+        t.new_ready_drum_check = Mock(return_value=lambda: None)
         with patch.object(BaseTeamDungeonTask, "_wait_battle_result", lambda self: True):
             self.assertTrue(t._matched_round())
         self.assertTrue(t._round_entered)
         self.assertIn(("feature", "Challenge_Featrue"), t.clicks)
+        self.assertFalse(any(kind == 'box' for kind, _ in t.clicks))
 
     def test_round_quick_fail_when_nothing_clicked(self):
         """战斗链未开启（挑战/准备都没点到）：快速失败，不空等单场超时（super 不触达）。"""

@@ -26,7 +26,7 @@ if OK_AVAILABLE:
     from src.tasks.BaseBattleTask import BaseBattleTask
     from src.tasks.GameEventsBattleTask import GameEventsBattleTask
     from src.tasks.WantedQuestsTask import WantedQuestsTask
-    from tests.test_team_hub import FakeFrame, FakePrimitives
+    from tests.test_team_hub import FakeFrame, FakePrepDrum, FakePrimitives
 
 
 def _rows_214_texts():
@@ -296,7 +296,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         post_challenge：点「挑战」后的落页（prep/dungeon/void 分支覆盖）；
         ready_needs_two_clicks：首次点「准备」未生效需补点（补点路径）；
         ready_stuck：「准备」点击始终无响应=准备页卡死分支。"""
-        class FakeWanted(FakePrimitives, WantedQuestsTask):
+        class FakeWanted(FakePrepDrum, FakePrimitives, WantedQuestsTask):
             frame = None
 
         task = FakeWanted()

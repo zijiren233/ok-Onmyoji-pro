@@ -486,6 +486,7 @@ class CancelMatchAndRotationTest(unittest.TestCase):
         t._lock_team = lambda: None
         t._stamina_recent = lambda: False
         t._still_in_room = lambda: False
+        t.new_ready_drum_check = lambda rect: lambda: None
         homes = []
         t.in_home_and_back = lambda: homes.append('home') or True
         exits = []
@@ -499,6 +500,7 @@ class CancelMatchAndRotationTest(unittest.TestCase):
         t = _make_task(GoldYoukaiTask, UserStatus='自动匹配', AttackNumber=1)
         t.add_text(0.06, 0.93, '预设')           # 开打信号常驻
         t._hub_match_room = lambda: True
+        t.wait_click_ready_drum = lambda timeout: False
         t._wait_and_click_settle = lambda rect=None: False
         self.assertFalse(t._matched_battle_loop())
 
@@ -556,10 +558,7 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
         t.prep_panel_swap = lambda *a, **k: order.append('swap') or True
         t._wait_and_click_settle = lambda rect=None: order.append('settle') or True
 
-        def _fake_click(rect, **k):
-            order.append('ready_click')
-
-        t.click_rect_random = _fake_click
+        t.wait_click_ready_drum = lambda timeout: order.append('ready_click') or True
         t.change_auto = lambda: order.append('auto')
         self.assertTrue(t._matched_battle_loop())
         self.assertEqual(order, ['swap', 'ready_click', 'auto', 'settle'])

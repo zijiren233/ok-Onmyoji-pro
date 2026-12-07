@@ -515,11 +515,12 @@ class YoukaiIdentityTest(unittest.TestCase):
         t.add_text(0.06, 0.93, '预设')  # 准备页竖签（开打信号）
         seq = []
         t._hub_match_room = lambda: seq.append('room') or True
+        t.wait_click_ready_drum = lambda timeout: seq.append('ready') or True
         t._wait_and_click_settle = lambda rect=None: seq.append('settle') or True
         self.assertTrue(t._matched_battle_loop())
-        self.assertEqual(seq, ['room', 'settle'])
+        self.assertEqual(seq, ['room', 'ready', 'settle'])
         self.assertGreaterEqual(t.change_auto_calls, 1)
-        self.assertIn(t.READY_RECT, t.rect_clicks)
+        self.assertEqual(t.rect_clicks, [])
         self.assertEqual(t.back_home_calls, 1)
 
     def test_matched_battle_loop_fail_paths(self):
@@ -558,6 +559,7 @@ class YoukaiIdentityTest(unittest.TestCase):
 
         t._hub_match_room = fake_room
         t._wait_and_click_settle = fake_settle
+        t.wait_click_ready_drum = lambda timeout: False  # 游戏已自动开战
         self.assertFalse(t._matched_battle_loop())   # 第三次重配失败才收场
         self.assertEqual(settles, [1, 2, 3])         # 每次重配进房都打了一场
         self.assertEqual(len(rooms), 3)              # 三次重配（第三次失败收场）

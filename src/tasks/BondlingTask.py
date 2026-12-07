@@ -422,6 +422,8 @@ class BondlingTask(BaseBattleTask):
 
     def _wait_battle_entry(self, after_preset=False, capture=False):
         """区分战斗、快速结算和准备页。应用探查预设后也可能仍在首页。"""
+        check_drum = self.new_ready_drum_check()
+
         def state():
             if self._stamina_recent():
                 return 'stopped'
@@ -430,8 +432,6 @@ class BondlingTask(BaseBattleTask):
             if self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success')) or self.find_one(
                     'Battle_Failure', threshold=0.9, box=self.B('Battle_Failure')):
                 return 'result'
-            if self.ocr(match='准备', box=self.box_of_screen(*self.PREP_READY_BOX)):
-                return 'ready'
             if capture and (self.find_one('Bondling_ManualPlate', threshold=0.82,
                                           box=self.box_of_screen(*self.MANUAL_PLATE_BOX)) or self.ocr(
                     match=[self.CAP_WIN_TITLE, re.compile(r'^(?:放弃结契|再次结契|升至(?:10|20)级解锁)$')],
@@ -439,17 +439,19 @@ class BondlingTask(BaseBattleTask):
                 return 'result'
             if after_preset and self._stone_screen() == 'search':
                 return 'search'
-            return None
+            return check_drum()
 
-        screen = self.wait_until(state, time_out=8, settle_time=0)
-        if screen == 'ready':
-            self.prep_enter_battle()
+        for attempt in range(4):
+            screen = self.wait_until(state, time_out=8, settle_time=0,
+                                     post_action=lambda: self.sleep(0.22))
+            if isinstance(screen, str):
+                return screen
+            if screen is None or attempt == 3:
+                break
+            self.click_box(screen, after_sleep=0.5)
             after_preset = False
-            screen = self.wait_until(state, time_out=8, settle_time=0)
-        if screen not in ('battle', 'result', 'search', 'stopped'):
-            self.log_warning("未能确认契灵挑战已开始，停止任务", screenshot=True)
-            return 'error'
-        return screen
+        self.log_warning("未能确认契灵挑战已开始，停止任务", screenshot=True)
+        return 'error'
 
     def _battle_controls(self, screen):
         if screen == 'battle':

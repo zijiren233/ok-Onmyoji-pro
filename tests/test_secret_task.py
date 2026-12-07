@@ -20,7 +20,7 @@ from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 
 if OK_AVAILABLE:
     from src.tasks.SecretTask import SecretTask
-    from tests.test_team_hub import FakeFrame, FakePrimitives
+    from tests.test_team_hub import FakeFrame, FakePrepDrum, FakePrimitives
 
 
 @_requires_ok
@@ -32,7 +32,7 @@ class SecretBattleSwapTest(unittest.TestCase):
         """状态机：层表页（未通关+阵容锁）→点进入战斗→[解锁态:准备页→面板→准备]/
         [锁定态:直进战斗]→结算→回层表页（打满 battles 场后不再出现未通关）。
         after_panel：面板关闭后的落页（ready=准备页 / layer=异常回落层表页）。"""
-        class FakeSecret(FakePrimitives, SecretTask):
+        class FakeSecret(FakePrepDrum, FakePrimitives, SecretTask):
             frame = None
 
         task = FakeSecret()

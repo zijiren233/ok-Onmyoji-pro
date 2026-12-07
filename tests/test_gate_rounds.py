@@ -37,7 +37,15 @@ class GateReadyLoopTest(unittest.TestCase):
         task.infos = []
         task.log_info = lambda msg, **kw: task.infos.append(msg)
         task.change_auto = lambda: task.order.append('auto')
+        task.ready_drum_button = lambda rect: next(iter(task.ocr(match='准备', box=rect)), None)
         return task
+
+    def _wait_three_drum_frames(self, task, condition):
+        for _ in range(2):
+            task.frame = FakeFrame()
+            self.assertIsNone(condition())
+        task.frame = FakeFrame()
+        return condition()
 
     def test_target_reached_exits_and_settles(self):
         task = self._task([DRUM])
@@ -45,6 +53,8 @@ class GateReadyLoopTest(unittest.TestCase):
         observed = []
 
         def wait_until(condition, **_):
+            if task.texts == [DRUM]:
+                return self._wait_three_drum_frames(task, condition)
             if not task.texts:
                 for current in frames:
                     task.texts = [(0.455, 0.04, current)]
@@ -104,7 +114,7 @@ class GateReadyLoopTest(unittest.TestCase):
                         task.texts = [TITLE]
                 def wait_until(condition, **_):
                     if task.texts == [DRUM]:
-                        return condition()
+                        return self._wait_three_drum_frames(task, condition)
                     self.assertIsNone(condition())
                     self.assertIsNone(condition())
                     task.texts = [SETTLE]
@@ -125,6 +135,8 @@ class GateReadyLoopTest(unittest.TestCase):
                 def wait_until(condition, **_):
                     self.assertIsNone(condition())
                     task.texts = first_page.copy()
+                    if DRUM in first_page:
+                        return self._wait_three_drum_frames(task, condition)
                     return condition()
 
                 task.wait_until = wait_until

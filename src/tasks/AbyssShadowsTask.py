@@ -781,14 +781,16 @@ class AbyssShadowsTask(BaseBattleTask):
             if not self._close_monster_page() and entry == 'no_reward':
                 return 'failed', None
             return ('failed' if entry == 'refused' else entry), None
+        if entry == 'prepare':
+            self.log_info("已到准备页，等待准备鼓")
+            self.prep_enter_battle()
+            entry = self.wait_until(self._battle_or_settlement, time_out=8, settle_time=0)
+            if not entry:
+                self.log_warning("准备后未确认开战或结算", screenshot=True)
+                return 'failed', None
         if entry == 'settlement':
             settled, damage = self._settle_click_through()
             return ('ok', damage) if settled else ('failed', None)
-        if entry == 'prepare':
-            self.log_info("停在准备页（阵容未锁），点准备开战")
-            if not self.prep_enter_battle():
-                self.log_warning("准备页点准备未进战斗", screenshot=True)
-                return 'failed', None
         self.change_auto()
         settled, damage = self._battle_watch(card, region_key, target=target)
         return ('ok', damage) if settled else ('failed', None)
@@ -800,18 +802,23 @@ class AbyssShadowsTask(BaseBattleTask):
             return 'finish' if '挑战阶段已' in hits[0].name else 'busy'
         return None
 
+    def _battle_or_settlement(self):
+        if self.ocr(match=_SETTLE_RE, box=self.box_of_screen(*self.SETTLE_BOX)):
+            return 'settlement'
+        if self._battle_hp_visible():
+            return 'battle'
+        return None
+
     def _challenge_reply(self):
         notice = self._challenge_notice()
         if notice:
             return notice
         if self.ocr(match=_NO_REWARD_RE, box=self.box_of_screen(*self.POPUP_TEXT_BOX)):
             return 'no_reward'
-        if self.ocr(match=_SETTLE_RE, box=self.box_of_screen(*self.SETTLE_BOX)):
-            return 'settlement'
-        if self.ocr(match=re.compile('^准备$'), box=self.box_of_screen(*self.PREP_READY_BOX)):
+        if state := self._battle_or_settlement():
+            return state
+        if self.ready_drum_button():
             return 'prepare'
-        if self._battle_hp_visible():
-            return 'battle'
         return None
 
     def _wait_challenge_reply(self, seconds, after_confirm=False):

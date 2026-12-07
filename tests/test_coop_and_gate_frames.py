@@ -8,6 +8,13 @@ from tests._vision_frames import VisionFrameTest
 
 
 class GateAndRestartFrameTest(VisionFrameTest):
+    def poll_three_frames(self, condition, **_):
+        for _ in range(3):
+            self.executor.frame = self.executor.frame.copy()
+            if result := condition():
+                return result
+        return None
+
     def replay_clicks(self, task, steps):
         self.replay_wait_ocr(task)
         upcoming = iter(steps)
@@ -42,7 +49,7 @@ class GateAndRestartFrameTest(VisionFrameTest):
                 task._back_home_after_task = Mock()
                 task.change_auto = Mock()
                 task._watch_target = Mock(return_value=True)
-                task.wait_until = lambda condition, **_: condition()
+                task.wait_until = self.poll_three_frames
                 transitions = [('阴界之门', '197'), ('阴界之门', '198')]
                 if start_from_progress:
                     task.config.update({'Preset Enable': True, 'Team Name': '阴界之门', 'Group Name': '默认分组'})
@@ -53,7 +60,6 @@ class GateAndRestartFrameTest(VisionFrameTest):
                         self.set_frame('199')
 
                     task.click_relative = open_preset
-                    task.wait_until = lambda condition, **_: condition()
                 transitions.extend([('挑战', '200'), (button, '201'), ('准备', '202')])
                 steps = self.replay_clicks(task, transitions)
 
@@ -74,9 +80,10 @@ class GateAndRestartFrameTest(VisionFrameTest):
         task._enabled = True
         task.change_auto = Mock()
         self.set_frame('202')
-        self.replay_clicks(task, [('准备', '92')])
-        task.wait_until = lambda condition, **_: condition()
+        steps = self.replay_clicks(task, [('准备', '92')])
+        task.wait_until = self.poll_three_frames
         self.assertFalse(task._ready_loop())
+        self.assertEqual(list(steps), [])
 
     def test_gate_new_challenge_does_not_skip_on_guild_progress(self):
         from src.tasks.GateTask import GateTask

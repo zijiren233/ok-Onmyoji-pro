@@ -504,7 +504,7 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
         return ('name', name) if name else None
 
     # ---- 通用准备页（全游戏同版式，219/220 普通秘闻准备页实测）----
-    # 锁定=不出现准备页直进战斗（自动准备），解锁=出现准备页可换预设——Lock_team 文档口径。
+    # 锁阵自动开战时也可能短暂显示暗色准备鼓。
     # 准备页右下鼓形「准备」conf 0.999 @(0.918,0.815)；左下「预设」conf 1.0 @(0.047,0.947)
     # 常显（实测面板开启时仍可读出），点开=标准队伍预设面板（分组列 x≈0.078、队伍名
     # x≈0.218-0.239、「出战」conf 1.0 @(0.332,0.925)），点出战无任何提示直接关闭——面板
@@ -602,31 +602,74 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
             go_box=self.PREP_PANEL_GO_BOX, entry_text="预设",
             scrollbar=self.PREP_PANEL_SCROLLBAR)
 
+    def ready_drum_button(self, rect=None):
+        """只返回当前帧中可点击的亮色「准备」鼓。锁阵过场的暗鼓也能读出同样的字。"""
+        frame = self.frame
+        if frame is None:
+            return None
+        box = self.box_of_screen(*(rect or self.PREP_READY_BOX))
+        hits = self.ocr(box=box, frame=frame)
+        button = next((hit for hit in hits if hit.name.strip() == '准备'), None)
+        if button is None:
+            if any('准备' in hit.name for hit in hits):  # 已准备、自动准备
+                return None
+            button = self.find_one('Ready_Drum', threshold=0.85, box=box, frame=frame) or self.find_one(
+                'Ready_Ocr', threshold=0.7, box=box, frame=frame)
+        if button is None:
+            return None
+        face = frame[button.y:button.y + button.height, button.x:button.x + button.width]
+        if face.size:
+            blue, green, red = (face[:, :, i] for i in range(3))
+            # 字样周围的鼓皮呈浅金色，暗鼓即使笔画清晰也没有这片亮色底。
+            light = (red >= 180) & (green >= 140) & (red >= green) & (green > blue)
+            # 队伍预设面板只盖住左半屏，右侧亮鼓仍完整可见。先等「出战」面板关闭。
+            if (light.mean() >= 0.55
+                    and not self.ocr(match='出战', box=self.box_of_screen(*self.PREP_PANEL_GO_BOX), frame=frame)
+                    and self.frame is frame):
+                return button
+        return None
+
+    def new_ready_drum_check(self, rect=None):
+        """每个等待窗口独立计数，连续三张新帧均为亮鼓才返回当帧的按钮。"""
+        previous = None
+        count = 0
+
+        def check():
+            nonlocal previous, count
+            frame = self.frame
+            if frame is not None and frame is previous:
+                return None
+            previous = frame
+            button = self.ready_drum_button(rect) if frame is not None else None
+            if button is None:
+                count = 0
+                return None
+            count += 1
+            if count == 3:
+                count = 0
+                return button
+            return None
+
+        return check
+
+    def wait_click_ready_drum(self, timeout, *, rect=None):
+        button = self.wait_until(self.new_ready_drum_check(rect), time_out=timeout, settle_time=0,
+                                 post_action=lambda: self.sleep(0.22))
+        if not button:
+            return False
+        self.click_box(button, after_sleep=0.5)
+        return True
+
     def prep_enter_battle(self):
-        """准备页点右下「准备」开战：以「准备」消失为进战判据，未生效补点（最多 3 次；
-        「已准备」态不匹配 ^准备$，同样按已进战收口）。
-        首击前先落定 0.8 秒再识别：实跑日志「点了准备未进战斗」高频——刚进准备页
-        （挑战/进入战斗转场，按钮还在入场动画中位置未稳）或预设面板刚关闭（遮罩盖到
-        y>=0.26，准备钮在遮罩区内，淡出略滞后于「出战」消失判据）时，检测即点容易点空；
-        点空一次要烧满 2 秒消失等待才补点，落定半秒多换首击即中是净赚。补点轮页面已稳
-        不再等待。消失等待 2 秒：真点上时按钮随进战转场快速消失，2 秒足够；慢机转场超
-        2 秒误判为未点上时，补点轮扫不到「准备」会返回 False，调用方的转场探针按已进战
-        接管，不会弃场。"""
-        for _try in range(3):
-            if _try == 0:
-                self.sleep(0.8)
-            ready = self.wait_ocr(match=re.compile('^准备$'),
-                                  box=self.box_of_screen(*self.PREP_READY_BOX),
-                                  raise_if_not_found=False, time_out=6)
-            if not ready:
+        """等待稳定亮鼓后开战。首击未生效时，每次补点也须重新确认三帧。"""
+        for attempt in range(3):
+            if not self.wait_click_ready_drum(6):
                 return False
-            self.click_box(ready[0], after_sleep=1)
-            if self.wait_until(lambda: not self.ocr(match=re.compile('^准备$'),
-                                                    box=self.box_of_screen(*self.PREP_READY_BOX)),
-                               time_out=2, settle_time=0, raise_if_not_found=False,
+            if self.wait_until(lambda: not self.ready_drum_button(), time_out=2, settle_time=0,
                                post_action=lambda: self.sleep(0.2)):
                 return True
-            self.log_info("点了「准备」未进战斗，补点一次")
+            if attempt < 2:
+                self.log_info("准备鼓仍亮，重新确认后补点")
         return False
 
     # 「点击屏幕继续」追加屏的判据与动作区已上收 BaseOmjTask 单源（登录/场景门与

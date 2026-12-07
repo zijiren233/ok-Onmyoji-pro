@@ -302,15 +302,12 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         """等准备页出现并点「准备」→「自动准备」（可选），或识别战斗界面已亮
         （妖术|普攻——队长开局被锁阵容直进时无准备页）。matched_room 与真蛇
         共用的开战链；「自动准备」识别失败只记日志不失败。"""
+        check_drum = self.new_ready_drum_check(rect=ready_box)
+
         def _entered():
-            if self.wait_click_feature('Ready_Ocr', threshold=0.7,
-                                       box=self.box_of_screen(*ready_box),
-                                       raise_if_not_found=False, time_out=1.5, after_sleep=0.5):
+            if ready := check_drum():
+                self.click_box(ready, after_sleep=0.5)
                 self.log_info("已点击「准备」")
-                return True
-            if self.wait_click_ocr(match=re.compile('准备'), box=self.box_of_screen(*ready_box),
-                                   raise_if_not_found=False, time_out=0.8, after_sleep=0.5):
-                self.log_info("已点击「准备」（模板未命中，OCR 兜底）")
                 return True
             if self.ocr(match=re.compile('妖术|普攻'), box=self.box_of_screen(*self.BATTLE_UI_BOX)):
                 self.log_info("未见准备页，战斗已直接开启")

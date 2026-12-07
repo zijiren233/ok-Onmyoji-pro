@@ -384,8 +384,7 @@ class WantedQuestsTask(BaseBattleTask):
                     # 仍在副本页=点击未生效，取消剩余场次（战斗未开始，无弃场代价）
                     self.log_warning("未能进入战斗（准备页未响应），取消剩余场次", screenshot=True)
                     break
-                if self.ocr(match=re.compile('^准备$'),
-                            box=self.box_of_screen(*self.PREP_READY_BOX)):
+                if self.ready_drum_button():
                     # 补点后「准备」仍在=准备页卡死：退回副本页取消剩余场次
                     self.log_warning("点「准备」未进战斗且准备页未响应，退回副本页取消剩余场次",
                                      screenshot=True)

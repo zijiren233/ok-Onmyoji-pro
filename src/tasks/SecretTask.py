@@ -164,8 +164,7 @@ class SecretTask(BaseBattleTask):
                     self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
                     return self._layer_table_fail_exit()
                 if not self.prep_enter_battle():
-                    if self.ocr(match=re.compile('^准备$'),
-                                box=self.box_of_screen(*self.PREP_READY_BOX)):
+                    if self.ready_drum_button():
                         # 补点后「准备」仍在=准备页卡死：盲点箭头退层表页收尾
                         self.log_warning("点「准备」未进战斗且准备页未响应，退回层表页结束秘闻竞速")
                         self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
