@@ -161,14 +161,14 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             self.log_info("开启了预设换队但未填队伍名，跳过换队，按当前阵容战斗")
         return name
 
-    def switch_team_by_page_preset(self, team_name, group_name=""):
+    def switch_team_by_page_preset(self, team_name, group_name="", *, scrollbar=None):
         """使用任务定义的入口和面板位置，选择队伍及其御魂。"""
         return self.switch_team_by_page_panel(
             team_name, group_name,
             entry_box=self._PRESET_ENTRY_BOX,
             entry_point=getattr(self, "_PRESET_ENTRY_POINT", None),
             group_box=self._PRESET_GROUP_BOX, name_box=self._PRESET_NAME_BOX,
-            go_box=self._PRESET_GO_BOX)
+            go_box=self._PRESET_GO_BOX, scrollbar=scrollbar)
 
     def switch_team_by_page_panel(self, team_name, group_name="", *,
                                   entry_box, entry_point=None, group_box, name_box, go_box=None,

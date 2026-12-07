@@ -4,23 +4,124 @@ from tests._vision_frames import VisionFrameTest
 
 
 class BattlePageFrameTest(VisionFrameTest):
-    def test_lineup_lock_is_reused_only_after_a_visible_confirmation(self):
-        from src.tasks.BaseBattleTask import BaseBattleTask
+    def replay_lineup(self, task, number):
+        """记录任务实际搜到的锁。固定原帧，点击未锁图标后仍应保持未确认。"""
+        self.set_frame(number)
+        task.wait_until = lambda check, **_: check()
+        self.replay_wait_ocr(task)
+        task.wait_click_ocr = lambda match, box, **_: bool(task.ocr(match=match, box=box))
+        task._time_up = task._stamina_recent = lambda: False
+        task.click, task._grind_rest = Mock(), Mock()
+        reads = []
+        lock = task.Lock_team
 
-        for unlocked, locked, box in (('63', '11', (0.56, 0.86, 0.76, 0.99)),
-                                      ('125', '124', (0.53, 0.9, 0.63, 1.0))):
-            with self.subTest(unlocked=unlocked):
-                task = self.task(BaseBattleTask)
-                self.set_frame(unlocked)
-                task.wait_until = lambda check, **_: check()
-                task.click = Mock()
-                self.assertFalse(task.ensure_lineup_locked(box))
-                task.click.side_effect = lambda *_: self.set_frame(locked)
-                task.click.reset_mock()
-                self.assertTrue(task.ensure_lineup_locked(box))
-                task.click.assert_called_once()
-                task.find_one = Mock(side_effect=AssertionError('已确认的阵容不应再次识别'))
-                self.assertTrue(task.ensure_lineup_locked(box))
+        def read(*args, **kwargs):
+            confirmed = lock(*args, **kwargs)
+            reads.append(confirmed)
+            return confirmed
+
+        task.Lock_team = read
+        return reads
+
+    def assert_lineup_replay(self, reads, click, locked):
+        if locked:
+            self.assertEqual(reads, [True])
+            click.assert_not_called()
+        else:
+            self.assertEqual(reads, [False, False])
+            self.assertTrue(click.called)
+            self.assertTrue(all('Not_Lock' in call.args[0].name for call in click.call_args_list))
+
+    def test_hero_and_goryou_check_the_visible_lock_before_challenging(self):
+        from src.tasks.GoryouRealmTask import GoryouRealmTask
+        from src.tasks.HeroTask import HeroTask
+
+        for cls, number, locked in ((HeroTask, '11', True), (HeroTask, '63', False),
+                                    (GoryouRealmTask, '124', True), (GoryouRealmTask, '125', False)):
+            with self.subTest(task=cls.__name__, frame=number):
+                task = self.task(cls)
+                task.config['AttackNumber'] = 2
+                reads = self.replay_lineup(task, number)
+                task.prepare_battle = Mock(return_value='battle')
+                task.Find_finish = Mock(return_value=1)
+                self.assertTrue(task.battle())
+                self.assertEqual(task.Find_finish.call_count, 2)
+                self.assert_lineup_replay(reads, task.click, locked)
+
+    def test_personal_raid_checks_its_board_lock_before_opening_the_card(self):
+        from src.tasks.RealmRaidTask import RealmRaidTask, _RaidSessionState
+
+        for number, locked in (('41', True), ('128', False)):
+            with self.subTest(frame=number):
+                task = self.task(RealmRaidTask)
+                reads = self.replay_lineup(task, number)
+                task.sleep = Mock()
+                task.wait_feature = task.wait_click_feature = lambda name, box, threshold, **_: task.find_one(
+                    name, box=box, threshold=threshold)
+                task.click_relative = lambda *args, **kw: self.set_frame('129c')
+                task._raid_cap_hit = lambda _: False
+                task._wait_raid_entry = lambda: 'settled'
+                state = _RaidSessionState(attack_num=2)
+                for target in (1, 2):
+                    self.set_frame(number)
+                    x, y = task._rect_random_point(task._PERSONAL_GROUP_ROWS[target])
+                    self.assertEqual(task._enter_raid_target(state, target, x, y), 'entered')
+                self.assert_lineup_replay(reads, task.click, locked)
+
+    def test_bondling_search_and_catch_read_the_lock_on_their_own_page(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        for number, catch in (('102', False), ('44', True)):
+            with self.subTest(frame=number):
+                task = self.task(BondlingTask)
+                task.config.update({'AttackNumber': 2, 'Bondling Class': '月魔兔', 'Bondling Mode': '中级盘子'})
+                reads = self.replay_lineup(task, number)
+                task.count = task.trigger_count = 1
+                task._cap_hit = lambda *args: False
+                task._wait_battle_entry = lambda **kw: 'result'
+                if catch:
+                    task._prepare_catch = task._confirm_low_plates = lambda: True
+                    task._catch_battle_wait = Mock(return_value=True)
+                    self.assertEqual(task._run_catch(), 'done')
+                    self.assertEqual(task._catch_battle_wait.call_count, 2)
+                else:
+                    task.Find_finish = Mock(return_value=1)
+                    self.assertTrue(task._run_search())
+                    self.assertEqual(task.Find_finish.call_count, 2)
+                self.assert_lineup_replay(reads, task.click, catch)
+
+    def test_solo_dungeon_entry_selects_the_visible_layer(self):
+        from src.tasks.AwakeTask import AwakeTask
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        cases = (
+            (AwakeTask, 'Awake Zones', '壹层', '25', '25b', True),
+            (AwakeTask, 'Awake Zones', '拾层', '25', '25c', True),
+            (SoulZonesTask, 'Soul Zones', '悲鸣', '29', '29b', True),
+            (SoulZonesTask, 'Soul Zones', '虚无', '29', '29c', True),
+            (SoulZonesTask, 'Soul Zones', '虚无', '29', '29b', False),
+        )
+        for cls, key, layer, towers, layers, visible in cases:
+            with self.subTest(layer=layer, frame=layers):
+                self.set_frame('49')
+                task = self.task(cls)
+                task.config.update({'UserStatus': '单人', key: layer})
+                self.replay_wait_ocr(task)
+                task.open_buff = task.into_explore = task.click_explore_entrance = Mock()
+                task.sleep = task._swipe = task.info_set = Mock()
+
+                def enter(name, box, threshold, **_):
+                    hit = task.find_one(name, box=box, threshold=threshold)
+                    if hit:
+                        self.set_frame(towers)
+                    return hit
+
+                task.wait_click_feature = enter
+                task.click_relative = lambda *args, **kwargs: self.set_frame(layers)
+                task.click_box = Mock()
+                self.assertEqual(task.dungeon_page(), visible)
+                selected = [call.args[0].name.removeprefix('开') for call in task.click_box.call_args_list]
+                self.assertEqual(selected, [layer] if visible else [])
 
     def test_bondling_areas_and_selected_plate(self):
         from src.tasks.BondlingTask import BondlingTask

@@ -17,6 +17,7 @@ from src.tasks.GoldYoukaiTask import GoldYoukaiTask
 from src.tasks.GoryouRealmTask import GoryouRealmTask
 from src.tasks.HeroTask import HeroTask
 from src.tasks.HuntTask import HuntTask
+from src.tasks.MailTask import MailTask
 from src.tasks.OrchidsTask import OrchidsTask
 from src.tasks.SecretTask import SecretTask
 from src.tasks.SoulZonesTask import SoulZonesTask
@@ -27,12 +28,12 @@ from src.tasks.verify.mixin import VerifyMixin
 # 声明表里用名字引用正式任务类；显式映射，缺了就在导入时报 KeyError（绝不静默少一项）
 OWNERS = {c.__name__: c for c in (
     AreaBossTask, AwakeTask, BaseOmjTask, DailyTask, DelegationTask, DuelTask, ExperienceYoukaiTask,
-    GoldYoukaiTask, GoryouRealmTask, HeroTask, HuntTask, OrchidsTask, SecretTask, SoulZonesTask,
+    GoldYoukaiTask, GoryouRealmTask, HeroTask, HuntTask, MailTask, OrchidsTask, SecretTask, SoulZonesTask,
     UtilizeTask, WantedQuestsTask)}
 
 # 主页底栏一排入口特征：都不见了 = 已离开主页
 HOME_BOTTOM = ['Home_Shikigami_Chronicles', 'Home_Team', 'Home_Friend', 'Home_Store', 'YinYang_Lodge',
-               'Home_Collection', 'Home_Email']
+               'Home_Collection']
 
 # ═══════════════════ 声明表：页面导航 ═══════════════════
 # (类名, 正式任务类, 页面方法, 标题, 到达特征列表, 到达 OCR 正则, OCR 框, 说明)
@@ -168,9 +169,21 @@ def _once_verify(item):
 def _home_verify(item):
     cls_name, feature, title = item
 
+    if feature == 'Home_Email':
+        def verify_mail(self):
+            if not self.check("回到庭院", self.in_home_and_back()):
+                return False
+            self.check("打开邮箱并确认标题", self._open_mail_page())
+            self.report_ocr()
+            self.snapshot()
+            self.back_home_checked()
+            return self.passed
+
+        return cls_name, "MailTask", title, "从庭院打开邮箱，核对标题后返回。", verify_mail, True, "", True
+
     def verify(self):
         self.in_home_and_back()
-        # 统一用底栏区域搜索：Home_Friend/Team/Email/Collection 不在 BOX 表里，
+        # 统一用底栏区域搜索：Home_Friend/Team/Collection 不在 BOX 表里，
         # self.B(feature) 会静默回退全屏匹配，易误点同画面其他元素
         self.check(f"点中主页「{title}」入口", self.wait_click_feature(
             feature, threshold=0.7, box=self.B('bottom'), raise_if_not_found=False, time_out=6, after_sleep=1))

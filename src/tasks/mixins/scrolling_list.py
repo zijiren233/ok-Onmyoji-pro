@@ -50,7 +50,7 @@ class ScrollingListMixin:
         while end < len(bright) and bright[end]:
             end += 1
         # 较短的亮段通常是面板边缘。
-        if end - start < 10:
+        if end - start < max(1, round(10 * height / 1080)):
             return None
         return float((start + end) / (2 * len(bright)))
 

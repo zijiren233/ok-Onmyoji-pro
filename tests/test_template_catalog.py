@@ -10,6 +10,37 @@ from tests._support import requires_ok
 
 @requires_ok
 class TemplateCatalogTest(unittest.TestCase):
+    def test_published_crops_match_coco_sources(self):
+        from PIL import Image
+
+        assets = Path(__file__).resolve().parents[1] / "assets"
+        data = json.loads((assets / "coco_annotations.json").read_text(encoding="utf-8"))
+        images = {row["id"]: row for row in data["images"]}
+        names = {row["id"]: row["name"] for row in data["categories"]}
+        crops = {}
+        for path in (assets / "templates").glob("*.png"):
+            match = re.fullmatch(r"(.+)_(\d+)x(\d+)_(\d+)_(\d+)", path.stem)
+            self.assertIsNotNone(match, path.name)
+            self.assertNotIn(match[1], crops)
+            crops[match[1]] = path, tuple(map(int, match.groups()[1:]))
+
+        for annotation in data["annotations"]:
+            name = names[annotation["category_id"]]
+            image = images[annotation["image_id"]]
+            x, y, width, height = annotation["bbox"]
+            with self.subTest(template=name), Image.open(assets / image["file_name"]) as source:
+                path, geometry = crops[name]
+                self.assertEqual(source.size, (image["width"], image["height"]))
+                self.assertTrue(0 <= x < x + width <= source.width)
+                self.assertTrue(0 <= y < y + height <= source.height)
+                # 只有小裁片的来源图以 (0, 0) 为原点，游戏内的位置由裁片文件名记录。
+                if (width, height) != source.size:
+                    self.assertEqual(geometry, (*source.size, x, y))
+                pixels = source.crop((x, y, x + width, y + height)).convert("RGB")
+                with Image.open(path) as published:
+                    self.assertEqual(published.size, pixels.size)
+                    self.assertTrue(published.convert("RGB").tobytes() == pixels.tobytes())
+
     def test_load_all_templates_at_supported_resolutions(self):
         import numpy as np
         from ok.feature.FeatureSet import FeatureSet

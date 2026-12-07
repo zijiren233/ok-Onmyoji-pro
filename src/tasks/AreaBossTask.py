@@ -47,6 +47,7 @@ class AreaBossTask(BaseBattleTask):
     _PRESET_GROUP_BOX = (0.475, 0.325, 0.570, 0.850)   # 面板左栏分组列（默认分组/分组2… 整列覆盖）
     _PRESET_NAME_BOX = (0.585, 0.325, 0.765, 0.775)    # 预设卡片队名区域（右界避开背景评分与卡头图标）
     _PRESET_GO_BOX = (0.675, 0.778, 0.775, 0.842)      # 面板底部「出战」按钮
+    _PRESET_SCROLLBAR = (0.885, 0.896, 0.378, 0.728)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -164,7 +165,8 @@ class AreaBossTask(BaseBattleTask):
                 # 首场在鬼王详情页右侧「队伍预设」面板换队出战（同时替换御魂和队伍）；
                 # 应用失败按失败收尾，绝不按当前阵容硬打（未开开关/未填名=不换队直接打）
                 group_name = str(self.config.get("Group Name") or "").strip()
-                if not self.switch_team_by_page_preset(team_name, group_name=group_name):
+                if not self.switch_team_by_page_preset(team_name, group_name=group_name,
+                                                       scrollbar=self._PRESET_SCROLLBAR):
                     self.log_warning(f"地域鬼王「队伍预设」面板换队失败（找不到「{team_name}」或面板未响应），结束任务")
                     return False
                 # 面板「出战」收起后若仍停留在详情页（可见「挑战」鼓），补锁并点击开战；

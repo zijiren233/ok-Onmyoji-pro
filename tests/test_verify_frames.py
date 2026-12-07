@@ -8,6 +8,27 @@ if OK_AVAILABLE:
 
 
 class VerifyPageFrameTest(VisionFrameTest):
+    def test_home_mail_verification_opens_the_mailbox_and_checks_its_title(self):
+        from src.tasks.verify.tables import VerifyHomeEmail
+
+        for home, landing, expected in (('175', '181', True), ('176', '184', True), ('175', '49', False)):
+            with self.subTest(home=home, landing=landing):
+                task = self.task(VerifyHomeEmail)
+                task._results = []
+                self.set_frame(home)
+                task.in_home_and_back = Mock(return_value=True)
+                task.report_ocr = task.snapshot = task.back_home_checked = Mock()
+                self.replay_wait_ocr(task)
+
+                def follow_click(name, *, box, threshold, **_):
+                    hit = task.find_one(name, box=box, threshold=threshold)
+                    if hit:
+                        self.set_frame(landing)
+                    return hit
+
+                task.wait_click_feature = follow_click
+                self.assertEqual(task.verify(), expected)
+
     def test_page_markers(self):
         samples = {
             'VerifyPageAwake': ('25', '25b', '25c', '72'),

@@ -280,6 +280,7 @@ class RealmRaidTask(BaseBattleTask):
     _PRESET_GROUP_BOX = (0.49, 0.25, 0.59, 0.78)
     _PRESET_NAME_BOX = (0.605, 0.245, 0.73, 0.705)
     _PRESET_GO_BOX = (0.69, 0.70, 0.80, 0.765)
+    _PERSONAL_PRESET_SCROLLBAR = (0.906, 0.917, 0.298, 0.648)
 
     def _apply_pending_raid_team(self, page):
         if not self.config["Preset Enable"]:
@@ -299,7 +300,8 @@ class RealmRaidTask(BaseBattleTask):
             self.log_info(f"{'寮' if page == 'ryou' else '个人'}突破未填队伍名，跳过换队，按当前阵容战斗")
             return True
         group_name = str(self.config.get("Group Name") or "").strip()
-        return self.switch_team_by_page_preset(spec[1], group_name=group_name)
+        scrollbar = self._PERSONAL_PRESET_SCROLLBAR if page == 'personal' else None
+        return self.switch_team_by_page_preset(spec[1], group_name=group_name, scrollbar=scrollbar)
 
     def _personal_tickets(self):
         """读取个人突破页右上角票数 HUD，读不到返回 None。
