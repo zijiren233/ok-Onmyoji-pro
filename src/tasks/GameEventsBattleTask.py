@@ -103,28 +103,23 @@ class GameEventsBattleTask(BaseBattleTask):
         feature = "GameEvents_Entry"
         apply_feature_masks(self, (feature,))
         entry_box = self.box_of_screen(*self.ENTRY_ICON_BOX)
-        main_box = self.box_of_screen(*self.EVENT_MAIN_BOX)
         threshold = self.ENTRY_ICON_THRESHOLD
-        if not self.wait_click_feature(feature, threshold=threshold, box=entry_box,
-                                       raise_if_not_found=False, time_out=6, after_sleep=2):
-            self.log_warning("找不到活动入口图标（活动可能已结束）", screenshot=True)
-            return False
+        clicked = False
+
+        def click_icon():
+            nonlocal clicked
+            if self.wait_click_feature(feature, threshold=threshold, box=entry_box, time_out=3 if clicked else 6,
+                                       raise_if_not_found=False, after_sleep=2):
+                clicked = True
 
         def transition_started():
-            return (not self.find_one(feature, threshold=threshold, box=entry_box)
-                    or self.ocr(match=_EVENT_HOME_RE, box=main_box))
+            if clicked and not self.find_one(feature, threshold=threshold, box=entry_box):
+                return True
+            return self._event_entry_state() is not None
 
-        def wait_transition():
-            return self.wait_until(transition_started, time_out=5, settle_time=0,
-                                   raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
-
-        if not wait_transition():
-            self.log_info("点击后入口图标仍在，重试一次")
-            clicked = self.wait_click_feature(feature, threshold=threshold, box=entry_box,
-                                              raise_if_not_found=False, time_out=3, after_sleep=2)
-            if clicked and not wait_transition():
-                self.log_warning("重试后活动入口仍未打开", screenshot=True)
-                return False
+        if not self.click_entry_confirm(click_icon, transition_started, window=5):
+            self.log_warning("未能从庭院打开活动入口", screenshot=True)
+            return False
         return self._wait_for_event_home()
 
     def _wait_for_event_home(self):
@@ -185,23 +180,13 @@ class GameEventsBattleTask(BaseBattleTask):
         # 首页文字会先于按钮完成加载。
         self.sleep(1)
         card_box = self.box_of_screen(*self.TRIAL_CARD_BOX)
-        if not self.wait_click_ocr(match=_TITLE_RE, box=card_box,
-                                   time_out=5, after_sleep=1.5):
-            self.log_warning("找不到「罪狱试炼」入口卡片", screenshot=True)
-            return False
-
         title_box = self.box_of_screen(*self.TITLE_BOX)
-
-        def title_seen():
-            return self.wait_ocr(match=_TITLE_RE, box=title_box, time_out=6)
-
-        if not title_seen():
-            if self.ocr(match=_TITLE_RE, box=card_box):
-                self.log_info("「罪狱试炼」卡片仍在，重试一次")
-                self.wait_click_ocr(match=_TITLE_RE, box=card_box, time_out=2, after_sleep=1.5)
-            if not title_seen():
-                self.log_warning("未进入罪狱试炼", screenshot=True)
-                return False
+        if not self.click_entry_confirm(
+                lambda: self.wait_click_ocr(match=_TITLE_RE, box=card_box, time_out=3,
+                                            raise_if_not_found=False, after_sleep=1.5),
+                lambda: self.ocr(match=_TITLE_RE, box=title_box), window=6):
+            self.log_warning("未进入罪狱试炼", screenshot=True)
+            return False
         self.log_info("进入罪狱试炼")
         return True
 
@@ -285,25 +270,21 @@ class GameEventsBattleTask(BaseBattleTask):
     def _start_challenge(self):
         box = self.box_of_screen(*self.CHALLENGE_BOX)
 
-        def click_button(time_out):
-            return self.wait_click_ocr(match=_CHALLENGE_RE, box=box, time_out=time_out, after_sleep=1)
+        clicked = False
 
-        def button_gone():
-            return self.wait_until(
-                lambda: not self.ocr(match=_CHALLENGE_RE, box=box),
-                time_out=3, settle_time=0, raise_if_not_found=False,
-                post_action=lambda: self.sleep(0.3),
-            )
+        def click_button():
+            nonlocal clicked
+            if not self._stamina_recent() and self.wait_click_ocr(
+                    match=_CHALLENGE_RE, box=box, time_out=1 if clicked else 6,
+                    raise_if_not_found=False, after_sleep=1):
+                clicked = True
 
-        if not click_button(6):
-            self.log_warning("找不到「挑战」按钮", screenshot=True)
-            return False
-        if not button_gone():
-            self.log_info("「挑战」按钮仍在，重试一次")
-            if click_button(1) and not button_gone():
-                self.log_warning("重试后仍未开始挑战", screenshot=True)
-                return False
-        return True
+        started = self.click_entry_confirm(
+            click_button, lambda: self._stamina_recent() or (clicked and not self.ocr(match=_CHALLENGE_RE, box=box)),
+            window=3, signal='gone', pre_check=False)
+        if not started:
+            self.log_warning("未确认罪狱试炼已开始挑战", screenshot=True)
+        return started and not self._stamina_recent()
 
     def _read_remaining(self):
         """优先读取奖励预览，再看顶部票数。两处均读不到时返回 -1。"""

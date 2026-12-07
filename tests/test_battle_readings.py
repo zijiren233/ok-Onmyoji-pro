@@ -11,7 +11,7 @@ class ConsecutiveThresholdTest(unittest.TestCase):
     def test_only_adjacent_qualifying_readings_establish_a_lower_bound(self):
         from src.tasks.battle_readings import ConsecutiveThreshold
 
-        threshold = ConsecutiveThreshold(37)
+        threshold = ConsecutiveThreshold(37, frames=2)
         for value, expected in ((36, None), (37, None), (38, 37), (38, 38),
                                 (None, None), (40, None), (39, None), (41, 39)):
             with self.subTest(value=value, expected=expected):

@@ -234,7 +234,7 @@ class FightRecoveryTest(unittest.TestCase):
                 if previous:
                     task._ledger.fought(self.key, 'elite', previous, reward=True)
                 target = task._fight_target('elite', self.key, tap=tap)
-                scores = [target + 300, None, target, target - 1, target, target + 1_000_000]
+                scores = [target + 300, target + 301, None, target, target - 1, target, target, target + 1_000_000]
                 task._read_score = Mock(side_effect=scores)
                 task._ledger.data['pending'] = {'key': self.key, 'claim': True, 'target': target}
                 task._exit_via_topleft_confirm = Mock(side_effect=lambda: task.texts.extend([SETTLE_TXT, TIP]) or True)
@@ -247,7 +247,8 @@ class FightRecoveryTest(unittest.TestCase):
     def test_natural_settlement_under_target_uses_confirmed_lower_bound(self):
         for target in (None, 800):
             for scores, lower_bound in (([700], None), ([700, None, 700], None), ([700, 600], None),
-                                        ([7, 700], 7), ([7, 7, 19, 19], 7 if target is None else 19)):
+                                        ([7, 700], None), ([7, 700, 701], 7),
+                                        ([7, 7, 19, 19, 20], 7 if target is None else 19)):
                 with self.subTest(target=target, scores=scores):
                     task = _fake_task()
                     task._read_score = Mock(side_effect=scores)
@@ -262,7 +263,7 @@ class FightRecoveryTest(unittest.TestCase):
                     task.sleep = next_frame
                     task.on_click = lambda kind, key: task.texts.clear() if key == CONTINUE_CENTER else None
                     self.assertEqual(task._battle_watch(task.CARDS[0], self.key, target=target), (True, lower_bound))
-                    expected_reads = 2 if target is None and lower_bound else len(scores)
+                    expected_reads = 3 if target is None and lower_bound else len(scores)
                     self.assertEqual(task._read_score.call_count, expected_reads)
                     task._exit_via_topleft_confirm.assert_not_called()
                     self.assertIsNone(task._ledger.data['pending']['damage'])
@@ -313,7 +314,7 @@ class FightRecoveryTest(unittest.TestCase):
                 task.on_click = lambda kind, key: task.texts.clear() if key == CONTINUE_CENTER else None
                 self.assertEqual(task._battle_watch(task.CARDS[0], self.key, target=1), (True, 129))
                 self.assertEqual(len(attempts), 3)
-                self.assertEqual(task._read_score.call_count, 6)
+                self.assertEqual(task._read_score.call_count, 9)
                 if confirmed:
                     task._bump.assert_called_once_with('retreat')
                 else:

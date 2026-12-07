@@ -236,7 +236,7 @@ class GateTask(BaseBattleTask):
         return None
 
     def _watch_target(self, target):
-        rounds = ConsecutiveThreshold(1)
+        rounds = ConsecutiveThreshold(1, frames=2)
         settle_box = self.box_of_screen(*self.MODE_SETTLE_BOX)
         highest = 0
         deadline = time.monotonic() + self.BattleTime

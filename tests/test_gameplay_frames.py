@@ -43,6 +43,26 @@ class GameplayFrameTest(VisionFrameTest):
             for number in numbers:
                 self.assert_ocr(task, number, title, title_box)
 
+    def test_exploration_entry_rechecks_map_and_lantern_after_a_missed_click(self):
+        from tests.test_abyss_shadows import _window_clock
+
+        task = self.task(AwakeTask)
+        task.wait_until = lambda condition, **_: condition()
+        task.sleep = Mock()
+        # 第二张仍在庭院时才能补点；已经进入过渡页或副本时不点旧坐标。
+        for frames, expected, clicks in (
+                (('79', '79', '48'), True, ['Fox_Home_Explore'] * 2),
+                (('88', '49'), True, ['Home_Explore']),
+                (('89', '25'), False, ['Home_Explore2']),
+                (('48',), True, []), (('49',), True, []), (('25',), False, [])):
+            with self.subTest(frames=frames):
+                self.set_frame(frames[0])
+                following = iter(frames[1:])
+                task.click_box = Mock(side_effect=lambda *_, **__: self.set_frame(next(following)))
+                with _window_clock(task):
+                    self.assertEqual(task.into_explore(), expected)
+                self.assertEqual([call.args[0].name for call in task.click_box.call_args_list], clicks)
+
     def test_soul_and_awake_layers(self):
         soul = self.task(SoulZonesTask)
         layers = (0.06, 0.10, 0.17, 0.97)

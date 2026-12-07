@@ -47,8 +47,37 @@ class HomeNavMixin:
     # 被挤下线标记：进程级跨任务实例与调度重试共享去重状态（BaseOmjTask 继承此属性，勿在子类单独覆写）
     _kicked_offline = False
 
+    def click_entry_confirm(self, click, entered, window=2.0, attempts=2,
+                            poll_range=(0.3, 0.4), signal='appear', gone_rounds=2,
+                            pre_check=True):
+        """点击后轮询目标页；入口消失类信号须连续确认。补点时 click 应重新定位入口。"""
+        rounds = 1 if signal == 'appear' else gone_rounds
+
+        def settled():
+            for i in range(rounds):
+                if not entered():
+                    return False
+                if i < rounds - 1:
+                    self.sleep(random.uniform(*poll_range))
+            return True
+
+        if pre_check and settled():
+            return True
+        for attempt in range(1, attempts + 1):
+            click()
+            deadline = time.time() + window
+            streak = 0
+            while time.time() < deadline:
+                streak = streak + 1 if entered() else 0
+                if streak >= rounds:
+                    return True
+                self.sleep(random.uniform(*poll_range))
+            if attempt < attempts:
+                self.log_info("入口首点未生效，补点一次")
+        return settled()
+
     def into_explore(self):
-        """进入探索页：按当前庭院皮肤选择入口，失败时回退另一皮肤特征。"""
+        """进入探索大地图并确认底栏出现。"""
         return self.click_explore_entrance(time_out=6)
 
     def into_town(self):
@@ -78,18 +107,27 @@ class HomeNavMixin:
         return False
 
     def click_explore_entrance(self, time_out=4):
-        """点击庭院探索入口：按当前皮肤（home_ui）优先匹配对应特征，失败时交叉回退另一特征，返回是否点击成功。"""
-        fox_box = self.box_of_screen(0.55, 0.27, 0.63, 0.44)
-        exp_box = self.B('Home_Explore')  # 焕新/原始两态探索灯笼共享同一加宽搜索框
-        if getattr(self, 'home_ui', 1) == 2:
-            pairs = [('Fox_Home_Explore', fox_box), ('Home_Explore', exp_box), ('Home_Explore2', exp_box)]
-        else:
-            pairs = [('Home_Explore', exp_box), ('Home_Explore2', exp_box), ('Fox_Home_Explore', fox_box)]
-        for name, box in pairs:
-            if self.wait_click_feature(name, threshold=0.7, box=box,
-                                       raise_if_not_found=False, time_out=time_out, after_sleep=1):
-                return True
-        return False
+        """确认探索底栏已出现。转场超时后，仅对新帧上仍可见的庭院灯笼补点。"""
+        dock = self.B('bottom')
+        lantern_box = self.box_of_screen(0.46, 0.10, 0.63, 0.44)
+        lanterns = ['Home_Explore', 'Home_Explore2', 'Fox_Home_Explore']
+
+        def on_map():
+            frame = self.frame
+            hit = self.find_one(['Exploration_Awake', 'Exploration_Bondling'], threshold=0.8, box=dock, frame=frame)
+            return bool(hit and self.frame is frame)
+
+        def click_lantern():
+            def locate_and_click():
+                frame = self.frame
+                hit = self.find_one(lanterns, threshold=0.7, box=lantern_box, frame=frame)
+                if hit:
+                    return self._click_on_frame(frame, self.click_box, hit, after_sleep=0.4)
+                return on_map()
+
+            self.wait_until(locate_and_click, time_out=time_out, settle_time=0)
+
+        return self.click_entry_confirm(click_lantern, on_map, window=3)
 
     def log_page(self):
         if self.unexpected_error():

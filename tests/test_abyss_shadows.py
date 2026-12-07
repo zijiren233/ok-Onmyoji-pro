@@ -142,10 +142,10 @@ def _fake_task():
 
 @contextmanager
 def _window_clock(task):
-    """click_entry_confirm 的确认窗按 BaseBattleTask 模块里的 time.time() 计时：换成假时钟，
+    """将入口确认窗换成假时钟，
     并让桩的 sleep 推进它——窗耗尽/补点路径不必空转真实秒数。"""
-    import src.tasks.BaseBattleTask as bbt
-    real_time, real_sleep = bbt.time, task.sleep
+    from src.tasks.mixins import navigation
+    real_time, real_sleep = navigation.time, task.sleep
 
     class Clock:
         t = 1000.0
@@ -157,11 +157,11 @@ def _window_clock(task):
     def sleep(seconds):
         Clock.t += seconds
 
-    bbt.time, task.sleep = Clock, sleep
+    navigation.time, task.sleep = Clock, sleep
     try:
         yield Clock
     finally:
-        bbt.time, task.sleep = real_time, real_sleep
+        navigation.time, task.sleep = real_time, real_sleep
 
 
 def _icon_center(region):
@@ -715,11 +715,11 @@ class BattleScoreTargetTest(unittest.TestCase):
                         task.texts.clear()
 
                 task.on_click = on_click
-                # 保留两次当前成绩，第三次轮询保底自然结算，防止测试空等。
+                # 保留三次当前成绩，第四次轮询保底自然结算，防止测试空等。
                 waits = []
                 def sleep(seconds):
                     waits.append(seconds)
-                    if len(waits) >= 2:
+                    if len(waits) >= 3:
                         task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])
                 task.sleep = sleep
                 self.assertEqual(task._battle_watch({'type': 'elite'}, '神龙暗域#1'), (True, 64_363_257))
@@ -768,9 +768,9 @@ class BattleScoreTargetTest(unittest.TestCase):
         task.change_auto = lambda: None
         task.on_click = click
         from unittest.mock import Mock
-        task.sleep = Mock(side_effect=[None])
+        task.sleep = Mock(side_effect=[None, None])
         self.assertEqual(task._fight_from_page(task.CARDS[0], key), ('ok', 1))
-        task.sleep.assert_called_once_with(1)
+        self.assertEqual([call.args for call in task.sleep.call_args_list], [(1,), (1,)])
         self.assertEqual(task.clicks.count(('rel', EXIT_CENTER)), 1)
 
 
@@ -1750,7 +1750,7 @@ class LoopAndResumeTest(unittest.TestCase):
                 def fight(card, key, **kw):
                     task.texts = [SCORE_LABEL, (0.162, 0.186, '1')]
                     task._exit_via_topleft_confirm = lambda: settle() or True
-                    waits = iter((None, True))
+                    waits = iter((None, None, True))
                     task.sleep = lambda seconds: settle() if next(waits, True) else None
                     return ('ok', task._battle_watch(card, key)[1])
 

@@ -214,6 +214,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 hit = self.wait_ocr(match=re.compile(entry_text),
                                     box=self.box_of_screen(*entry_box),
                                     raise_if_not_found=False, time_out=4 if attempt == 0 else 2)
+                # 入口在面板打开后仍可见。补点前复查，避免慢一帧打开的面板又被关闭。
+                if attempt and panel_open():
+                    break
                 if not hit:
                     self.log_warning(f"找不到页面「{entry_text}」入口", screenshot=True)
                     return False
@@ -253,6 +256,14 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         if go_box is None:
             # 无出战按钮面板：点卡片即出战，以面板收起判生效；点了没反应补点一次
             for attempt in range(2):
+                if attempt:
+                    if not panel_open():
+                        return True
+                    target = self._preset_row(self.ocr(box=self.box_of_screen(*name_box)) or (), team_name)
+                    if target is None:
+                        self.log_warning(f"补点前未找到队伍「{team_name}」")
+                        close_panel()
+                        return False
                 self.click_box(target, after_sleep=1)
                 if self.wait_until(lambda: not panel_open(), time_out=3, settle_time=0,
                                    raise_if_not_found=False):
@@ -550,45 +561,6 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         values = {int(text.replace(',', '').replace('，', '')) for hit in hits
                   if _SCORE_NUM_RE.fullmatch(text := hit.name.strip())}
         return values.pop() if len(values) == 1 else None
-
-    def click_entry_confirm(self, click, entered, window=2.0, attempts=2,
-                            poll_range=(0.3, 0.4), signal='appear', gone_rounds=2,
-                            pre_check=True):
-        """入口点击通用确认口径（困28点怪 _explore_battle_once 同款，单源：悬赏封印
-        入口/阴界之门地图横幅/探索灯笼/探索点怪与 Boss 入口共用）。多轮确认按信号
-        方向拆分：
-        - signal='appear'（正向，默认）：entered()=目标页标题/锚点出现，**识别到
-          一轮即成功**——锚点出现本身就是强证据；
-        - signal='gone'（反向）：entered()=入口按钮消失，**连续 gone_rounds 轮
-          （默认 2）都不再出现才算进入**——防转场单帧闪烁把「还在」误判成「已进」。
-        click() 执行一次入口点击（含模板等待）；先探一次 settled（已在目标页零点击
-        直通；pre_check=False 跳过——目标按钮已知在场时省 0.6s/次）；确认窗 window
-        秒内以 poll_range 随机间隔轮询；窗耗尽=点击疑似被吞 → 补点（共 attempts 次
-        点击）。返回最终是否确认进入。"""
-        rounds = 1 if signal == 'appear' else gone_rounds
-
-        def settled():
-            for i in range(rounds):
-                if not entered():
-                    return False
-                if i < rounds - 1:
-                    self.sleep(random.uniform(*poll_range))
-            return True
-
-        if pre_check and settled():
-            return True
-        for attempt in range(1, attempts + 1):
-            click()
-            deadline = time.time() + window
-            streak = 0
-            while time.time() < deadline:
-                streak = streak + 1 if entered() else 0
-                if streak >= rounds:
-                    return True
-                self.sleep(random.uniform(*poll_range))
-            if attempt < attempts:
-                self.log_info("入口首点未生效，补点一次")
-        return settled()
 
     def prep_panel_swap(self, team_name, group_name=""):
         """准备页左下「预设」面板按队伍名换出战式神（点出战无提示直接关闭；只换式神

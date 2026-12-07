@@ -139,14 +139,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         buff 主页化（最终形态）：加成一律由任务开头在主页（庭院）早开（_open_buff_early），
         本方法不再处理加成（探索大地图加成入口已彻底下岗）。
         """
-        # 探索灯笼点击走基类 click_entry_confirm 单源（困28点怪同款确认窗+被吞补点，
-        # 正向口径：大地图锚识别到一轮即成功，轮询 0.3-0.4s 随机）：锚=大地图
-        # 「二十八」章节入口（进入大地图即常驻可见）
-        self.click_entry_confirm(
-            lambda: self.into_explore(),
-            lambda: bool(self.ocr(match=re.compile('二十八'),
-                                  box=self.box_of_screen(0.81, 0.61, 0.95, 0.70))),
-            window=3.0)
+        if not self.into_explore():
+            return False
         if not self.ocr_and_click(['二十八'], 1, box=self.box_of_screen(0.81, 0.61, 0.95, 0.70)):
             self.log_info('探索大地图未识别到「二十八」章节入口')
         if not hard:

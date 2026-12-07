@@ -169,6 +169,7 @@ class EventPageSettleLoopTest(unittest.TestCase):
         clock = mock.patch.object(ge_module.time, 'monotonic', lambda: self.now)
         masks = mock.patch.object(ge_module, 'apply_feature_masks')
         self.enterContext(clock)
+        self.enterContext(mock.patch.object(ge_module.time, 'time', lambda: self.now))
         self.enterContext(masks)
 
     def _advance(self, seconds):
@@ -215,6 +216,34 @@ class EventPageSettleLoopTest(unittest.TestCase):
         self.assertFalse(task.event_page())
         self.assertLessEqual(self.now, task.ENTRY_SETTLE_SECONDS)
         self.assertIn('点了活动入口但没等到活动主界面', task.warnings)
+
+    def test_event_and_trial_entries_retry_only_while_the_source_is_visible(self):
+        task = self.task
+        def on_click(kind, key):
+            if task.clicks.count((kind, key)) != 2:
+                return
+            if key == 'GameEvents_Entry':
+                task.features.clear()
+                task.add_text(0.18, 0.65, '罪狱试炼')
+            else:
+                task.remove_text('罪狱试炼')
+                task.add_text(0.16, 0.05, '罪狱试炼')
+        task.on_click = on_click
+        self.assertTrue(task.event_page())
+        self.assertTrue(task.trial_page())
+        self.assertTrue(task.trial_page())
+        self.assertEqual(task.clicks, [('feature', 'GameEvents_Entry')] * 2 + [('ocr', '罪狱试炼')] * 2)
+
+    def test_challenge_requires_a_click_and_rechecks_stamina_before_retry(self):
+        task = self.task
+        task.add_text(0.91, 0.88, '挑战')
+        task._stamina_recent = lambda: bool(task.clicks)
+        self.assertFalse(task._start_challenge())
+        self.assertEqual(task.clicks, [('ocr', '挑战')])
+        task._stamina_recent = lambda: False
+        task.texts.clear()
+        self.assertFalse(task._start_challenge())
+        self.assertEqual(task.clicks, [('ocr', '挑战')])
 
     def test_stuck_supply_exhausts_popup_budget(self):
         task = self.task

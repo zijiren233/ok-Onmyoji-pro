@@ -174,8 +174,9 @@ class BondlingTask(BaseBattleTask):
     CAP_PROGRESS = re.compile(r'连续结契中\s*[:：]?\s*(\d+)\s*[/／]\s*(\d+)\s*次')
     CAP_OVERLAY_RE = re.compile(r'^(?:结契成功|捕获成功|联结成功)$|结契失败|捕获失败|放弃结契|再次结契|'
                                 r'升至\s*(?:10|20)\s*级解锁|选择默认结契式盘|优先连接羁绊式神')
-    SPELL_PANEL_BOX = (0.25, 0.10, 0.75, 0.35)
-    SPELL_PANEL_RE = re.compile('术印联结|选择一位阴阳师')
+    SPELL_PANEL_BOX = (0.17, 0.045, 0.84, 0.35)
+    SPELL_PANEL_RE = re.compile('(?:术|不)印联结|选择一位阴阳师|结契获得其术印概率')
+    SPELL_CLOSE_BOX = (0.88, 0.04, 0.96, 0.16)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -676,15 +677,8 @@ class BondlingTask(BaseBattleTask):
             return False
         if getattr(self, '_catch_settings_applied', False):
             return True
-        if not self.wait_click_ocr(match=re.compile('结契设置'),
-                                   box=self.box_of_screen(*self.SETTINGS_BTN_BOX),
-                                   raise_if_not_found=False, time_out=3, after_sleep=0.8):
-            self.log_warning("未找到「结契设置」按钮，配置中止")
-            return False
-        if not self.wait_ocr(match=re.compile('选择默认结契式盘|结契极简模式'),
-                             box=self.box_of_screen(0.30, 0.15, 0.70, 0.42),
-                             raise_if_not_found=False, time_out=3):
-            self.log_warning("「结契设置」面板未打开，配置中止")
+        if not self._open_catch_panel('结契设置', self.SETTINGS_BTN_BOX, (0.075, 0.602),
+                                      re.compile('选择默认结契式盘|结契极简模式'), (0.30, 0.15, 0.70, 0.42)):
             return False
         want_minimal = bool(self.config.get("Minimal Mode", True))
         for track, pos, wanted in ((self.SETTINGS_MINIMAL_TRACK, self.SETTINGS_MINIMAL_POS, want_minimal),
@@ -731,6 +725,26 @@ class BondlingTask(BaseBattleTask):
         self.log_info(f"已自动配置结契设置：{mode} / 连续={cont_txt} / 优先羁绊={'是' if want_bond else '否'}")
         return True
 
+    def _open_catch_panel(self, name, entry_box, icon, title, title_box):
+        """入口文字确认位置，点击其上方图标。仅在结契详情仍在前台时补点。"""
+        def opened():
+            return self.ocr(match=title, box=self.box_of_screen(*title_box))
+
+        def click():
+            frame = self.frame
+            if (self._stone_screen(frame) == 'catch'
+                    and not self.find_one('Bondling_SpellLink_Close', threshold=0.8,
+                                          box=self.box_of_screen(*self.SPELL_CLOSE_BOX), frame=frame)
+                    and self.ocr(match=name, box=self.box_of_screen(*entry_box), frame=frame)
+                    and self.frame is frame):
+                self.click_relative(*icon, after_sleep=0.4)
+
+        if self.click_entry_confirm(click, opened, window=3):
+            return True
+        self.log_warning(f"未确认打开「{name}」面板")
+        self.snapshot(f"契灵-{name}面板未确认")
+        return False
+
     def _apply_spell_link(self):
         """首进结契界面按配置切换「术印联结」（每轮运行只切一次）：
         「不切换」直接跳过；选具体角色时打开面板 → 检查目标头像周边是否已有「已选/再次点击/取消选择」
@@ -745,15 +759,9 @@ class BondlingTask(BaseBattleTask):
         if not pos:
             self.log_warning(f"未知术印联结目标「{target}」")
             return False
-        if not self.wait_click_ocr(match=re.compile('术印联结'),
-                                   box=self.box_of_screen(*self.SPELL_LINK_BTN_BOX),
-                                   raise_if_not_found=False, time_out=3, after_sleep=0.8):
-            self.log_warning("未找到「术印联结」按钮")
-            return False
         panel = self.box_of_screen(*self.SPELL_PANEL_BOX)
-        if not self.wait_ocr(match=self.SPELL_PANEL_RE, box=panel,
-                             raise_if_not_found=False, time_out=3):
-            self.log_warning("「术印联结」面板未打开")
+        if not self._open_catch_panel('术印联结', self.SPELL_LINK_BTN_BOX, (0.928, 0.638),
+                                      self.SPELL_PANEL_RE, self.SPELL_PANEL_BOX):
             return False
         tx, ty = pos
         local_box = self.box_of_screen(max(0.0, tx - 0.08), max(0.0, ty - 0.14),
@@ -766,7 +774,7 @@ class BondlingTask(BaseBattleTask):
                 return False
         # 点右上角关闭叉收起面板（模板优先，避开左上角误点神乐）
         if not self.wait_click_feature('Bondling_SpellLink_Close', threshold=0.75,
-                                       box=self.box_of_screen(0.88, 0.04, 0.96, 0.16),
+                                       box=self.box_of_screen(*self.SPELL_CLOSE_BOX),
                                        raise_if_not_found=False, time_out=1.5, after_sleep=0.6):
             self.click_rect_random((0.910, 0.085, 0.928, 0.105), after_sleep=0.6)
         if not self._ensure_catch_ui() or self.ocr(match=self.SPELL_PANEL_RE, box=panel):

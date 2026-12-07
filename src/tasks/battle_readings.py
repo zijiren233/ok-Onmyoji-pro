@@ -1,6 +1,7 @@
 """战斗中的个人成绩与跨帧确认。"""
 
 import re
+from collections import deque
 from itertools import pairwise
 
 import cv2
@@ -11,21 +12,27 @@ _DIGITS = re.compile(r'^[0-9]+$')
 
 
 class ConsecutiveThreshold:
-    """两帧均达到目标且数值未下降时，confirmed 给出两帧共同支持的下界。"""
+    """连续读数均达到目标且未下降时，confirmed 给出窗口内的最低值。"""
 
-    def __init__(self, target: int):
+    def __init__(self, target: int, *, frames: int):
+        if frames < 1:
+            raise ValueError("至少需要一帧读数")
         self.target = target
+        self._values = deque(maxlen=frames)
         self.reset()
 
     def reset(self):
-        self._previous = None
+        self._values.clear()
         self.confirmed = None
 
     def observe(self, value: int | None) -> bool:
-        previous = self._previous
-        self._previous = value
-        self.confirmed = (previous if previous is not None and value is not None
-                          and self.target <= previous <= value else None)
+        if value is None or value < self.target:
+            self.reset()
+            return False
+        if self._values and value < self._values[-1]:
+            self.reset()
+        self._values.append(value)
+        self.confirmed = self._values[0] if len(self._values) == self._values.maxlen else None
         return self.confirmed is not None
 
 

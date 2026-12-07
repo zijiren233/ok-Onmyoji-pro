@@ -1013,7 +1013,7 @@ class AbyssShadowsTask(BaseBattleTask):
         exited = False
         checkpoint = self._ledger.data.get('pending')
         observed = checkpoint.get('confirmed_score', 0) if checkpoint else 0
-        checker = ConsecutiveThreshold(1)
+        checker = ConsecutiveThreshold(1, frames=3)
         settle_box = self.box_of_screen(*self.SETTLE_BOX)
         while time.time() < deadline and self.enabled:
             if self.ocr(match=_SETTLE_RE, box=settle_box):
@@ -1021,7 +1021,7 @@ class AbyssShadowsTask(BaseBattleTask):
             # 等自然结算的打法只需确认一次参与，最终伤害从结算页读取。
             needs_score = target is not None or not observed
             if not exited and needs_score and checker.observe(self._read_score()):
-                # 两次读数中较低的一次才是可确认的下界。把第二帧突高记账会虚增成绩。
+                # 只把三帧共同支持的成绩记账。
                 confirmed = checker.confirmed
                 observed = max(observed, confirmed)
                 reached = target is not None and confirmed >= target

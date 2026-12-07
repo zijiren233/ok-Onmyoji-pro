@@ -22,6 +22,7 @@ from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 if OK_AVAILABLE:
     import src.tasks.BaseBattleTask as base_battle_module
     import src.tasks.ExplorationTask as exploration_module
+    from src.tasks.mixins import navigation
     from src.tasks.BaseBattleTask import BaseBattleTask
     from src.tasks.ExplorationTask import ExplorationTask
     from tests.test_team_hub import FakePrimitives
@@ -300,7 +301,7 @@ class ExploreEntryConfirmTest(unittest.TestCase):
 
         clock = _Clock()
         with mock.patch.object(exploration_module, 'time', clock), \
-             mock.patch.object(base_battle_module, 'time', clock):
+             mock.patch.object(navigation, 'time', clock):
             task._explore_battle_once(0.3)
         return task
 

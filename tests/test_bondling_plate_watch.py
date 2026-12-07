@@ -374,15 +374,17 @@ class BondlingPlateFrameTest(VisionFrameTest):
         task = self.task(BondlingTask)
         self.replay_wait_ocr(task)
         task.wait_until = lambda check, **_: check()
-        task.snapshot, task.click_relative = Mock(), Mock()
+        task.snapshot = Mock()
+        def click_icon(x, y, **_):
+            if (x, y) == (0.075, 0.602):
+                self.set_frame('144a')
+        task.click_relative = click_icon
         task._ensure_catch_ui = lambda: task._stone_screen() == 'catch'
 
         def settings_click(match, box, **_):
             if not task.ocr(match=match, box=box):
                 return False
-            if match.search('结契设置'):
-                self.set_frame('144a')
-            elif saves_close:
+            if saves_close:
                 self.set_frame('44')
             return True
 
@@ -396,6 +398,26 @@ class BondlingPlateFrameTest(VisionFrameTest):
                 task._catch_settings_applied = False
                 self.assertEqual(task._apply_catch_settings(), expected)
                 self.assertEqual(task._catch_settings_applied, expected)
+
+    def test_spell_link_opens_by_icon_and_only_retries_on_catch_detail(self):
+        from src.tasks.BondlingTask import BondlingTask
+        from tests.test_abyss_shadows import _window_clock
+
+        task = self.task(BondlingTask)
+        task.snapshot = Mock()
+        for first_result, expected_taps in (('44', 2), ('144a', 1), ('44b', 1)):
+            with self.subTest(first_result=first_result):
+                self.set_frame('44')
+                clicks = []
+                def tap(x, y, **_):
+                    clicks.append((x, y))
+                    self.set_frame(first_result)
+                task.click_relative = tap
+                task.sleep = Mock()
+                with _window_clock(task):
+                    self.assertFalse(task._open_catch_panel('术印联结', task.SPELL_LINK_BTN_BOX,
+                                                           (0.928, 0.638), task.SPELL_PANEL_RE, task.SPELL_PANEL_BOX))
+                self.assertEqual(clicks, [(0.928, 0.638)] * expected_taps)
 
     def test_settings_and_summon_screens_are_not_manual_plate_prompts(self):
         from src.tasks.BondlingTask import BondlingTask

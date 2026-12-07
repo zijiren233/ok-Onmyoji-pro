@@ -224,7 +224,7 @@ class HuntTask(BaseBattleTask):
         return False
 
     def _wait_hunt_result(self, target):
-        threshold = ConsecutiveThreshold(target) if target is not None else None
+        threshold = ConsecutiveThreshold(target, frames=3) if target is not None else None
         exit_clicks = confirm_clicks = 0
         next_click = 0
 
@@ -248,7 +248,7 @@ class HuntTask(BaseBattleTask):
             if confirm_clicks or exit_clicks >= 2 or now < next_click:
                 return None
             if threshold.observe(read_battle_score(self)):
-                self.log_info(f"狩猎连续两帧成绩至少 {threshold.confirmed:,}，已达到目标 {target:,}，请求提前结算")
+                self.log_info(f"狩猎连续三帧成绩至少 {threshold.confirmed:,}，已达到目标 {target:,}，请求提前结算")
                 self.click_rect_random(self.BATTLE_EXIT_RECT, after_sleep=0.3)
                 exit_clicks += 1
                 threshold.reset()

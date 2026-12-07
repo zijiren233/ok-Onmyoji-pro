@@ -105,18 +105,18 @@ class HuntBattleTest(unittest.TestCase):
 
     def test_touch_waits_for_one_point(self):
         self.task.config["Score Mode"] = "摸一下"
-        frames = [Frame(1), Frame(), Frame(1), Frame(0), Frame(1), Frame(1),
+        frames = [Frame(1), Frame(), Frame(1), Frame(0), Frame(1), Frame(1), Frame(1),
                   Frame(prompt="退出本次战斗", confirm=True), Frame(result=1)]
         self.assertTrue(self.play(frames))
-        self.assertEqual(self.retreat_frames, [5])
+        self.assertEqual(self.retreat_frames, [6])
         self.assertEqual(self.pressed, ["挑战", "确定", "右下空白"])
         self.task.info_set.assert_called_once_with("本次伤害", "1")
 
     def test_custom_stops_at_exact_point_threshold(self):
         self.task.config.update({"Score Mode": "自定义成绩", "Hunt Target Score": 2})
-        frames = [Frame(19_999), Frame(19_999), Frame(20_000), Frame(20_000), Frame(result=20_016)]
+        frames = [Frame(19_999), Frame(19_999), Frame(20_000), Frame(20_000), Frame(20_003), Frame(result=20_016)]
         self.assertTrue(self.play(frames))
-        self.assertEqual(self.retreat_frames, [3])
+        self.assertEqual(self.retreat_frames, [4])
         self.task.info_set.assert_called_once_with("本次伤害", "20,016")
 
     def test_full_battle_never_requests_retreat(self):
@@ -142,9 +142,9 @@ class HuntBattleTest(unittest.TestCase):
 
     def test_unconfirmed_retreat_waits_for_natural_result(self):
         self.task.config["Score Mode"] = "摸一下"
-        frames = [Frame(2), Frame(3), Frame(prompt="是否领取奖励", confirm=True), Frame(result=76)]
+        frames = [Frame(2), Frame(3), Frame(4), Frame(prompt="是否领取奖励", confirm=True), Frame(result=76)]
         self.assertTrue(self.play(frames))
-        self.assertEqual(self.retreat_frames, [1])
+        self.assertEqual(self.retreat_frames, [2])
         self.assertEqual(self.pressed, ["挑战", "右下空白"])
         self.task.info_set.assert_called_once_with("本次伤害", "76")
 
@@ -152,19 +152,19 @@ class HuntBattleTest(unittest.TestCase):
         self.task.config["Score Mode"] = "摸一下"
         for confirmed in (True, False):
             with self.subTest(confirmed=confirmed):
-                frames = [Frame(1), Frame(1), Frame(prompt="退出本次战斗", confirm=confirmed),
+                frames = [Frame(1), Frame(1), Frame(1), Frame(prompt="退出本次战斗", confirm=confirmed),
                           Frame(done=True)]
                 self.assertFalse(self.play(frames))
-                self.assertEqual(self.retreat_frames, [1])
+                self.assertEqual(self.retreat_frames, [2])
                 self.assertEqual("确定" in self.pressed, confirmed)
                 self.task.info_set.assert_not_called()
 
     def test_return_to_completed_hunt_detail_without_final_damage(self):
         self.task.config["Score Mode"] = "摸一下"
-        frames = [Frame(2), Frame(3), Frame(prompt="退出本次战斗", confirm=True),
+        frames = [Frame(2), Frame(3), Frame(4), Frame(prompt="退出本次战斗", confirm=True),
                   Frame(done=True, hunt_detail=True)]
         self.assertTrue(self.play(frames))
-        self.assertEqual(self.retreat_frames, [1])
+        self.assertEqual(self.retreat_frames, [2])
         self.task.info_set.assert_not_called()
 
     def test_victory_without_damage_does_not_report_target_as_result(self):
@@ -270,7 +270,7 @@ class HuntResultFrameTest(VisionFrameTest):
         task.click_box = Mock()
         task.info_set = Mock()
         def wait(condition, **_):
-            for _ in range(3):
+            for _ in range(4):
                 if event := condition():
                     return event
         task.wait_until = wait
