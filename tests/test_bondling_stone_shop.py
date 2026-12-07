@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 
-from tests._vision_frames import VisionFrameTest
+from tests._vision_frames import VisionFrameTest, requires_local_frames
 from tests.test_abyss_shadows import _set_vision_frame
 
 
@@ -15,7 +15,7 @@ class StoneShopFrameTest(VisionFrameTest):
         self.t._stone_purchase_capped = Mock(return_value=False)
         self.t._mark_stone_purchase_capped = Mock()
 
-    def open_slot(self, transitions):
+    def open_slot(self, transitions, *, after_map_wait=None):
         """每次点击必须与当前帧和动作相符，禁止意外的第二次购买或召唤。"""
         task = self.t
         current = '301'
@@ -24,10 +24,9 @@ class StoneShopFrameTest(VisionFrameTest):
         x, y = task.BALL_SLOTS[task.CLASS_SLOT[task.config['Bondling Class']]]
         slot = (x - .03, y - .03, x + .03, y + .03)
 
-        def advance(action):
+        def show(frame):
             nonlocal current
-            self.actions.append(action)
-            current = transitions[(current, action)]
+            current = frame
             if current == 'fox_catch':
                 # 结契页原图是月魔兔。以鸣契原图的狐火名牌模拟召唤后同一目标的结契页。
                 self.set_frame('310')
@@ -40,6 +39,19 @@ class StoneShopFrameTest(VisionFrameTest):
                 task.frame[region] = plaque
             else:
                 self.set_frame(current)
+
+        def advance(action):
+            self.actions.append(action)
+            show(transitions[(current, action)])
+
+        def wait_on_map(seconds):
+            self.assertEqual(task._stone_screen(), 'search')
+            self.assertEqual(seconds, 3)
+            self.actions.append('wait_on_map')
+            if after_map_wait:
+                show(after_map_wait)
+
+        self.executor.sleep = wait_on_map
 
         def rect_click(rect, **_):
             rects = {slot: 'slot', task.SUMMON_CLOSE_BOX: 'leave', task.REWARD_SCROLL_TAP_RECT: 'reward',
@@ -74,7 +86,7 @@ class StoneShopFrameTest(VisionFrameTest):
                        ('310', '1鸣契'): '102', ('102', 'slot'): 'fox_catch'}
         self.assertEqual(self.open_slot(transitions), 'catch')
         self.assertEqual(self.actions.count('30'), 1)
-        self.assertEqual(self.actions.count('1鸣契'), 1)
+        self.assertEqual(self.actions[-3:], ['1鸣契', 'wait_on_map', 'slot'])
         self.t._mark_stone_purchase_capped.assert_not_called()
 
     def test_explore_can_fund_the_next_purchase_in_the_same_task(self):
@@ -180,7 +192,17 @@ class StoneShopFrameTest(VisionFrameTest):
     def test_in_stock_is_used_even_after_weekly_cap(self):
         self.t._stone_purchase_capped.return_value = True
         self.assertEqual(self.open_slot({('301', 'slot'): '310', ('310', '1鸣契'): 'fox_catch'}), 'catch')
+        self.assertEqual(self.actions, ['slot', '1鸣契'])
         self.t._stone_purchase_capped.assert_not_called()
+
+    @requires_local_frames('325')
+    def test_summoned_target_page_changes_during_map_animation(self):
+        self.t.config['Bondling Class'] = '月魔兔'
+        steps = {('301', 'slot'): '325', ('325', '1鸣契'): '102'}
+        for frame, expected in (('44', 'catch'), ('325', 'error')):
+            with self.subTest(frame=frame):
+                self.assertEqual(self.open_slot(steps, after_map_wait=frame), expected)
+                self.assertEqual(self.actions, ['slot', '1鸣契', 'wait_on_map'])
 
     def test_purchase_screen_with_an_existing_stone_returns_to_summon_without_charge(self):
         transitions = {('301', 'slot'): '302', ('302', 'Bondling_Plate_Plus'): '308',

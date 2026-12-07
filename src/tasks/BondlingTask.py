@@ -995,8 +995,12 @@ class BondlingTask(BaseBattleTask):
             return 'error'
         screen = self._wait_stone_screen('catch', 'search')
         if screen == 'search':
-            self.click_rect_random(rect, after_sleep=0.8)
-            screen = self._wait_stone_screen('catch')
+            # 探查地图会先于召唤动画结束出现。固定等满 3 秒，再用新帧确认页面。
+            self.executor.sleep(3)
+            screen = self._wait_stone_screen('catch', 'search')
+            if screen == 'search':
+                self.click_rect_random(rect, after_sleep=0.8)
+                screen = self._wait_stone_screen('catch')
         if screen == 'catch' and self._target_matches():
             self.log_info(f"已召唤「{cls}」，进入结契页")
             return 'catch'
