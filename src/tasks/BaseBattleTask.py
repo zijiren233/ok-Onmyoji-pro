@@ -440,7 +440,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             if self._home_visible(time_out=3):
                 break
             self.log_info('返回后未见主页，补点返回一次')
-        self.in_home_and_back()
+        if not self.in_home_and_back():
+            self.log_warning('式神录返回庭院失败')
+            return False
         return found
 
     def _grind_rest(self, what="连续作战"):

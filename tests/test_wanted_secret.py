@@ -848,6 +848,19 @@ class EmptyNameSkipSemanticsTest(unittest.TestCase):
         task2._shikigami_apply_souls = lambda name, group="": True
         self.assertTrue(task2._apply_preset_souls())
 
+    def test_named_soul_preset_requires_return_to_courtyard(self):
+        for applied, home in ((True, False), (False, True), (True, True), (False, False)):
+            with self.subTest(applied=applied, home=home):
+                task = self._task(True, "魂土队")
+                task.features = [(0.5, 0.9, 'Home_Shikigami_Chronicles')]
+                task._preset_tab_apply_souls = Mock(return_value=applied)
+                task._home_visible = Mock(return_value=home)
+                task.click_rect_random = Mock()
+                task.in_home_and_back = Mock(return_value=home)
+                self.assertEqual(task._apply_preset_souls(), applied and home)
+                task._preset_tab_apply_souls.assert_called_once_with('魂土队', '')
+                task.in_home_and_back.assert_called_once()
+
     def test_gameevents_switch_gates_panel_swap(self):
         """爬塔（默认开关开）：开关+空名双门经 _preset_swap_team 统一生效。"""
         class FakeEvents(FakePrimitives, GameEventsBattleTask):

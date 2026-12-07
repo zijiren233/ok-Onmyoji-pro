@@ -240,11 +240,13 @@ class HomeNavMixin:
             return True
 
         if self.find_one(["Exploration_Delegation", "Exploration_Hero", "Exploration_Awake"],
-                                        box=self.B('bottom')):
+                         box=self.B('bottom')):
             self.log_info("当前场景：探索")
             return True
-        else:
-            return False
+        if self.find_one(self._HOME_STATIC_FEATURE, threshold=self._HOME_STATIC_THRESHOLD):
+            self.log_info("当前场景：狐栖归处庭院")
+            return True
+        return False
 
     # ---- 寮活动入口（阴界之门/狭间暗域等寮神社排期卡玩法共用：原子步 + 入口编排）----
     def enter_lodge(self):

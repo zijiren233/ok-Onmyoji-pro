@@ -173,6 +173,24 @@ class GateAndRestartFrameTest(VisionFrameTest):
                 self.assertEqual([call.args[0] for call in task.click_rect_random.call_args_list],
                                  [task.BATTLE_EXIT_RECT, (0.30, 0.80, 0.72, 0.98)])
 
+    def test_login_recognizes_courtyard_skins_without_input(self):
+        from ok import og
+        from src.tasks.RestartGameTask import RestartGameTask
+
+        task = self.task(RestartGameTask)
+        task.click = task.click_box = task.click_relative = Mock(side_effect=AssertionError('庭院中不应点击'))
+        with patch.object(og, 'my_app', SimpleNamespace(logged_in=False)):
+            for page in ('203', '171', '204', '205'):
+                with self.subTest(page=page):
+                    self.set_frame(page)
+                    task.logged_in = False
+                    self.assertTrue(task.log_page())
+                    self.assertTrue(task.logged_in)
+        for page in ('92', '93', '266', '322'):
+            with self.subTest(page=page):
+                self.set_frame(page)
+                self.assertFalse(task.base_scene())
+
     def test_restart_waits_for_a_recognized_game_scene(self):
         from ok import og
         from src.tasks.RestartGameTask import RestartGameTask
