@@ -105,11 +105,11 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         self.assertEqual(task.clicks, [])
 
     def test_manual_then_auto_multi_round_confirms(self):
-        """两帧手动后切换，自动出现后只点一次绿标。"""
+        """连续三帧手动后切换，自动出现后只点一次绿标。"""
         task = self._task(features=[], texts=[(0.05, 0.92, '手动')])
 
         def fake_wait_until(condition, **kw):
-            for _ in range(3):
+            for _ in range(4):
                 task.frame = object()
                 if state := condition():
                     return state
@@ -127,7 +127,7 @@ class ChangeAutoVictoryTest(unittest.TestCase):
 
     def test_entry_frame_manual_read_does_not_vote_for_switch(self):
         """开战入场帧读到的「手动」可能是瞬时镜像（一闪后转自动）：只留证不投票，
-        需后续两张新帧持续读到手动才切换。"""
+        需后续三张新帧持续读到手动才切换。"""
         import numpy as np
 
         task = self._task(features=[], texts=[(0.05, 0.92, '手动')])
@@ -142,8 +142,8 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         self.assertFalse(task.change_auto())   # 入场帧+单张新帧手动：不足以切换
         self.assertEqual(task.clicks, [])
 
-        def two_votes_then_auto(condition, **kw):
-            for _ in range(2):
+        def three_votes_then_auto(condition, **kw):
+            for _ in range(3):
                 task.frame = object()
                 if state := condition():
                     return state
@@ -151,20 +151,23 @@ class ChangeAutoVictoryTest(unittest.TestCase):
             task.texts = [(0.049, 0.919, '自动')]
             return condition()
 
-        task.wait_until = two_votes_then_auto
+        task.wait_until = three_votes_then_auto
         self.assertTrue(task.change_auto())
         self.assertEqual(task.clicks, [('click', '手动')])
 
     def test_manual_retry_needs_fresh_reads_after_response_window(self):
         manual = '手动'
         for states, expect_times in (
+                # 连续三帧手动才点击；补点响应窗内的手动不计数
                 ([(0, manual), (0.25, manual), (0.50, manual), (0.949, manual),
-                  (0.95, manual), (1.17, manual)], [0.25, 1.17]),
-                ([(0, manual), (0.25, manual), (0.47, '自动')], [0.25]),
-                ([(0, manual), (0.2, manual), (1.015, manual), (1.7, '自动')], [0.2]),
+                  (0.95, manual)], [0.50]),
+                ([(0, manual), (0.25, manual), (0.47, '自动')], []),
+                ([(0, manual), (0.2, manual), (1.015, manual), (1.8, '自动')], [1.015]),
                 ([(0, manual), (0.2, manual), (1.8, manual), (2.0, '原帧'), (2.1, '漏读'),
-                  (2.3, manual), (2.5, manual), (4.2, manual), (4.4, manual)], [0.2, 2.5]),
+                  (2.3, manual), (2.5, manual), (4.2, manual), (4.4, manual)], [1.8, 4.4]),
                 ([(0, manual), (0.2, '原帧'), (0.4, '自动')], []),
+                # 模式读「手动」的帧上出现任意一枚妖术/普攻队列标签即确认自动（实帧 321/322：
+                # 手动战斗不渲染队列标签），不再等待、也不点击切换
                 ([(0, manual), (0.2, '技能栏'), (0.4, '自动')], [])):
             with self.subTest(states=states):
                 task = self._task([], [])
@@ -212,8 +215,7 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         self.assertIsNone(task.battle_entry_state())
         task.texts.append((0.56, 0.975, '妖术'))
         self.assertEqual(task.battle_entry_state(), 'battle')
-        self.assertFalse(task.change_auto())
-        task.texts.append((0.77, 0.975, '普攻'))
+        # 单枚妖术队列标签即确认自动（实帧 321/322：手动战斗无队列标签）
         self.assertTrue(task.change_auto())
         self.assertEqual(task.clicks, [])
 
@@ -222,7 +224,7 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         task.green_rects = {1: (0.08, 0.71, 0.12, 0.79)}
         task.config['Green Enable'] = 1
         def poll(check, **_):
-            for settled in (False, False, True):
+            for settled in (False, False, False, True):
                 task.frame = object()
                 if settled:
                     task.features = [(0.3, 0.3, 'Battle_Success')]
@@ -282,10 +284,12 @@ class ChangeAutoVictoryTest(unittest.TestCase):
     def test_popup_before_manual_switch_does_not_consume_an_attempt(self):
         task = self._task([], [(0.05, 0.92, '手动')])
         def poll(check, **_):
-            for index in range(4):
+            for index in range(6):
                 task.frame = object()
                 self.assertIsNone(check())
-                self.assertEqual(len(task.clicks), int(index == 3))
+                # 首次三帧达成时弹窗换帧吞掉点击（index 2）：不产生点击也不消耗
+                # 补点次数，连帧计数清零重走，此后窗口正常点击一次（index 5）
+                self.assertEqual(len(task.clicks), int(index == 5))
             task.frame = object()
             task.texts = [(0.05, 0.92, '自动')]
             return check()

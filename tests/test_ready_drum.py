@@ -157,7 +157,9 @@ class ReadyDrumSequenceTest(unittest.TestCase):
 
 class ReadyDrumFrameTest(VisionFrameTest):
     @requires_local_frames('321', '322')
-    def test_conflicting_mode_and_skills_wait_for_a_consistent_frame(self):
+    def test_manual_label_with_visible_skills_confirms_auto(self):
+        """模式按钮区被瞬时「手动」镜像占据、右下队列标签可见时：标签即权威，
+        单帧确认自动，不等待一致帧、不点击手动切换。"""
         import cv2
         from src.tasks.BondlingTask import BondlingTask
 
@@ -177,13 +179,12 @@ class ReadyDrumFrameTest(VisionFrameTest):
                 self.executor.method = SimpleNamespace(width=width, height=height)
                 final = cv2.resize(auto, (width, height))
                 def poll(check, **_):
-                    for _ in range(3):
-                        self.executor.frame = cv2.resize(conflict, (width, height))
-                        self.assertIsNone(check())
+                    self.executor.frame = cv2.resize(conflict, (width, height))
+                    state = check()
                     self.executor.frame = final
-                    return check()
+                    return state
                 task.wait_until = poll
-                task.click_rect_random = Mock(side_effect=lambda *a, **kw: self.assertIs(task.frame, final))
+                task.click_rect_random = Mock(side_effect=lambda *a, **kw: self.assertIsNotNone(task.frame))
                 self.assertTrue(task.change_auto())
                 task.click.assert_not_called()
                 task.click_rect_random.assert_called_once()
@@ -193,7 +194,8 @@ class ReadyDrumFrameTest(VisionFrameTest):
         from src.tasks.BondlingTask import BondlingTask
 
         for frames, expected in ((('321a', '321'), []), (('322', '321'), []),
-                                 (('322', '322', '321'), ['手动'])):
+                                 (('322', '322', '321'), []),
+                                 (('322', '322', '322', '321'), ['手动'])):
             with self.subTest(frames=frames):
                 task = self.task(BondlingTask)
                 clicks = []

@@ -81,6 +81,7 @@ class BattleEntryMixin:
     BATTLE_EXIT_PROMPT_RE = re.compile(r'(?:退出|离开|结束)(?:当前|本[次场]|此次)?(?:战斗|挑战)')
     BATTLE_POLL_INTERVAL = 0.22
     AUTO_SWITCH_RETRY_DELAY = 0.7
+    MANUAL_SWITCH_CONFIRM_FRAMES = 3
     READY_DRUM_CONFIRM_MAX_FRAMES = 5
     READY_DRUM_CONFIRM_SECONDS = 1.2
     _auto_check_pending = False
@@ -247,14 +248,14 @@ class BattleEntryMixin:
     def _wait_auto_control(self, *, switch_manual, timeout):
         attempts = 0
         retry_after = 0.0
-        saw_manual = False
+        manual_streak = 0
         previous_frame = None
 
         def check(controls=None, *, entry_frame=False):
-            nonlocal previous_frame, attempts, retry_after, saw_manual
+            nonlocal previous_frame, attempts, retry_after, manual_streak
             frame = self.frame
             if frame is None:
-                saw_manual = False
+                manual_streak = 0
                 return None
             if frame is previous_frame:
                 return None
@@ -264,38 +265,41 @@ class BattleEntryMixin:
                     return 'settled'
                 controls = self._read_battle_controls(frame)
             if not controls or self.frame is not frame:
-                saw_manual = False
+                manual_streak = 0
                 return None
 
-            button = controls[0]
-            if button.name != '手动':
-                saw_manual = False
-                # 单个技能标签可确认开战。多个式神的「妖术 / 普攻」标签才足以确认自动。
-                if button.name != '自动' and len(controls) < 2:
-                    return None
+            def confirm_auto():
+                nonlocal manual_streak
+                manual_streak = 0
                 if target := self.GreenNum:
                     if not self._click_on_frame(frame, self.click_rect_random, self.green_rects[target], after_sleep=1):
                         return None
                 return 'auto'
 
-            if not switch_manual or attempts >= 2 or time.monotonic() < retry_after:
+            button = controls[0]
+            if button.name == '手动':
+                # 三信号并发：模式「自动」单帧、右下「妖术/普攻」队列标签任意一枚单帧，
+                # 皆可立即确认自动（321/322 实帧：队列标签仅自动战斗渲染，手动帧没有，
+                # 且不会跳变）；模式读「手动」须连续 MANUAL_SWITCH_CONFIRM_FRAMES 张新帧
+                # 才点击切换（开战瞬间该文字可能出现一闪即转「自动」的瞬时镜像）。
+                if self.ocr(match=self.BATTLE_SKILL_RE, box=self.box_of_screen(*self.BATTLE_SKILL_BOX), frame=frame):
+                    return confirm_auto()
+                if entry_frame or not switch_manual or attempts >= 2 or time.monotonic() < retry_after:
+                    return None
+                manual_streak += 1
+                if manual_streak < self.MANUAL_SWITCH_CONFIRM_FRAMES:
+                    return None
+                manual_streak = 0
+                if not self._click_on_frame(frame, self.click, button, after_sleep=0):
+                    return None
+                attempts += 1
+                retry_after = time.monotonic() + self.AUTO_SWITCH_RETRY_DELAY
+                self.log_info("已点击手动，等待自动战斗生效" if attempts == 1 else "仍为手动，已补点一次")
                 return None
-            if entry_frame:
-                # 开战瞬间的模式文字可能是瞬时镜像（实机观察到「手动」一闪后转「自动」）：
-                # 入场确认帧只留证不投票，切换需后续两张新帧持续读到手动
-                return None
-            if not saw_manual:
-                saw_manual = True
-                return None
-            saw_manual = False
-            # 仅在将要切换时核对技能栏，自动阵容已展开时等待模式按钮文字稳定。
-            skills = self.ocr(match=self.BATTLE_SKILL_RE, box=self.box_of_screen(*self.BATTLE_SKILL_BOX), frame=frame)
-            if len(skills) >= 2 or not self._click_on_frame(frame, self.click, button, after_sleep=0):
-                return None
-            attempts += 1
-            retry_after = time.monotonic() + self.AUTO_SWITCH_RETRY_DELAY
-            self.log_info("已点击手动，等待自动战斗生效" if attempts == 1 else "仍为手动，已补点一次")
-            return None
+
+            manual_streak = 0
+            # 模式按钮读「自动」单帧确认；读不到模式时右下任意一枚队列标签同样单帧确认
+            return confirm_auto()
 
         if (cached := self._take_entry_control()) and (state := check(cached, entry_frame=True)):
             return state
