@@ -186,9 +186,9 @@ class GateAndRestartFrameTest(VisionFrameTest):
             self.assertFalse(task.base_scene())
             steps = self.replay_clicks(task, [('进入游戏', '171')])
 
-            def wait_for_scene(condition, time_out, pre_action, **_):
+            def wait_for_scene(condition, time_out, **_):
                 self.assertEqual(time_out, 120)
-                pre_action()
+                self.assertFalse(condition())
                 return condition()
 
             task.wait_until = wait_for_scene
@@ -200,6 +200,21 @@ class GateAndRestartFrameTest(VisionFrameTest):
                               'monkey -p test.game -c android.intent.category.LAUNCHER 1'])
 
             self.set_frame('93')
+            task.click = Mock()  # 公告关闭后仍停在同一张图，不能算登录成功。
             task.wait_until = lambda condition, **_: condition()
             self.assertFalse(task.run())
             self.assertFalse(task.logged_in)
+            task.click.assert_called_once()
+
+    def test_login_recovery_only_accepts_gameplay_exits(self):
+        from src.tasks.RestartGameTask import RestartGameTask
+
+        task = self.task(RestartGameTask)
+        task.click = task.click_relative = Mock(side_effect=AssertionError('确认弹窗仍在'))
+        for page, expected in (('266', '取消'), ('05', '取消'), ('178', '取消'), ('60', '确认'), ('276', '确定')):
+            with self.subTest(page=page):
+                self.set_frame(page)
+                task.click_box = Mock()
+                self.assertFalse(task.log_page())
+                task.click_box.assert_called_once()
+                self.assertEqual(task.click_box.call_args.args[0].name, expected)

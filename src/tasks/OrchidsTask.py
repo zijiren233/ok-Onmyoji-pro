@@ -94,7 +94,8 @@ class OrchidsTask(BaseOmjTask):
         finally:
             self.log_summary(t0, "同心之兰小结")
     def Orchids(self):
-        if not self.config["Friend 1"]:
+        friend = str(self.config.get("Friend 1") or "").strip()
+        if not friend:
             self.log_warning("未配置第一个队友名字，跳过赠送")  # 空串会匹配到列表里任意好友
             return False
         if not self.wait_click_feature('Home_Friend', threshold=0.7,
@@ -113,7 +114,7 @@ class OrchidsTask(BaseOmjTask):
                                   box=self.box_of_screen(0.20, 0.13, 0.27, 0.19)):
             self.log_warning("找不到最近页面")
             return False
-        if not self.ocr_and_click(self.config["Friend 1"], 1,
+        if not self.ocr_and_click(re.compile(rf'^{re.escape(friend)}$'), 1,
                                   box=self.box_of_screen(0.16, 0.22, 0.35, 0.82)):  # x1=0.28 会切掉长好友名末尾
             self.log_warning("找不到好友")
             return False

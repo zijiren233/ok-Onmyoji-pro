@@ -258,9 +258,17 @@ class ScrollingListMixin:
             seen = now
         return False
 
-    def _find_in_scrolling_list(self, name, box, *, scrollbar=None, exclude_digit_suffix=False):
+    @staticmethod
+    def _preset_row(rows, name, *, numbered=True):
+        # 卡片序号有时与队名连读，例如「15月魔兔」。优先保留本来就以数字开头的完整名称。
+        exact = next((row for row in rows if row.name.strip() == name), None)
+        if exact is not None or not numbered:
+            return exact
+        prefix = re.compile(rf'(?:\d+(?!\d)|[①-⑳])\s*{re.escape(name)}')
+        return next((row for row in rows if prefix.fullmatch(row.name.strip())), None)
+
+    def _find_in_scrolling_list(self, name, box, *, scrollbar=None, numbered=True):
         region = self.box_of_screen(*box)
-        pattern = re.compile(re.escape(name) + (r'(?!\d)' if exclude_digit_suffix else ''))
         mid_x = (box[0] + box[2]) / 2
         y_near_top, y_near_bottom = box[1] + 0.06, box[3] - 0.08
         page = ()
@@ -269,8 +277,7 @@ class ScrollingListMixin:
         def scan():
             nonlocal page, target
             page = self.ocr(box=region) or ()
-            hits = [item for item in page if pattern.search(item.name)]
-            target = next((item for item in hits if item.name.strip() == name), hits[0] if hits else None)
+            target = self._preset_row(page, name, numbered=numbered)
             return target is not None
 
         def page_texts():
@@ -288,4 +295,4 @@ class ScrollingListMixin:
 
     def _locate_in_column(self, name, box):
         # 整个分组编号须匹配，避免「分组1」命中「分组12」。
-        return self._find_in_scrolling_list(name, box, exclude_digit_suffix=True)
+        return self._find_in_scrolling_list(name, box, numbered=False)

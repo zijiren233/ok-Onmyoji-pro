@@ -27,11 +27,7 @@ class RestartGameTask(BaseOmjTask):
         self._humanize_reset()
         if self.restart_game():
             # restart_game 只表示进程已拉起，需确认真正进入场景才算成功
-            if self.wait_until(condition=lambda: self.base_scene(),
-                               time_out=120, pre_action=lambda: self.log_page(),
-                               raise_if_not_found=False,
-                               post_action=lambda: self.sleep(0.5)):
-                self.logged_in = True
+            if self._wait_for_login():
                 self.log_info("游戏重启成功", notify=True)
                 return True
             self.log_warning("游戏已重启但 120 秒内未确认进入场景，请人工查看", notify=True, screenshot=True)

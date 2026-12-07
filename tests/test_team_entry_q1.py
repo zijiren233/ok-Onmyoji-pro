@@ -79,6 +79,29 @@ def _make_task(cls, **config):
 
 @_requires_ok
 class DungeonRoundTest(unittest.TestCase):
+    def test_stamina_popup_at_battle_entry_preserves_completed_count(self):
+        from unittest.mock import Mock
+
+        for role in ('单人', '队员'):
+            with self.subTest(role=role):
+                t = _make_task(SoulZonesTask, UserStatus=role, AttackNumber=3)
+                t._lock_team = Mock()
+                t._alone_exit = Mock(return_value=True)
+                t._stamina_recent = lambda: t.count == 2 and t.blocked
+                t.blocked = False
+
+                def blocked_entry():
+                    t.blocked = t.count == 2
+                    return None if t.blocked else 'settled'
+
+                t._prepare_dungeon_round = t._alone_round = blocked_entry
+                t._wait_battle_result = Mock(return_value=True)
+                t.wait_click_feature = Mock(return_value=False)
+                run = t.Alone_battle if role == '单人' else t.Member_battle
+                self.assertTrue(run())
+                self.assertEqual(t.count - 1, 1)
+                self.assertEqual(t.back_home_calls + t._alone_exit.call_count, 1)
+
     def test_auto_ready_only_for_supported_dungeons_and_requires_battle(self):
         from unittest.mock import Mock
 
@@ -289,6 +312,17 @@ class SoulZonesIdentityTest(unittest.TestCase):
         t, calls = self._room_task(remove_on_second_wait=True)
         self.assertEqual(t._wait_matched_room_start(), 'battle')
         self.assertEqual(len(calls), 3)  # 进房、离房、确认战斗
+
+    def test_task_limit_while_waiting_for_host_ends_without_matching_again(self):
+        from unittest.mock import Mock
+
+        t, _ = self._room_task()
+        t._time_up = Mock(side_effect=(False, True))
+        t.auto_match = Mock()
+        self.assertTrue(t._matched_member_loop())
+        self.assertEqual(t.count - 1, 0)
+        t.auto_match.assert_not_called()
+        self.assertEqual(t.back_home_calls, 1)
 
     def test_wait_matched_room_never_enters_fails(self):
         for count in (1, 2):

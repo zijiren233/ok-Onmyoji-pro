@@ -147,6 +147,14 @@ def get_batch_by_name(name, data=None):
     return next((b for b in data["batches"] if b.get("name") == name), None)
 
 
+def selected_batch(config, data):
+    """按选择时记录的 ID 读取。只有旧配置缺少 ID 时才用名称查找。"""
+    batch_id = str(config.get("_batch_id") or "").strip()
+    if batch_id:
+        return get_batch(batch_id, data)
+    return get_batch_by_name(str(config.get("_batch") or "").strip(), data)
+
+
 def add_batch(name, items=None, config_folder=None):
     """新建批次（可选带初始项）；重名抛 ValueError（批次名=档案名，必须唯一）。"""
     name = str(name).strip() or "未命名批次"

@@ -169,3 +169,22 @@ class TeamSettingsTest(unittest.TestCase):
         self.assertTrue(task._run_impl())
         task.Alone_battle.assert_called_once()
         task._raid_checked.assert_called_once()
+
+    def test_break_before_raid_can_exhaust_the_five_minute_margin(self):
+        task = self.task(ExploreRaidLoopTask, **{"Loop Minutes": 10})
+        task._home_visible = Mock(return_value=True)
+        task._stamina_recent = task._daily_capped = Mock(return_value=False)
+        task.humanize_schedule_pause = task.remember_frame = task.in_home_and_back = Mock()
+        task._raid_checked = Mock(side_effect=AssertionError("剩余时间不足，不应进入突破"))
+        clock = Mock(return_value=0)
+
+        def explore(_):
+            task._explore_stop_reason = "full"
+            clock.return_value = 299
+            return True
+
+        task._explore_phase = explore
+        task.idle_humanize = Mock(side_effect=lambda: setattr(clock, "return_value", clock.return_value + 2))
+        with patch("src.tasks.ExploreRaidLoopTask.time.time", clock):
+            self.assertTrue(task._run_impl())
+        task._raid_checked.assert_not_called()

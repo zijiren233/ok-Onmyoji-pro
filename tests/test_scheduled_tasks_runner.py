@@ -80,3 +80,45 @@ class ScheduledTasksRunnerTest(unittest.TestCase):
         self.assertFalse(current['enabled'])
         self.assertEqual(current['next_run'], '')
         self.assertEqual(current['last_status'], '')
+
+    def test_stop_during_child_setup_prevents_dispatch_and_marks_stopped(self):
+        from ok import TaskDisabledException
+        from src.globals import TASK_MAP
+
+        self.add_due()
+        child = Mock()
+        child.after_init.side_effect = lambda **_: setattr(self.runner, '_enabled', False)
+        del self.runner._start_task
+        with patch.dict(TASK_MAP, {'日常-签到': Mock(return_value=child)}), self.assertRaises(TaskDisabledException):
+            self.runner.run()
+        child.run_safe.assert_not_called()
+        self.assertEqual(sm.plan_rows()[0]['last_message'], '已被手动停止')
+
+    def test_stop_in_last_child_does_not_mark_success(self):
+        from ok import TaskDisabledException
+
+        self.add_due()
+
+        def stop(*_):
+            self.runner._enabled = False
+            return object()
+
+        self.runner._start_task.side_effect = stop
+        with self.assertRaises(TaskDisabledException):
+            self.runner.run()
+        self.assertEqual(sm.plan_rows()[0]['last_status'], 'failed')
+
+    def test_result_from_old_schedule_does_not_overwrite_imported_history(self):
+        from src import config_backup
+
+        self.add_due()
+        imported = sm.load_schedule(use_cache=False)
+        imported['plans'][0]['rows'][0].update(last_status='failed', last_message='旧记录')
+
+        def restore(*_):
+            config_backup.import_bundle({'kind': 'global', 'schedule': imported})
+            return object()
+
+        self.runner._start_task.side_effect = restore
+        self.runner.run()
+        self.assertEqual(sm.plan_rows()[0]['last_message'], '旧记录')

@@ -144,13 +144,9 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
             return False
         if self.logged_in is False:
             self.log_info("未登录，等待进入游戏主页")
-            if not self.wait_until(condition=lambda: self.base_scene(),
-                                   time_out=120, pre_action=lambda: self.log_page(),
-                                   raise_if_not_found=False,
-                                   post_action=self._settle_gate_nudge):
+            if not self._wait_for_login():
                 self.log_warning("登录失败，请检查环境")
                 return False
-            self.logged_in = True
         # 优先级数字小者优先，同优先级按行序（enumerate 固定序号；rows.index 对重复行会取错位）
         for _, row in sorted(due, key=lambda p: (self._as_int(p[1].get("priority")), p[0])):
             if not self.enabled:
@@ -229,18 +225,20 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
 
         try:
             task = self._start_task(name, row)
+            if not self.enabled:
+                raise TaskDisabledException()
         except TaskDisabledException:
             # 用户停止：先把行从「运行中」解放出来，再透传给框架的停止处理
-            self._write_result(plan_id, row, "failed", "已被手动停止")
+            self._write_result(plan_id, row, now, "failed", "已被手动停止")
             raise
         if task is None:
             streak = self._sched_streak(f"{row.get('id')}:exec", ok=False)
-            self._write_result(plan_id, row, "failed", "执行失败/异常，详见日志")
+            self._write_result(plan_id, row, now, "failed", "执行失败/异常，详见日志")
             self.log_warning(f"[{name}] 计划执行失败（连续 {streak} 次）",
                              notify=streak == 3 or streak % 10 == 0)
         else:
             self._sched_streak(f"{row.get('id')}:exec", ok=True)
-            self._write_result(plan_id, row, "ok", "")
+            self._write_result(plan_id, row, now, "ok", "")
             self.log_info(f"[{name}] 计划执行完成")
 
     # ==================== 行状态写回 ====================
@@ -255,9 +253,9 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
         }, expected=row)
 
     @staticmethod
-    def _write_result(plan_id, row, status, message):
+    def _write_result(plan_id, row, started, status, message):
         sm.update_row_in_plan(plan_id, row.get("id"), {
-            "last_status": status, "last_message": str(message or "")[:200]})
+            "last_status": status, "last_message": str(message or "")[:200]}, running_since=sm.fmt_time(started))
 
     # ==================== 执行子任务 ====================
 
@@ -280,6 +278,8 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
         try:
             t = task_cls(self.executor, self._app)
             t.after_init(executor=self.executor, scene=self.scene)
+            if not self.enabled:
+                raise TaskDisabledException()
             profile = str(row.get("profile") or "").strip()
             if profile:
                 applied, _skipped = profile_store(name, self._config_folder()).apply(
@@ -289,6 +289,8 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
                     self.log_warning(f"[{name}] 配置档案「{profile}」没有生效的键，按失败处理")
                     return None
             # BaseTask 默认 _enabled=False，显式置 True 以确保子任务内作息等待等循环正常运行
+            if not self.enabled:
+                raise TaskDisabledException()
             t._enabled = True
             ok = t.run_safe()
             if not ok:

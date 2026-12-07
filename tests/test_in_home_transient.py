@@ -83,6 +83,17 @@ class InHomeTransientTest(unittest.TestCase):
         self.assertEqual(task.reset_calls, [])
         self.assertEqual(task.home_ui, 2)
 
+    def test_lodge_reset_confirms_arrival_after_the_home_button(self):
+        from unittest.mock import Mock
+
+        for clicked, arrived in ((False, False), (True, False), (True, True)):
+            with self.subTest(clicked=clicked, arrived=arrived):
+                task = self._task([[]])
+                task.wait_click_feature = Mock(side_effect=[True, clicked])
+                task._home_visible = Mock(return_value=arrived)
+                self.assertEqual(HomeNavMixin.reset(task), arrived)
+                self.assertEqual(task._home_visible.called, clicked)
+
     def test_home_recovery_failure_does_not_run_courtyard_actions(self):
         from unittest.mock import Mock
 

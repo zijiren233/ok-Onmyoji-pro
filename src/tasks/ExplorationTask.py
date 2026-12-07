@@ -11,74 +11,27 @@ _RE_ROTATION = re.compile('轮换')                # 章节场景左下角「自
 
 
 class ExplorationTask(FriendInviterMixin, BuffBattleTask):
-    # ── 任务说明与流程图：GUI「流程」页签渲染 ──
-    README = """## 任务说明
-困难二十八章探索：队长组队带好友打、队员跟随进战、单人不组队三种模式；场内自动找怪
-（Boss 优先、同框候选随机选点）、自动领宝箱/卷轴、场景自动退出后自动回详情页续圈。
-## 要点
-- **加成在主页庭院提前开启**：任务开头直接点庭院「加成」灯笼开加成（加成面板主页化），
-  进探索后不再重复开。
-- **困 28 队伍由游戏内「自动轮换」管理**：「自动轮换」配置开启（默认）时任务只确保轮换
-  开关已打开（首圈白度检测），前提是用户先在游戏里设置好轮换队伍；选「关」则整段跳过
-  轮换检测（不会主动关闭轮换）。
-- 连续点怪未进战斗 → 快速失败并识别原因：体力不足（只提示）／今日次数上限（标记后
-  干净收尾，明天恢复）；连续 5 次放弃本阶段；循环任务另有「探索连续失败 3 次中止
-  任务+推送」（独立任务单轮失败即返）。
-- 宝箱=剩余可领时间制，图标在即可点；「获得奖励」卷轴只点左上空白关闭（点屏幕中心会
-  弹物品详情）。
-- 独立任务里挑战次数=场数；循环任务传 laps=真圈数（每圈≈3 普通怪+1 Boss）。"""
+    README = """## 困难二十八章
+在庭院开启所选加成，再进入第二十八章。队长可创建仅限邀请的队伍，邀请一位好友。队员在探索地图等待邀请，单人直接进入困难章节。
+## 阵容与次数
+- 需要自动轮换时，请先在游戏里设置轮换队伍。启用任务的「自动轮换」后，首圈会打开游戏内的轮换开关。关闭此设置会保留游戏当前状态。
+- 独立运行时按战斗场数计数，达到次数或时限便结束。「困28突破循环」按通关圈数推进，在章节之间检查突破券和剩余时间。
+- 单人和队长先挑战普通怪，再寻找首领。击败首领后领取小纸人奖励。体力不足或达到每日上限时停止挑战，连续五次点怪未能开战也会结束本段。"""
+
     FLOW_CHART = [
-        ("start", "启动：战斗-困难二十八"),
-        ("dec", "身份（队长/队员/单人）?", [
-            ("队长", [
-                ("title", "队长流程"),
-                ("step", "庭院开加成 → 进探索 → 选困28章节"),
-                ("step", "组队：不公开/仅邀请 → 创建队伍 → 邀请好友", "按配置的第一个队友名字邀请（本任务仅 1 位）；「寻找队友模式」决定查找页签"),
-                ("loop", "战斗循环（挑战次数场 / 挑战时限）", [
-                    ("step", "等好友进队（配置了才等）→ 点挑战进战斗"),
-                    ("step", "首圈白度检测确保「自动轮换」已开", "左下角白度检测，白占比达标即已开；「自动轮换」配置选「关」时整步跳过"),
-                    ("step", "首战检测自动，后续 click_green 协战标"),
-                    ("step", "Find_finish 等结算", "单场失败/超时只计数继续；点怪未进战斗走快速失败"),
-                    ("step", "Back → 确认退出 → 取消弹窗尽力关"),
-                    ("step", "续杯：扫「邀请|继续」→ 确定", "扫到即回圈继续（每圈 Boss 后都走退出→续杯）"),
-                ]),
-            ]),
-            ("队员", [
-                ("title", "队员流程"),
-                ("step", "庭院开加成 → 进探索等队长邀请（Invitation_Confirm，300s）"),
-                ("dec", "收到邀请?", [
-                    ("是", [
-                        ("step", "Member_battle：跟随进战", "不导航不滑动；Find_finish×N；失败/超时收队"),
-                    ]),
-                    ("否", [
-                        ("step", "等待邀请超时 → return False"),
-                    ]),
-                ]),
-            ]),
-            ("单人", [
-                ("title", "单人流程（Alone_battle，困28突破循环共用）"),
-                ("sub", "见下方「Alone_battle 圈结构」"),
-            ]),
+        ("start", "在庭院开启所选加成"),
+        ("dec", "以哪种身份探索？", [
+            ("单人", [("step", "选择第二十八章困难难度，进入探索")]),
+            ("队长", [("step", "创建仅限邀请的队伍，邀请已填写的好友并进入章节")]),
+            ("队员", [("step", "在探索地图等待队长邀请，接受后跟随队伍")]),
         ]),
-        ("title", "Alone_battle 圈结构（单人 / 循环任务连打共用）"),
-        ("loop", "每圈（laps=真圈数；独立任务按场数）", [
-            ("step", "导航回章节详情页", "扫「探索|二十八」：落大地图先点「第二十八章」回详情页；都不在 → Back_Home 重进"),
-            ("dec", "stop_when()（循环任务的票满/时间将尽钩子）?", [
-                ("触发", [
-                    ("step", "提前收圈（票满进突破 / 时间将尽收尾）"),
-                ]),
-                ("未触发", [
-                    ("step", "点右下角「探索」进场景", "入口找不到 → 本阶段快速失败"),
-                    ("step", "进场景探测：3 秒双信号轮询", "「本日上限」toast → 标记+本阶段失败；「轮换」出现 → 场景开；都没等到 → 10s 兜底等待"),
-                    ("step", "首圈白度检测确保「自动轮换」已开 → 开打 3 场", "「自动轮换」配置选「关」时整步跳过"),
-                    ("step", "找怪循环：合并扫描（Boss 优先）→ 同框候选随机选点"),
-                    ("note", "点怪未进战斗 → 快速失败：连续 3 次留证、识别体力不足提示、5 次推送一次；连续 5 次放弃本阶段"),
-                    ("step", "Boss 战 → 小纸人宝箱清扫 → 「获得奖励」卷轴关左上 → 等落地页"),
-                ]),
-            ]),
-            ("step", "圈末：_grind_rest 短休（时间制，摸鱼时钟排期）"),
+        ("step", "首圈按设置开启自动轮换"),
+        ("loop", "逐场战斗", [
+            ("step", "队长和单人寻找目标，队员跟随战斗"),
+            ("step", "击败首领后领取小纸人奖励"),
+            ("step", "达到次数、时限或体力不足时结束，仍可挑战时继续"),
         ]),
-        ("end", "收尾：终圈「取消」尽力关 → 无条件 Back_Home → return True"),
+        ("end", "返回庭院"),
     ]
     # 章节场景左下角「自动轮换」文字的 OCR 搜索框（适当放宽范围以保证小字稳定识别且不误匹配非场景页面）
     ROTATION_BOX = (0.06, 0.88, 0.24, 0.99)
@@ -131,6 +84,9 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
 
     def _run_impl(self):
         self.in_home_and_back()
+        if self._daily_capped('探索'):
+            self.log_info("探索今日次数已达上限")
+            return True
         # buff 主页化：任务开头此刻位于主页（庭院），提前点「加成」灯笼开启配置加成，
         # 探索流程内（Exploration_page / 队员分支）不再在探索大地图上开加成。
         # 实例可能被调度器跨轮复用：上一轮收尾已关加成，这里复位提前开启标记。
@@ -155,9 +111,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             if not self.Exploration_page():
                 self.log_warning("Exploration_page 失败")
                 return False
-            # 每日次数上限属于正常收尾，按成功返回
-            ok = self.Alone_battle()
-            return ok or self._daily_capped('探索')
+            return self.Alone_battle()
 
         else:  # 队员
             # buff 主页化：加成已在任务开头于主页提前开启；此处仅当提前开启失败时
@@ -339,7 +293,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
     def _explore_final_battle(self):
         """点击并完成 Boss 战，结算后领取小纸人清扫奖励（三模式共用）。
 
-        使用与合并扫描一致的 0.7 阈值；未找到 Boss、战败或超时均返回 False，胜利并完成清扫返回 True。
+        未确认进战时返回 None，战败或超时返回 False，胜利并完成清扫返回 True。
         点 Boss 后校验入口消失走基类 click_entry_confirm 单源（反向口径：连续 2 轮
         不再出现才算进入，被吞补点一次），仍不消失快速失败交外层 600s 轮询重试——
         点击可能未生效未开战（Boss 不移动，具体机理待观察），不校验会空烧一个
@@ -354,7 +308,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             window=2.0, signal='gone', pre_check=False)
         if not confirmed:
             self.log_warning("补点后 Boss 入口仍未消失，快速失败重试", screenshot=True)
-            return False
+            return None
         self.prepare_battle(first_battle=self.count == 1)
         res = self.Find_finish(self.BattleTime)
         if res == 2:
@@ -420,7 +374,9 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             self._entry_fail_streak = 0
             self.log_info("进入战斗")
             self.prepare_battle(first_battle=self.count == 1)
-            self.Find_finish(self.BattleTime)
+            if self.Find_finish(self.BattleTime) == 3:
+                self.log_warning("普通怪结算未确认，结束探索")
+                return False
             self.log_info(
                 f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
@@ -476,12 +432,6 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         text = ''.join(b.name for b in hits)
         return 'cap' if ('本日上限' in text or '次数已达' in text) else 'stamina'
 
-    def _entry_give_up(self):
-        """判断是否应放弃本阶段等待：命中「探索」每日上限或连续 5 次点怪未进战时返回 True。"""
-        if self._daily_capped('探索'):
-            return True
-        return getattr(self, '_entry_fail_streak', 0) >= 5
-
     def _auto_rotation_enabled(self):
         """「Auto Rotation」配置解析：仅显式选「关」才视为关闭，缺省/其他值一律按开启（默认开）。"""
         return str(self.config.get("Auto Rotation") or "开") != "关"
@@ -502,45 +452,48 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             self.click_relative(0.1, 0.93, after_sleep=0.5)
             self.log_info("打开自动轮换")
 
-    def _handle_entry_give_up(self):
-        """检查是否触发进战放弃条件；触发时记录原因日志并返回 True，否则返回 False。"""
-        if not self._entry_give_up():
-            return False
-        if self._daily_capped('探索'):
-            self.log_info("探索今日次数已达上限，本阶段结束")
-        elif self._stamina_recent():
-            self.log_info("体力不足（门禁已处置），本阶段提前收工")
-        else:
-            self.log_warning("连续点怪未进战斗，本阶段提前结束")
-        return True
+    def _explore_limit_reached(self, by_laps=False):
+        if self._stamina_recent() or self._daily_capped('探索'):
+            return True
+        return not by_laps and ((0 < self.AttackNumber < self.count) or self._time_up())
 
-    def _seek_explore_target(self, battle):
-        """wait_until 的 pre_action：按合并扫描结果分流 Boss、普通怪或空扫描兜底。
-
-        依赖实例属性 self._boss_done 与 self._empty_scans，调用方每圈开始时需重置。
-        """
-        kind = self._explore_scan()
-        if kind is None:
-            if self._empty_scan_fallback() == 'landing':
-                self._boss_done = True
-            return
+    def _fight_chapter(self, *, leader=False, by_laps=False):
+        """按章寻找目标，每次开战前复查场数、时限和体力。"""
+        initial_fights = 2 if leader else 3
         self._empty_scans = 0
-        if kind == 'boss':
-            if self._explore_final_battle():
-                self._boss_done = True
-            return
-        battle()
+
+        def advance():
+            nonlocal initial_fights
+            if self._explore_limit_reached(by_laps):
+                return 'limit'
+            if self._entry_fail_streak >= 5:
+                self.log_warning("连续点怪未进战斗，本阶段提前结束")
+                return 'failed'
+            if initial_fights:
+                initial_fights -= 1
+            else:
+                kind = self._explore_scan()
+                if kind is None:
+                    return 'done' if self._empty_scan_fallback() == 'landing' else None
+                self._empty_scans = 0
+                if kind == 'boss':
+                    result = self._explore_final_battle()
+                    if result is not None:
+                        if not result and self._stamina_recent():
+                            return 'limit'
+                        return 'done' if result else 'failed'
+                    return None
+            if self._explore_battle_once(3 if leader else random.uniform(0.3, 0.5)) is False:
+                return 'limit' if self._stamina_recent() else 'failed'
+            return None
+
+        return self.wait_until(advance, time_out=600, settle_time=0, raise_if_not_found=False,
+                               post_action=lambda: self.sleep(0.5))
 
     def Leader_battle(self):
         self.log_info("进入leader_battle")
         self.count = 1
-        self._boss_done = False
-        self._empty_scans = 0
         self._entry_fail_streak = 0  # 阶段开始时重置连续进战失败计数
-
-        def battle():
-            # 队长胜后停顿 3 秒等待队友
-            self._explore_battle_once(3)
 
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
@@ -548,8 +501,6 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 # 与 Alone_battle 同款；直接 return 会跳过收尾停在章节页
                 self._stamina_quit("探索队长连打")
                 break
-            self._boss_done = False  # 每圈重置 Boss 完成状态
-            self._empty_scans = 0    # 每圈重置空扫描计数
             self.handle_coop_invite()
             # Friend 1 留空时跳过队友检测（避免空正则匹配任意文本），但「挑战」按钮仍需点击才能进战
             if friend := str(self.config.get("Friend 1") or "").strip():
@@ -568,17 +519,10 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 self.log_info("进入战斗页面")
             if self.count == 1:
                 self._ensure_auto_rotation()
-            for _ in range(2):
-                battle()
-            if not self.wait_until(
-                    lambda: self._boss_done or self._entry_give_up(),
-                    time_out=600, settle_time=0,
-                    pre_action=lambda: self._seek_explore_target(battle),
-                    raise_if_not_found=False,
-                    post_action=lambda: self.sleep(0.5),
-            ):
-                return False
-            if self._handle_entry_give_up():
+            result = self._fight_chapter(leader=True)
+            if result == 'limit':
+                break
+            if result != 'done':
                 return False
 
             if self.wait_click_feature('Back', threshold=0.7,
@@ -619,7 +563,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 return False
 
         self.count = 1
-        while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
+        while not self._explore_limit_reached():
             self.handle_coop_invite()
             self.log_info("等待邀请")
             if self.wait_click_feature('Invitation_Confirm', threshold=0.7,
@@ -635,18 +579,24 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                     self._ensure_auto_rotation()
 
                 for _ in range(2):
+                    if self._explore_limit_reached():
+                        break
                     if not battle():
+                        if self._stamina_recent():
+                            break
                         return False
+                if self._explore_limit_reached():
+                    break
                 # 队员跟随队长进战不自行导航，采用 pre_action 等战、condition 扫 Boss 的轮询；
                 # battle() 返回 False（战败/超时）时置标记让 condition 短路，避免干等 600 秒
                 battle_failed = False
 
                 def battle_checked():
                     nonlocal battle_failed
-                    if not battle():
+                    if not self._explore_limit_reached() and not battle():
                         battle_failed = True
 
-                if not self.wait_until(lambda: battle_failed or (
+                if not self.wait_until(lambda: battle_failed or self._explore_limit_reached() or (
                         self._explore_final_battle_probe() and bool(self._explore_final_battle())),
                                        time_out=600, settle_time=0,
                                        pre_action=battle_checked,
@@ -654,6 +604,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                                        post_action=lambda: self.sleep(0.5),
                                        ):
                     return False
+                if self._explore_limit_reached():
+                    break
                 if battle_failed:
                     return False
                 if self.wait_click_feature('Back', threshold=0.7,
@@ -683,18 +635,14 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         """
         self.log_info("进入alone_battle")
         self.count = 1
-        self._boss_done = False
-        self._empty_scans = 0
         self._entry_fail_streak = 0  # 阶段开始时重置连续进战失败计数
-
-        def battle():
-            # 单人胜后短暂停顿，仅等待场景回落
-            self._explore_battle_once(random.uniform(0.3, 0.5))
 
         # laps=None 按场数计（count 每场 +1）；laps=N 按真圈数计（每圈约 3 普通怪 + 1 Boss）
         max_laps = self.AttackNumber if laps is None else laps
         lap = 0
         while True:
+            if self._daily_capped('探索'):
+                break
             if self._stamina_recent():
                 # 点怪弹「购买体力」已被门禁关闭；体力不足提前收圈走既有收尾
                 # （循环任务把圈耗尽当正常收圈，探索段不空转）
@@ -708,8 +656,6 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 self.log_info(f"探索连打满 {max_laps} 圈，回庭院轮换一段，收圈")
                 break
             lap += 1
-            self._boss_done = False  # 每圈重置 Boss 完成状态
-            self._empty_scans = 0    # 每圈重置空扫描计数
             self.remember_frame()    # 圈边界留证一帧
             self.handle_coop_invite()
             self.sleep(random.uniform(0.8, 1.4))
@@ -761,13 +707,15 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 if self._explore_block_reason(time_out=0.3) == 'cap':
                     self._mark_daily_capped('探索')
                     self.log_info("探索今日次数已达上限，本阶段结束")
-                    return False
+                    break
                 if self.wait_ocr(match=_RE_ROTATION,
                                  box=self.box_of_screen(*self.ROTATION_BOX),
                                  raise_if_not_found=False, time_out=0.3):
                     scene_opened = True
                     break
                 self.sleep(0.15)
+            if self._daily_capped('探索'):
+                break
             if not scene_opened:
                 scene_opened = bool(self.wait_ocr(match=_RE_ROTATION,
                                                   box=self.box_of_screen(*self.ROTATION_BOX),
@@ -778,20 +726,10 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 self._claim_explore_chest()
             if self.count == 1:
                 self._ensure_auto_rotation()
-            for _ in range(3):
-                battle()
-                if self._entry_give_up():
-                    # 命中每日上限或连续进战失败，不再白点剩余场次
-                    break
-            if not self.wait_until(
-                    lambda: self._boss_done or self._entry_give_up(),
-                    time_out=600, settle_time=0,
-                    pre_action=lambda: self._seek_explore_target(battle),
-                    raise_if_not_found=False,
-                    post_action=lambda: self.sleep(0.5),
-            ):
-                return False
-            if self._handle_entry_give_up():
+            result = self._fight_chapter(by_laps=laps is not None)
+            if result == 'limit':
+                break
+            if result != 'done':
                 return False
             # 圈间时间制短休（由 Humanize 时钟控制，仅单人模式执行）
             self._grind_rest("连续刷困28")
@@ -801,7 +739,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         if self.ocr_and_click("取消", box=self.box_of_screen(0.33, 0.55, 0.48, 0.66), time_out=1):
             self.log_info("关闭章节结算弹窗")
         self.Back_Home()
-        return True
+        # 循环编排读取每日上限后结束整项任务，独立探索就地按完成收尾。
+        return laps is None or not self._daily_capped('探索')
 
     def _claim_explore_chest(self):
         """领取左下角「宝箱」入口的探索宝箱（章节场景/章节详情/世界地图入口均可领）。

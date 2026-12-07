@@ -259,7 +259,7 @@ def _mirror_delete_stale(src_dir, dst_dir, rel):
     if not os.path.isdir(d_root):
         return 0
     if not os.path.isdir(s_root):
-        shutil.rmtree(d_root, ignore_errors=True)
+        shutil.rmtree(d_root)
         return 1
     removed = 0
     for entry in os.listdir(d_root):
@@ -268,11 +268,8 @@ def _mirror_delete_stale(src_dir, dst_dir, rel):
         if os.path.isdir(d):
             removed += _mirror_delete_stale(src_dir, dst_dir, os.path.join(rel, entry))
         elif not os.path.exists(s):
-            try:
-                os.remove(d)
-                removed += 1
-            except OSError:
-                pass
+            os.remove(d)
+            removed += 1
     return removed
 
 
@@ -345,6 +342,9 @@ def deploy_ref(root, repo, ref_type, ref, proxy=None, mirror=None, force=True):
             raise RuntimeError("压缩包结构异常，无法定位代码根目录")
         src_root = top_dirs[0]
 
+        # 从第一次覆盖起文件可能混合两个版本。失败或中断后按原分支重试也需要重新下载。
+        if state.get("commit"):
+            _save_state(root, {**state, "commit": ""})
         copied = _overlay_directory(src_root, root)
         stale = _mirror_delete_stale(src_root, root, os.path.join("assets", "templates"))
         _stamp_version(root, ref_type, ref)

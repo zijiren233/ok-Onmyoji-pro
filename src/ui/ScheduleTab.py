@@ -28,12 +28,12 @@ from src.ui.schedule_timeline import TimelineViewMixin
 
 
 class ScheduleTab(TimelineViewMixin, CustomTab):
-
+    _CARD_FIELDS = ('id', 'enabled', 'task', 'remark', 'cron', 'priority', 'profile')
     def __init__(self):
         super().__init__()
         self.icon = FluentIcon.CALENDAR
         self._row_cards = {}
-        self._row_ids = []
+        self._card_values = []
         self._plan_ids = []
         self._plan_sig = None
         self._rebuilding = False
@@ -161,12 +161,12 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         self._rebuilding = True
         try:
             self._row_cards = {}
-            self._row_ids = []
             while self._rows_layout.count():
                 item = self._rows_layout.takeAt(0)
                 if item.widget():
                     item.widget().deleteLater()
             rows = sm.plan_rows()
+            self._card_values = [tuple(row[key] for key in self._CARD_FIELDS) for row in rows]
             if not rows:
                 # 空状态只给一行轻提示，不套卡片不撑高度
                 hint = CaptionLabel("这个方案还没有计划——点右上角「新增计划」创建第一行；"
@@ -174,7 +174,6 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
                 hint.setWordWrap(True)
                 self._rows_layout.addWidget(hint)
             for row in rows:
-                self._row_ids.append(row.get("id"))
                 self._rows_layout.addWidget(self._row_card(row))
             # 行结构变化（增删改）后，时间线视图下次显示/刷新时重绘
             self._tl_sig = None
@@ -483,13 +482,13 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
             self._plan_sig = plan_sig
             self._reload_plans()
         # 行状态：结构变化则整表重建，否则只刷新引擎写回的动态字段
-        rows = {r.get("id"): r for r in sm.plan_rows()}
-        if list(rows.keys()) != self._row_ids:
+        rows = sm.plan_rows(data)
+        if [tuple(row[key] for key in self._CARD_FIELDS) for row in rows] != self._card_values:
             if not self._rebuilding:            # _rebuild 尾部的 _refresh 不许反向再重建
                 self._rebuild()
             return
-        for row_id, card in self._row_cards.items():
-            row = rows.get(row_id) or {}
+        for row in rows:
+            card = self._row_cards[row["id"]]
             if row.get("enabled"):
                 nxt = sm.parse_time(row.get("next_run", ""))
                 if nxt is None:
@@ -507,7 +506,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
             profile = str(row.get("profile") or "").strip()
             task_name = row.get("task", "")
             cache = self._profile_cache
-            if task_name not in cache:
+            if profile and task_name not in cache:
                 cache[task_name] = _profile_names(task_name)
             if profile and profile not in cache[task_name]:
                 parts.append("档案不存在，触发时将跳过")
@@ -520,8 +519,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
                 card["result"].setText("从未运行")
         # 时间线视图跟随引擎写回的数据变化重绘
         if self._view_combo.currentIndex() != 0 and self._timeline_host.isVisible():
-            sig = tuple((rid, r.get("last_run"), r.get("next_run"), r.get("last_status"))
-                        for rid, r in rows.items())
+            sig = tuple((r["id"], r.get("last_run"), r.get("next_run"), r.get("last_status")) for r in rows)
             if sig != self._tl_sig:
                 self._tl_sig = sig
                 self._render_timeline()

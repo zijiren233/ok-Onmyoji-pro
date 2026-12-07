@@ -32,6 +32,8 @@ class MatchedRoomBattleMixin:
                 if self._stamina_recent():
                     self._stamina_quit("匹配连战")
                     break
+                if not self._round_entered and self._time_up():
+                    break
                 if self._round_entered:
                     return False
                 if self._still_in_room():
@@ -60,11 +62,13 @@ class MatchedRoomBattleMixin:
         """只在房间内发起挑战。已开战或结算的续场直接接手。"""
         self._round_entered = False
         if page in ('room', 'rejoin'):
-            if self.count == 1:
-                self._wait_matched_teammate()
+            if self.count == 1 and self._wait_matched_teammate() == 'limit':
+                return False
             challenge_box = self.box_of_screen(*self.ROOM_CHALLENGE_BOX)
 
             def challenge_or_departure():
+                if self._stamina_recent() or self._time_up():
+                    return 'limit'
                 if not self._still_in_room():
                     return True
                 if challenge := self.find_one('Challenge_Featrue', threshold=0.7, box=challenge_box):
@@ -72,10 +76,11 @@ class MatchedRoomBattleMixin:
                     self.log_info("点击房间「挑战」")
                     return True
 
-            self.wait_until(challenge_or_departure, time_out=6, settle_time=0, raise_if_not_found=False,
-                            post_action=lambda: self.sleep(0.3))
+            if self.wait_until(challenge_or_departure, time_out=6, settle_time=0, raise_if_not_found=False,
+                               post_action=lambda: self.sleep(0.3)) == 'limit':
+                return False
         state = page if page in ('battle', 'settled') else self._matched_ready_up(self.MATCH_READY_WAIT)
-        if state == 'disbanded':
+        if state in ('limit', 'disbanded'):
             return False
         if state not in ('battle', 'settled'):
             # 挑战点了但准备页/战斗界面始终未亮：战斗实际未开始，快速失败
@@ -91,6 +96,8 @@ class MatchedRoomBattleMixin:
         """首场等待一个队友入房。超时后继续尝试开战。"""
         box = self.box_of_screen(*self.TEAM_SLOT_BOXES[0])
         def room_state():
+            if self._stamina_recent() or self._time_up():
+                return 'limit'
             if not self._still_in_room():
                 return 'left'
             if self.ocr(box=box):
@@ -103,10 +110,13 @@ class MatchedRoomBattleMixin:
             self.log_info("匹配队友已入房")
         elif not state:
             self.log_info(f"等待 {self.MATCH_ROOM_READY_WAIT:g} 秒未见队友入房，照常尝试开局")
+        return state
 
     def _matched_ready_up(self, wait):
         """处理准备页，或确认已经直接进入战斗。"""
         def landing(_clicked):
+            if self._stamina_recent() or self._time_up():
+                return 'limit'
             if self._still_in_room():
                 return None
             if self._battle_clear_time_visible():

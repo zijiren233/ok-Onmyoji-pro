@@ -210,6 +210,28 @@ class TowerRes3StaminaBranchTest(unittest.TestCase):
         self.assertEqual(task.quit_calls, [])
         self.assertEqual(task.homes, [1])
 
+    def test_lost_challenge_after_a_win_only_finishes_if_tickets_are_spent(self):
+        for page_title, tickets, expected in (('罪狱试炼', 4, False), ('罪狱试炼', 0, True), ('', 0, False)):
+            with self.subTest(title=page_title, tickets=tickets):
+                task = self._task(mark_at_find=False)
+                remaining = iter((5, tickets))
+                task._read_remaining = lambda: next(remaining)
+                task.results = [1]
+                if page_title:
+                    task.texts.append((0.16, 0.05, page_title))
+                self.assertEqual(task.battle(), expected)
+                self.assertEqual(task.results, [])
+                self.assertEqual(task.homes, [1])
+
+    def test_stuck_reward_after_a_win_stops_the_next_challenge(self):
+        task = self._task(mark_at_find=False)
+        task.results = [1, 1]
+        task._start_challenge = lambda: True
+        task._dismiss_continue_screens = lambda **_: False
+        self.assertFalse(task.battle())
+        self.assertEqual(task.results, [1])
+        self.assertEqual(task.homes, [1])
+
 
 if __name__ == '__main__':
     unittest.main()

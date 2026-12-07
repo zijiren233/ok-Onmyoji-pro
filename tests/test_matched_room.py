@@ -89,6 +89,16 @@ class MatchedRoomBattleTest(unittest.TestCase):
         t = self._room_task(in_room=True)
         self.assertIsNone(t._wait_matched_teammate())  # 无队友名牌 OCR → 等待落空
 
+    def test_task_time_limit_while_waiting_for_teammate_ends_without_starting(self):
+        t = self._room_task(in_room=True)
+        t._time_up = Mock(side_effect=(False, True, True))
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        t._exit_matched_room = Mock(return_value=True)
+        self.assertTrue(t._matched_room_battle(match=lambda: self.fail("已经在房间")))
+        self.assertEqual(t.count - 1, 0)
+        self.assertEqual(t.clicks, [])
+        t._exit_matched_room.assert_called_once()
+
     def test_round_member_follow_ready_only(self):
         """挑战钮缺位=成员跟随：准备页「准备」点中即置位链路标记，切自动后交结算。"""
         t = self._room_task(in_room=True)

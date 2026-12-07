@@ -235,7 +235,11 @@ class GameEventsBattleTask(BaseBattleTask):
                 if not self.Lock_team(self.LOCK_BOX, lock=True, confirm=3):
                     self.log_warning("未能确认阵容已锁定，使用当前阵容挑战")
                 if not self._start_challenge():
-                    return cleared > 0
+                    if self._stamina_recent():
+                        self._stamina_quit("爬塔")
+                        break
+                    return bool(self.ocr(match=_TITLE_RE, box=self.box_of_screen(*self.TITLE_BOX))
+                                and self._read_remaining() == 0)
 
                 self.prepare_battle(first_battle=first_battle)
                 first_battle = False
@@ -253,7 +257,8 @@ class GameEventsBattleTask(BaseBattleTask):
                     cleared += 1
                     lose_streak = 0
                     self.log_info(f"第 {cleared} 场战斗胜利，本次上限 {limit} 场")
-                self._dismiss_continue_screens(what="罪狱试炼奖励弹窗", probe_time_out=0.7)
+                if not self._dismiss_continue_screens(what="罪狱试炼奖励弹窗", probe_time_out=0.7):
+                    return False
                 if cleared < limit and lose_streak < self.MAX_LOSE_STREAK:
                     self._grind_rest("爬塔")
             if lose_streak >= self.MAX_LOSE_STREAK:

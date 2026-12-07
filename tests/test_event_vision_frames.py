@@ -335,6 +335,30 @@ class EventVisionFrameTest(VisionFrameTest):
         self.assert_template(orchids, '154', 'Home_Friend', (0.66, 0.82, 0.76, 0.97))
         self.assert_ocr(orchids, '142', '最近', (0.20, 0.13, 0.27, 0.19))
 
+    def test_delegation_requires_its_title_after_the_entry_click(self):
+        task = self.task(DelegationTask)
+        task.into_explore = task.info_set = Mock()
+        self.replay_wait_ocr(task)
+        for after, expected in (('48', False), ('138', True)):
+            with self.subTest(after=after):
+                self.set_frame('48')
+                task.wait_click_feature = lambda *a, **kw: self.set_frame(after) or True
+                self.assertEqual(task.Delegation_page(), expected)
+
+    def test_orchid_recipient_is_an_exact_literal_name(self):
+        task = self.task(OrchidsTask)
+        task.config['Friend 1'] = '缘[1]'
+        task.wait_click_feature = Mock(return_value=True)
+        task.wait_ocr = Mock(return_value=None)
+        task.ocr_and_click = Mock(side_effect=(True, False))
+        self.set_frame('142')
+        self.assertFalse(task.Orchids())
+        pattern = task.ocr_and_click.call_args.args[0]
+        self.assertTrue(pattern.search('缘[1]'))
+        for other in ('缘1', '缘[1]二号'):
+            self.assertIsNone(pattern.search(other))
+        task.wait_click_feature.assert_called_once()
+
     def test_card_panel_and_fostering_entry(self):
         task = self.task(UtilizeTask)
         for number in ('140', '141', '149', '150', '151'):

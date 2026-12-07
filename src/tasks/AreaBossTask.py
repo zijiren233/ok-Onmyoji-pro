@@ -153,9 +153,10 @@ class AreaBossTask(BaseBattleTask):
                     self.info_set("步骤", "选择鬼王")
                 elif self.ocr_and_click(['筛','选'],time_out=5,box=self.B('Areaboss_Filter')):
                     self.log_info("已点击「筛选」按钮")
-                self.wait_click_ocr(match=re.compile(tab_pattern),
-                                    box=tab_box,
-                                    time_out=3)
+                if not self.wait_click_ocr(match=re.compile(tab_pattern), box=tab_box,
+                                           time_out=3, raise_if_not_found=False):
+                    self.log_warning(f"未找到地域鬼王「{tab}」页签，结束挑战")
+                    return False
             self.sleep(1)
             self.click_rect_random(group_rows[(self.trigger_count - 1) % 3 + 1])  # 三只鬼王轮换，越界取模
 

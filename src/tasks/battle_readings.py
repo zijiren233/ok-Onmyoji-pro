@@ -58,6 +58,6 @@ def read_battle_score(task):
 
     box = task.box_of_screen(max(0, left / width - 0.006), 0.147, right / width + 0.006, 0.222)
     hits = task.ocr(match=_DIGITS, box=box, frame=frame)
-    if len(hits) == 1 and len(hits[0].name) == len(digits):
+    if len(hits) == 1 and len(hits[0].name) == len(digits) and task.frame is frame:
         return int(hits[0].name)
     return None

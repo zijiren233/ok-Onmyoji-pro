@@ -267,6 +267,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         following = member and self.count > 1
 
         def landing(_clicked):
+            if self._stamina_recent():
+                return 'stamina'
             in_room = getattr(self, '_still_in_room', None)
             if following and in_room and in_room():
                 return None
@@ -285,6 +287,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         else:
             state, _ = self.wait_battle_start(timeout=wait, on_unknown=landing)
         self._round_entered = state in ('battle', 'settled')
+        if state == 'stamina':
+            return None
         if state == 'battle':
             self.apply_battle_controls(first_battle=self.count == 1)
         elif not state:
@@ -441,6 +445,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                 self._stamina_quit("单人副本")
                 break
             if not self._alone_round():
+                if self._stamina_recent():
+                    self._stamina_quit("单人副本")
+                    break
                 return False
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
@@ -460,6 +467,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                 self.log_info("队伍已散，队员收工")
                 break
             if not state or not self._wait_battle_result():
+                if self._stamina_recent():
+                    self._stamina_quit("队员跟随")
+                    break
                 if self.MEMBER_FAIL_BACK_HOME:
                     self.Back_Home()
                 return False

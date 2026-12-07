@@ -89,20 +89,6 @@ class BattleEntryMixin:
         self._entry_control = None
         self._auto_check_pending = True
 
-    def _click_on_frame(self, frame, click, target, *, after_sleep):
-        """先处理协作弹窗。画面仍是识别时的那一帧才派发点击。"""
-        self._coop_gate()
-        if self.frame is not frame:
-            return False
-        # click_box 和 click_relative 内部还会进入 click，同一次输入只需处理一次弹窗。
-        saved = getattr(self, '_coop_gate_suspend', False)
-        self._coop_gate_suspend = True
-        try:
-            click(target, after_sleep=after_sleep)
-        finally:
-            self._coop_gate_suspend = saved
-        return True
-
     def ready_drum_button(self, rect=None):
         """只返回当前帧中可点击的亮色「准备」鼓。锁阵过场的暗鼓也能读出同样的字。"""
         button, _ = self._read_ready_drum(rect)

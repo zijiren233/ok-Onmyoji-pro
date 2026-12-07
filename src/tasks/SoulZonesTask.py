@@ -141,12 +141,17 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
             return False
 
         def entered():
+            if self._stamina_recent():
+                return 'stamina'
             return self._solo_result() or ('battle' if self.battle_controls_visible() else None)
 
         result = self.prepare_battle(first_battle=self.count == 1, observe=entered)
         if not result or result == 'battle':
-            result = self.wait_until(self._solo_result, time_out=self.BattleTime + 15, settle_time=0,
+            result = self.wait_until(lambda: 'stamina' if self._stamina_recent() else self._solo_result(),
+                                     time_out=self.BattleTime + 15, settle_time=0,
                                      raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
+        if result == 'stamina':
+            return False
         if result == 'treasure':
             self.click_relative(0.1, 0.1, after_sleep=0.5)
             self.log_info("战斗结算：发现宝藏")
@@ -275,6 +280,8 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
     def _wait_matched_room_start(self):
         """确认匹配后的落点。房主开打后处理亮鼓，散房则返回重新匹配。"""
         def disbanded(_clicked=False):
+            if self._stamina_recent() or self._time_up():
+                return 'limit'
             return 'rejoin' if self._recover_disbanded_room() else None
 
         def room_or_battle():
@@ -288,9 +295,16 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
             self.snapshot('智能匹配后未进入房间')
             return False
         if state == 'room':
-            if not self.wait_until(lambda: not self._still_in_room(),
-                                   time_out=self.MATCH_ROOM_AUTO_START_TIMEOUT, settle_time=0.6,
-                                   raise_if_not_found=False, post_action=lambda: self.sleep(0.5)):
+            def departed():
+                if self._stamina_recent() or self._time_up():
+                    return 'limit'
+                return not self._still_in_room()
+
+            departure = self.wait_until(departed, time_out=self.MATCH_ROOM_AUTO_START_TIMEOUT, settle_time=0.6,
+                                        raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
+            if departure == 'limit':
+                return 'limit'
+            if not departure:
                 self.snapshot('匹配房间等房主开打超时')
                 return False
         elif state != 'prep':
@@ -306,6 +320,8 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
                 self._stamina_quit("御魂匹配跟随")
                 break
             state = self._wait_matched_room_start()
+            if state == 'limit':
+                break
             if state == 'rejoin':
                 if not self._rejoin_matched_room():
                     return False
@@ -322,6 +338,9 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
             if state != 'settled':
                 self.apply_battle_controls(first_battle=self.count == 1)
             if not self._wait_battle_result():
+                if self._stamina_recent():
+                    self._stamina_quit("御魂匹配跟随")
+                    break
                 return False
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1

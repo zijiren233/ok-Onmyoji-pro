@@ -10,6 +10,27 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 from tests._support import requires_ok as _requires_ok
+from tests._vision_frames import VisionFrameTest
+
+
+class PresetNameFrameTest(VisionFrameTest):
+    def test_similar_name_is_skipped_and_numbered_name_is_accepted(self):
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        task = self.task(SoulZonesTask)
+        self.set_frame('245')
+        # 第一页只有「雪长线」「雪长线单」；下一页 OCR 将序号连到了「石长线」前。
+        visited = []
+        def move_to_target(*args, stop, **kwargs):
+            visited.append(True)
+            self.set_frame('246')
+            return stop()
+        task._swipe_list_to_top = move_to_target
+        task._swipe_list_to_bottom = lambda *args, **kwargs: None
+        self.assertIsNone(task._find_in_scrolling_list('长线', task.PANEL_NAME_BOX))
+        self.set_frame('245')
+        self.assertEqual(task._find_in_scrolling_list('石长线', task.PANEL_NAME_BOX).name, '16石长线')
+        self.assertEqual(len(visited), 2)
 
 
 @_requires_ok

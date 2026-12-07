@@ -62,6 +62,77 @@ class RunSafeLifecycleTest(unittest.TestCase):
 
 
 @requires_ok
+class SessionRecoveryTest(unittest.TestCase):
+    def task(self, logged_in=False, connected=True):
+        task = Mock()
+        task.logged_in = logged_in
+        task.executor.device_manager.device_connected.return_value = connected
+        task.fail_count = {}
+        task.name = '测试任务'
+        task.find_feature.return_value = []
+        task.run.return_value = True
+        return task
+
+    def test_cold_start_runs_only_after_success_without_a_second_login_wait(self):
+        for started in (True, False):
+            with self.subTest(started=started):
+                task = self.task(connected=False)
+                task.start_game.return_value = started
+                self.assertEqual(BaseOmjTask._run_safe_body(task), started)
+                self.assertEqual(task.run.call_count, int(started))
+                task._wait_for_login.assert_not_called()
+
+    def test_reconnected_process_must_reach_a_game_scene(self):
+        for ready in (True, False):
+            with self.subTest(ready=ready):
+                task = self.task(logged_in=True)
+                task.unexpected_error.side_effect = lambda: setattr(task, 'logged_in', False)
+                task._wait_for_login.return_value = ready
+                self.assertEqual(BaseOmjTask._run_safe_body(task), ready)
+                task._wait_for_login.assert_called_once()
+                task.find_feature.assert_not_called()
+                self.assertEqual(task.run.call_count, int(ready))
+
+    def test_restart_interrupted_after_launch_propagates_stop(self):
+        task = self.task(logged_in=True)
+        task.executor.config = {'adb': {'packages': ['test.game']}}
+        task.sleep.side_effect = [None, TaskDisabledException()]
+        with self.assertRaises(TaskDisabledException):
+            BaseOmjTask.restart_game(task)
+        self.assertFalse(task.logged_in)
+
+    def test_other_device_login_preserves_dialog(self):
+        task = self.task(logged_in=True)
+        task.ocr.return_value = [types.SimpleNamespace(name='您的账号已在其他设备上登录')]
+        task._kick_check.side_effect = RuntimeError('被挤下线')
+        with self.assertRaisesRegex(RuntimeError, '被挤下线'):
+            BaseOmjTask.unexpected_error(task)
+        task.restart_game.assert_not_called()
+
+    def test_connecting_popup_defers_to_outer_timeout_without_accepting_background(self):
+        task = self.task(logged_in=True)
+        task.ocr.return_value = [types.SimpleNamespace(name='正在连接')]
+        task.unexpected_error.side_effect = lambda: BaseOmjTask.unexpected_error(task)
+        self.assertFalse(BaseOmjTask.log_page(task))
+        self.assertFalse(task.logged_in)
+        task.base_scene.assert_not_called()
+        task.sleep.assert_called_once()
+        task.ocr.assert_called_once()
+        task.restart_game.assert_not_called()
+
+    def test_return_home_after_reconnect_must_leave_exploration(self):
+        for arrived in (True, False):
+            with self.subTest(arrived=arrived):
+                task = self.task()
+                task._dismiss_top_right_cancel.return_value = False
+                task.Back_Home_loop.side_effect = [False, arrived]
+                task.In_Home.return_value = False
+                task._wait_for_login.return_value = True
+                self.assertEqual(BaseOmjTask.Back_Home(task), arrived)
+                task.restart_game.assert_not_called()
+
+
+@requires_ok
 class AutoLoginRecoveryFlagTest(unittest.TestCase):
     """登录探测不能吞掉等待自动恢复消费的手动失败标志。"""
 
@@ -102,6 +173,20 @@ class AutoLoginRecoveryFlagTest(unittest.TestCase):
 @requires_ok
 class SwipeFallbackCleanupTest(unittest.TestCase):
     """真实鼠标回退在移动异常后必须释放已按下的左键。"""
+
+    def test_device_backend_receives_one_native_swipe_without_moving_desktop_mouse(self):
+        from ok.device.interaction_methods.adb import ADBInteraction
+
+        class Framework:
+            swipe = Mock()
+
+        class Probe(SwipeBackendMixin, Framework):
+            _coop_gate = Mock()
+            _swipe_real_mouse = Mock(side_effect=AssertionError('ADB 设备不使用桌面鼠标'))
+            executor = types.SimpleNamespace(interaction=Mock(spec=ADBInteraction), reset_scene=Mock())
+
+        Probe().swipe(20, 40, 20, 200, duration=0.6, after_sleep=0.2, settle_time=1)
+        Framework.swipe.assert_called_once_with(20, 40, 20, 200, duration=0.6, after_sleep=0.2, settle_time=1)
 
     def test_release_before_framework_fallback(self):
         events = []
@@ -389,12 +474,26 @@ class UberBossResourceTest(unittest.TestCase):
         task.select_boss = Mock(return_value=2)
         task._stamina_recent = Mock(return_value=False)
         task.wait_ocr = task.wait_click_ocr = task.wait_click_feature = task.wait_feature = Mock(return_value=True)
+        task.find_one = Mock(return_value=True)
+        task.wait_until = lambda check, **_: check()
         task.get_ap = Mock(return_value=False)
         task.snapshot = Mock()
         self.assertFalse(task.battle())
         self.assertEqual(task.two, 1)
         self.assertEqual(task.get_ap.call_count, 3)
         task.select_boss.assert_called_once()
+
+    def test_stamina_dialog_after_challenge_ends_without_recording_a_win(self):
+        task = self.task
+        task.two = 2
+        task.select_boss = Mock(return_value=2)
+        task.wait_ocr = task.wait_click_ocr = task.wait_click_feature = Mock(return_value=True)
+        task._stamina_recent = Mock(side_effect=(False, True, True))
+        task.find_one = Mock(side_effect=AssertionError("体力不足，没有开战"))
+        task.wait_until = lambda check, **_: check()
+        self.assertTrue(task.battle())
+        task.select_boss.assert_called_once()
+        self.assertEqual(task.two, 2)
 
 
 if __name__ == "__main__":

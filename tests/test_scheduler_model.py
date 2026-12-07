@@ -50,6 +50,15 @@ class CronTest(unittest.TestCase):
         self.assertEqual(cron_next("30 12 * * 4", datetime(2026, 12, 3, 13, 0)),
                          datetime(2026, 12, 10, 12, 30))
 
+    def test_weekday_ranges_preserve_sunday_zero_and_step_offsets(self):
+        from src.scheduler_model import cron_next, parse_cron, validate_cron
+
+        for weekday, expected in (('0-2', [1, 2, 7]), ('0-6/2', [2, 4, 6, 7]), ('5-0', [5, 6, 7])):
+            with self.subTest(weekday=weekday):
+                self.assertEqual(parse_cron('0 8 * * ' + weekday)[4], expected)
+        self.assertEqual(cron_next('0 8 * * 0-2', datetime(2026, 12, 5, 9)), datetime(2026, 12, 6, 8))
+        self.assertIsNotNone(validate_cron('0 8 * * *-2'))
+
     def test_next_dom_dow_union(self):
         """POSIX 语义：「日」「周」同时受限取并集（任一命中即触发）。"""
         from src.scheduler_model import cron_next
@@ -141,6 +150,27 @@ class ExpandTest(unittest.TestCase):
 
 @_requires_ok
 class StoreTest(unittest.TestCase):
+    def test_panel_reloads_edited_fields_after_restore_with_same_row_id(self):
+        from qfluentwidgets import SubtitleLabel
+        from src import scheduler_model as sm
+        from src.ui.ScheduleTab import ScheduleTab
+        from tests._support import offscreen_app
+
+        offscreen_app()
+        row = sm.add_row({'task': '日常-签到', 'remark': '旧计划', 'enabled': True})
+        panel = ScheduleTab()
+        self.addCleanup(panel.close)
+        panel.show()
+        replacement = sm.load_schedule(use_cache=False)
+        restored = sm.plan_rows(replacement)[0]
+        restored.update(remark='导入计划', enabled=False, cron='5 7 * * *')
+        sm.save_schedule(replacement)
+        panel._refresh()
+        card = panel._row_cards[row['id']]
+        self.assertFalse(card['switch'].isChecked())
+        self.assertEqual(card['desc'].text(), sm.cron_describe(restored['cron']))
+        self.assertEqual(panel._rows_layout.itemAt(0).widget().findChild(SubtitleLabel).text(), '导入计划')
+
     """schedule.json 存取（v2 多方案）：临时目录隔离，含行操作与方案切换语义。"""
 
     def setUp(self):

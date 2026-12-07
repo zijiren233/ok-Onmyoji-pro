@@ -170,7 +170,11 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
                 return True
             # 探索转突破过渡：此刻位于主页且加成已关，执行一次主页摸鱼
             self.idle_humanize()
-            res, raid_fails = self._raid_checked(deadline - time.time(), raid_fails)
+            remain = deadline - time.time()
+            if remain < self.MIN_PHASE_MARGIN:
+                self.log_info("突破前剩余时间不足 5 分钟，循环收尾")
+                break
+            res, raid_fails = self._raid_checked(remain, raid_fails)
             if res == 'capped':
                 # 突破当场命中每日上限，立即正常收尾
                 self.log_info("突破今日次数已达上限，循环任务结束（明天恢复后再跑）")

@@ -272,6 +272,16 @@ class StaminaQuitBranchTest(unittest.TestCase):
         self.assertTrue(t._matched_battle_loop())
         self.assertEqual(t.back_home_calls, 1)   # 退出可能仍在的陌生人房间
 
+    def test_stamina_popup_after_entering_matched_room_ends_without_rematching(self):
+        t = _make_task(GoldYoukaiTask, UserStatus='自动匹配')
+        t._still_in_room = lambda: True
+        checks = iter((False, True))
+        t._stamina_recent = lambda: next(checks)
+        t._hub_match_room = lambda: self.fail('体力不足时不应重新匹配')
+        self.assertTrue(t._matched_battle_loop())
+        self.assertEqual(t.count - 1, 0)
+        self.assertEqual(t.back_home_calls, 1)
+
     def test_sekiji_stamina_popup_during_matched_round_keeps_completed_count(self):
         t = _make_task(SekijiTask, AttackNumber=2)
         t.trigger_count = 1

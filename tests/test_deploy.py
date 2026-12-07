@@ -116,3 +116,29 @@ class DeployRefTest(unittest.TestCase):
                 self.assertIsNone(deploy.deploy_ref(folder, "owner/project", "tag", "stable", force=False))
                 self.assertIs(deploy.deploy_ref(folder, "owner/project", "tag", "stable", force=False), False)
                 self.assertEqual(remote.call_args.args[1], "refs/tags/stable")
+
+    def test_locked_stale_template_leaves_deployment_unverified_until_retry(self):
+        def archive():
+            output = io.BytesIO()
+            with ZipFile(output, 'w') as zf:
+                zf.writestr('source/assets/templates/new.png', b'new')
+            output.seek(0)
+            return output
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            old = root / 'assets/templates/old.png'
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b'old')
+            deploy._save_state(root, {"repo": "owner/project", "ref_type": "branch", "ref": "main", "commit": "old"})
+            opener = Mock()
+            opener.open.side_effect = lambda *_, **__: archive()
+            with (patch.object(deploy, "resolve_ref", side_effect=["new", "old"]),
+                  patch.object(deploy, "_build_opener", return_value=opener),
+                  patch("builtins.print")):
+                with patch.object(deploy.os, "remove", side_effect=PermissionError("locked")), self.assertRaises(OSError):
+                    deploy.deploy_ref(root, "owner/project", "branch", "main", force=False)
+                self.assertEqual(deploy.load_state(root)['commit'], '')
+                self.assertTrue(deploy.deploy_ref(root, "owner/project", "branch", "main", force=False))
+                self.assertFalse(old.exists())
+                self.assertEqual(deploy.load_state(root)['commit'], 'old')

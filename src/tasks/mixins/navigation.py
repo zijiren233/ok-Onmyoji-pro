@@ -47,9 +47,6 @@ class HomeNavMixin:
     # 被挤下线标记：进程级跨任务实例与调度重试共享去重状态（BaseOmjTask 继承此属性，勿在子类单独覆写）
     _kicked_offline = False
 
-    # 「正在连接」单次调用内的最大原地重试次数（60 次 × 10 秒 ≈ 10 分钟），超限后交回调用方正常恢复
-    _CONNECTING_MAX_RETRIES = 60
-
     def into_explore(self):
         """进入探索页：按当前庭院皮肤选择入口，失败时回退另一皮肤特征。"""
         return self.click_explore_entrance(time_out=6)
@@ -95,74 +92,84 @@ class HomeNavMixin:
         return False
 
     def log_page(self):
+        if self.unexpected_error():
+            return False
+        if self._dismiss_exit_confirm(time_out=0):
+            return False  # 下一帧再判断登录、公告或庭院。
         if self.base_scene():
             self.logged_in = True
             return True
-        if self.ocr_and_click(['进入', '游戏'], 3, box=self.box_of_screen(0.41, 0.78, 0.58, 0.88)):
-            self.log_info("进入游戏")
-            if self.base_scene():
-                self.logged_in = True
-                return True
+        frame = self.frame
+        entry = self.ocr(match=re.compile('进入|游戏'), box=self.box_of_screen(0.41, 0.78, 0.58, 0.88), frame=frame)
+        if entry:
+            if self._click_on_frame(frame, self.click_box, entry[0], after_sleep=3):
+                self.log_info("进入游戏")
+            return False
         if self.ocr(match=re.compile('公告'), box=self.box_of_screen(0, 0, 0.24, 0.81)):
             self.log_info("检测到公告弹窗")
             if btns := self.find_feature('Daily_New_Cancel', box=self.B('Cancel_Box'), threshold=0.7):
                 self.click(btns[0], after_sleep=0.2)
                 self.log_info('关闭公告弹窗')
+                return False
         if self.ocr(match=re.compile('下载'),
                     box=self.box_of_screen(0.37, 0.87, 0.63, 0.96)):
             self.log_info("检测到正在下载")
             self.sleep(random.uniform(4, 6))
+            return False
         if self.ocr(match=re.compile('切换'), box=self.box_of_screen(0.38, 0.69, 0.62, 0.77)):
             self.click_relative(0.5, 0.83)
             self.sleep(3)
-            if self.base_scene():
-                self.logged_in = True
+            return False
         if self.ocr(match=re.compile('公告|扫码|下载|修复|账号'),
                     box=self.box_of_screen(0.92, 0.08, 0.99, 0.91), ):
             self.click_relative(0.5, 0.83)
             self.sleep(3)
-            if self.base_scene():
-                self.logged_in = True
+            return False
         if btns := self.find_feature('Daily_New_Cancel',
                                      box=self.B('Cancel_Box'), threshold=0.8):
             self.click(btns[0], after_sleep=0.2)
             self.log_info('关闭新版弹窗')
+            return False
         if btns := self.find_feature('Cancel_Old',
                                      box=self.B('Cancel_Box'), threshold=0.8):
             self.click(btns[0], after_sleep=0.2)
             self.log_info('关闭旧版弹窗')
+            return False
         if btns := self.find_feature('Back', box=self.B('Back'), threshold=0.8):
             self.click(btns[0], after_sleep=0.5)
             self.log_info('点击返回按钮')
+            return False
         if btns := self.find_feature('Home_Button', box=self.B('Home_Button'), threshold=0.8):
             self.click(btns[0], after_sleep=0.3)
             self.log_info('点击主页按钮')
-        # 框从 y≥0.51 起只扫按钮行：完整弹窗框会先把「确认退出…吗?」类标题排到 res[0] 点空
-        if res := self.ocr(match=re.compile("确认|确定"),
-                           box=self.box_of_screen(0.2, 0.51, 0.8, 0.8)):
-            self.log_info("点击确定")
-            self.click(res[0], after_sleep=0.2)
-        self.unexpected_error()
+        return False
+
+    def _wait_for_login(self, time_out=120):
+        """处理登录页直到看到庭院或探索地图，并更新登录状态。"""
+        self.logged_in = bool(self.wait_until(
+            condition=self.log_page, time_out=time_out, settle_time=0,
+            raise_if_not_found=False, post_action=self._settle_gate_nudge,
+        ))
+        return self.logged_in
 
     def start_game(self):
-        pkg = self.executor.config.get('adb', {}).get('packages', [''])[0]
+        packages = self.executor.config.get('adb', {}).get('packages')
+        if not packages or not packages[0]:
+            self.log_error("未配置 ADB packages，无法启动游戏")
+            return False
         self.log_info("→ 启动游戏...")
         try:
             self.adb_shell(
-                f'monkey -p {pkg} -c android.intent.category.LAUNCHER 1',
+                f'monkey -p {packages[0]} -c android.intent.category.LAUNCHER 1',
                 timeout=10,
             )
+        except TaskDisabledException:
+            raise
         except Exception as e:
             self.log_error(f"启动游戏失败: {e}")
             return False
         self.log_info("→ 等待游戏加载...")
-        if self.wait_until(
-            condition=lambda: self.base_scene(),
-            time_out=120, pre_action=lambda: self.log_page(), raise_if_not_found=False,
-            # 登录等待整圈全帧 OCR 连扫，未命中轮节流（命中即返不受影响）
-            post_action=self._settle_gate_nudge
-        ):
-            self.logged_in = True
+        if self._wait_for_login():
             self.log_info("游戏启动成功")
             return True
         self.log_info("游戏启动失败")
@@ -170,22 +177,24 @@ class HomeNavMixin:
 
     def restart_game(self):
         """通过 ADB 强制停止并重新启动游戏。返回 True 表示重启成功。"""
-        pkg = self.executor.config.get('adb', {}).get('packages', [''])[0]
-        if not pkg:
+        packages = self.executor.config.get('adb', {}).get('packages')
+        if not packages or not packages[0]:
             self.log_error("未配置 ADB packages，无法重启游戏")
             return False
-
+        pkg = packages[0]
         self.log_info(f"正在重启游戏 ({pkg})...")
 
         # 强制停止
         self.log_info("→ 停止游戏...")
         try:
             self.adb_shell(f'am force-stop {pkg}', timeout=10)
+        except TaskDisabledException:
+            raise
         except Exception as e:
             self.log_warning(f"force-stop 异常（可能已停止）: {e}")
 
-        self.sleep(2)
         self.logged_in = False
+        self.sleep(2)
         # 重新启动
         self.log_info("→ 启动游戏...")
         try:
@@ -193,46 +202,34 @@ class HomeNavMixin:
                 f'monkey -p {pkg} -c android.intent.category.LAUNCHER 1',
                 timeout=10,
             )
-            self.sleep(random.uniform(8, 12))
+        except TaskDisabledException:
+            raise
         except Exception as e:
             self.log_error(f"启动游戏失败: {e}")
             return False
+        self.sleep(random.uniform(8, 12))
         return True
 
     def unexpected_error(self):
-        """检测意外弹窗并处理。返回 True 表示已处理，False 表示无需处理。
-
-        「正在连接」时等待约 10 秒（8~12 秒随机）后原地复查（while 循环，最多重试
-        _CONNECTING_MAX_RETRIES 次，超限告警后返回 False 交由调用方继续正常恢复流程），
-        其余弹窗命中即处理。"""
-        retries = 0
-        while text := self.ocr(
-            match=re.compile('正在连接|断开|重新连接|其他设备'),
+        """本帧存在网络弹窗则暂停页面操作，由外层登录等待在下一帧复查。"""
+        text = self.ocr(
+            match=re.compile('正在连接|连接.{0,3}断开|断开.{0,3}连接|重新连接|其他设备'),
             box=self.box_of_screen(0.34, 0.36, 0.66, 0.65),
-        ):
-            msg = ' '.join(t.name for t in text)
-            self.log_info(f"检测到意外弹窗: {msg}")
-
-            if re.search('正在连接', msg):
-                retries += 1
-                if retries > self._CONNECTING_MAX_RETRIES:
-                    self.log_warning(f"「正在连接」已等待 {self._CONNECTING_MAX_RETRIES} 次，交由正常恢复流程处理")
-                    return False
-                self.log_info("网络问题，等待约 10 秒后重试...")
-                self.sleep(random.uniform(8, 12))
-                continue
-
-            if re.search('断开|重新连接', msg):
-                self.log_info("游戏已断开连接，重启游戏")
-                return self.restart_game()
-
-            if re.search('其他设备', msg):
-                self.log_info("检测到其他设备登录，重启游戏")
-                return self.restart_game()
-
-            break  # 命中弹窗但不属于任何已知类型，交回调用方
-
-        return False
+        )
+        if not text:
+            return False
+        msg = ' '.join(t.name for t in text)
+        if '其他设备' in msg:
+            self._kick_check()
+            return False
+        self.logged_in = False
+        if '正在连接' in msg:
+            self.log_info("网络连接中，等待约 10 秒后复查")
+            self.sleep(random.uniform(8, 12))
+        else:
+            self.log_info("游戏已断开连接，重启游戏")
+            self.restart_game()
+        return True
 
     def base_scene(self):
         if self.find_one(self.HOME_DOCK_FEATURES, threshold=0.8, box=self.B('bottom')):
@@ -613,16 +610,35 @@ class HomeNavMixin:
 
     def _dismiss_exit_confirm(self, time_out=1):
         """回庭院时确认离开当前玩法，遇到消费、出战等其他选择则取消。"""
-        buttons = self.wait_ocr(match=re.compile('^(?:确定|确认)$'), box=self.box_of_screen(0.35, 0.51, 0.85, 0.78),
-                                time_out=time_out, raise_if_not_found=False)
-        if not buttons:
+        def recognize():
+            frame = self.frame
+            if frame is None:
+                return None
+            buttons = self.ocr(match=re.compile('^(?:确定|确认)$'),
+                               box=self.box_of_screen(0.35, 0.51, 0.85, 0.78), frame=frame)
+            if not buttons:
+                return None
+            prompt = ''.join(hit.name for hit in self.ocr(box=self.box_of_screen(0.29, 0.33, 0.73, 0.54), frame=frame))
+            exit_question = re.search(r'(?:确认|确定|是否)(?:要)?(?:退出|离开|返回(?:庭院|主页))', prompt)
+            if not exit_question or re.search('游戏|客户端|消耗|购买', prompt):
+                buttons = self.ocr(match='取消', box=self.box_of_screen(0.34, 0.55, 0.48, 0.66), frame=frame)
+            return (frame, buttons[0]) if buttons and self.frame is frame else None
+
+        hit = self.wait_until(recognize, time_out=time_out, settle_time=0) if time_out else recognize()
+        return bool(hit and self._click_on_frame(hit[0], self.click_box, hit[1], after_sleep=1))
+
+    def _click_on_frame(self, frame, click, target, *, after_sleep):
+        """弹窗处理结束后，画面仍是识别时的那一帧才派发点击。"""
+        self._coop_gate()
+        if self.frame is not frame:
             return False
-        prompt = ''.join(hit.name for hit in self.ocr(box=self.box_of_screen(0.29, 0.33, 0.73, 0.54)))
-        if not re.search(r'(?:退出|离开)(?!游戏|客户端)|返回(?:庭院|主页)', prompt):
-            buttons = self.ocr(match='取消', box=self.box_of_screen(0.34, 0.55, 0.48, 0.66))
-        if not buttons:
-            return False
-        self.click_box(buttons[0], after_sleep=1)
+        # click_box 和 click_relative 内部还会进入 click，同一次输入只需处理一次弹窗。
+        saved = getattr(self, '_coop_gate_suspend', False)
+        self._coop_gate_suspend = True
+        try:
+            click(target, after_sleep=after_sleep)
+        finally:
+            self._coop_gate_suspend = saved
         return True
 
     def _dismiss_top_right_cancel(self):
@@ -678,7 +694,11 @@ class HomeNavMixin:
         if btns := self.find_feature('Home_Button', box=self.B('Home_Button'), threshold=0.8):
             # 主页按钮连点两次（转场/首帧会吞 PostMessage 点击，实机偶发「点了没反应」，
             # 第二发落定后生效）；每发后消确认弹窗再探测主页
-            for _ in range(2):
+            for attempt in range(2):
+                if attempt:
+                    btns = self.find_feature('Home_Button', box=self.B('Home_Button'), threshold=0.8)
+                    if not btns:
+                        break
                 self.click_rect_random(btns[0])
                 self.log_info('点击主页按钮')
                 self._dismiss_exit_confirm()
@@ -709,31 +729,14 @@ class HomeNavMixin:
             self._dismiss_exit_confirm()
         if self.Back_Home_loop():
             return True
-        else:
-            self.log_warning("无法回到主页，可能出现未知错误，尝试重启")
-        if self.wait_until(
-            condition=lambda: self.base_scene(),
-            time_out=60, pre_action=lambda: self.log_page(), raise_if_not_found=False,
-            post_action=self._settle_gate_nudge
-        ):
-            self.logged_in = True
-            self.log_info("游戏启动成功")
-            return True
-        else:
+        self.log_warning("无法回到主页，尝试恢复登录")
+        if not self._wait_for_login(time_out=60):
             self.log_warning("出现未知错误，准备重启游戏")
-            self.restart_game()
-            if self.wait_until(
-                condition=lambda: self.base_scene(),
-                time_out=120, pre_action=lambda: self.log_page(), raise_if_not_found=False,
-                post_action=self._settle_gate_nudge
-            ):
-                self.logged_in = True
-                return True
-            else:
-                # 无法自动恢复时推送通知并保存现场帧
+            if not self.restart_game() or not self._wait_for_login():
                 self.log_warning("无法恢复，请手动查看情况", notify=True, screenshot=True)
                 self.dump_evidence("无法恢复")
                 return False
+        return self.In_Home() or self.Back_Home_loop()
 
     def Back_Home_loop(self):
         """循环关闭弹窗并点击返回或主页按钮，直到回到主页或超时。"""
@@ -763,6 +766,7 @@ class HomeNavMixin:
                             box=self.box_of_screen(*self.CONTINUE_TIP_BOX)):
                     self.click_rect_random(self.CONTINUE_TAP_RECT)
                     self.log_info('点掉结算「点击屏幕继续」')
+                    return
                 # 兜底点击左上空白处，处理可能的战斗失败结算界面
                 self.click_relative(0.2, 0.2, after_sleep=0.1)
                 self.click_relative(0.2, 0.2, after_sleep=0.1)
@@ -774,7 +778,7 @@ class HomeNavMixin:
         )
 
     def reset(self):
-        """经阴阳寮再点主页按钮重置庭院视角，返回是否找到阴阳寮入口。"""
+        """经阴阳寮重置庭院视角，确认返回庭院后才完成。"""
         self.log_info("尝试从阴阳寮返回主页")
         if not self.wait_click_feature('YinYang_Lodge', threshold=0.7,
                                        box=self.B('YinYang_Lodge'),
@@ -782,9 +786,10 @@ class HomeNavMixin:
             self.log_warning("找不到阴阳寮入口")
             return False
         self.info_set("步骤", "进入阴阳寮")
-        self.wait_click_feature('Home_Button', threshold=0.8, box=self.B('Home_Button'),
-                                after_sleep=2, time_out=5, raise_if_not_found=False)
-        return True
+        if not self.wait_click_feature('Home_Button', threshold=0.8, box=self.B('Home_Button'),
+                                       after_sleep=2, time_out=5, raise_if_not_found=False):
+            return False
+        return self._home_visible()
 
     def in_store(self):
         self.log_info('检测是否在商店页面')

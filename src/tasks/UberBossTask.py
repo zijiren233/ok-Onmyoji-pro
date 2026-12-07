@@ -235,20 +235,21 @@ class UberBossTask(BaseBattleTask):
         self.sleep(2)
         self.log_info(f"开始挑战{star}星鬼王")
 
-        # 4. 等待战斗成功（post_action 节流：wait 轮询无内建间隔，不加会满速空转整场战斗）
-        if self.wait_feature(
-                "Battle_Success",
-                time_out=self.BattleTime,
-                threshold=0.8,
-                box=self.box_of_screen(0.29, 0.06, 0.47, 0.34),
-                raise_if_not_found=False,
-                post_action=lambda: self.sleep(0.3)
-        ):
-            self.sleep(2)
-            self.click_rect_random((0.35, 0.16, 0.42, 0.27))
-        else:
+        success_box = self.box_of_screen(0.29, 0.06, 0.47, 0.34)
+
+        def result_or_stamina():
+            if self._stamina_recent():
+                return 'stamina'
+            if self.find_one("Battle_Success", threshold=0.8, box=success_box):
+                return 'won'
+
+        result = self.wait_until(result_or_stamina, time_out=self.BattleTime, settle_time=0,
+                                 raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
+        if result != 'won':
             self.log_info(f"{star}星鬼王战斗未确认成功")
             return False
+        self.sleep(2)
+        self.click_rect_random((0.35, 0.16, 0.42, 0.27))
 
         self.sleep(1)
 
@@ -295,6 +296,8 @@ class UberBossTask(BaseBattleTask):
                 return True
 
             if not self.fight_boss(star):
+                if self._stamina_recent():
+                    return self._stamina_quit("超鬼王")
                 self.log_info(f"{star}星鬼王战斗失败")
                 return False
 

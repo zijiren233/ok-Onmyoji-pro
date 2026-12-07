@@ -50,19 +50,24 @@ def _parse_field(expr, index):
             return None
         start_s, end_s, step_s = m.groups()
         if start_s == "*":
+            if end_s is not None:
+                return None
             start, end = lo, hi
         else:
             start = int(start_s)
             end = int(end_s) if end_s else start
-            if index == 4:                     # 周字段 0 与 7 都视为周日
-                start = 7 if start == 0 else start
-                end = 7 if end == 0 else end
-        if not (lo <= start <= hi and lo <= end <= hi and start <= end):
+            if index == 4 and start > 0 and end == 0:
+                end = 7   # 兼容已有的 5-0（周五到周日）等写法
+        minimum = 0 if index == 4 else lo
+        if not (minimum <= start <= end <= hi):
             return None
         step = int(step_s) if step_s else 1
         if step < 1:
             return None
         values.update(range(start, end + 1, step))
+    if index == 4 and 0 in values:
+        values.remove(0)
+        values.add(7)
     return sorted(values) or None
 
 
@@ -365,8 +370,8 @@ def mutate_rows(mutator, config_folder=None):
     return mutate_schedule(_apply, config_folder)
 
 
-def update_row_in_plan(plan_id, row_id, patch, *, expected=None):
-    """按方案和行 ID 更新。提供快照时，要求该方案仍生效且行内容一致。"""
+def update_row_in_plan(plan_id, row_id, patch, *, expected=None, running_since=None):
+    """领取行时核对当前方案与快照。写回结果时核对该次运行的开始时间和状态。"""
     updated = False
 
     def _apply(data):
@@ -378,6 +383,8 @@ def update_row_in_plan(plan_id, row_id, patch, *, expected=None):
             return
         for row in plan["rows"]:
             if row.get("id") == row_id and (expected is None or row == expected):
+                if running_since is not None and (row["last_status"] != "running" or row["last_run"] != running_since):
+                    return
                 row.update({key: patch[key] for key in _STORED_ROW_DEFAULTS if key in patch})
                 updated = True
                 return

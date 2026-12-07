@@ -99,6 +99,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
 
     def _wait_youkai_entry(self, timeout, *, matched=False, following=False):
         def entered():
+            if self._stamina_recent() or self._time_up():
+                return 'limit'
             if self._still_in_room():
                 return None
             if state := self._youkai_entry_state():
@@ -275,7 +277,10 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
 
             self.click_rect_random((0.93, 0.85, 0.98, 0.94))
             self.log_info("点击开战，进入战斗")
-            if not self._start_youkai_battle(self._wait_youkai_entry(60)):
+            state = self._wait_youkai_entry(60)
+            if state == 'limit':
+                break
+            if not self._start_youkai_battle(state):
                 return False
 
             # 妖气副本结算画面独立，超时后返回 False 结束任务
@@ -303,7 +308,10 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 return False
             self.sleep(1)
             self.click_rect_random((0.93, 0.85, 0.98, 0.94))
-            if not self._start_youkai_battle(self._wait_youkai_entry(60)):
+            state = self._wait_youkai_entry(60)
+            if state == 'limit':
+                break
+            if not self._start_youkai_battle(state):
                 return False
 
             # 妖气副本结算画面独立，超时后返回 False 结束任务
@@ -338,6 +346,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 self.log_info("进入队伍")
 
             state = self._wait_youkai_entry(120, following=self.count > 1)
+            if state == 'limit':
+                break
             if state == 'disbanded':
                 self.log_info("队伍已散，队员收工")
                 break
@@ -412,6 +422,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                     return False
             state = (self._wait_youkai_entry(self.MATCH_ROOM_AUTO_START_TIMEOUT, matched=True)
                      if page in ('room', 'rejoin') else page)
+            if state == 'limit':
+                break
             if state == 'disbanded':
                 self.log_info('房间已解散，回庭院重新匹配')
                 self.Back_Home()

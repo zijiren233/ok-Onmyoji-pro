@@ -196,10 +196,10 @@ def guard_single_instance():
 def install_config_migration():
     """启动早期迁移任务配置文件里的旧版打包字符串键、清理已下线的全局配置（详见 src/globals）。"""
     from src.globals import migrate_packed_task_configs, remove_retired_global_configs
-    configs_dir = get_path_relative_to_exe(
-        os.path.join(getattr(ok.Config, "config_folder", "configs")))
-    migrate_packed_task_configs(configs_dir)
-    remove_retired_global_configs(configs_dir)
+    # OK 初始化前框架的 Config.config_folder 仍为主窗口的默认目录。
+    configs_dir = get_path_relative_to_exe(config["config_folder"])
+    migrate_packed_task_configs(configs_dir, include_instances=False)
+    remove_retired_global_configs(configs_dir, include_instances=False)
 
 
 # require_bg 校验灰名单（框架 capture_methods/interaction_methods 的类名，随框架升级需复核）：

@@ -316,9 +316,6 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
 
         name_box = self.B('Home_Shikigami_Group_Name')
         name_list_box = BOX['Home_Shikigami_Group_Name']
-        # 精确匹配队名（兼容偶发前置序号），防止「葛叶土」误命中「葛叶土单」
-        rx = re.compile(rf'^(?:\d+\s*)?{re.escape(team_name)}$')
-
         def search_current_view():
             boxes = ()
             hit = None
@@ -326,7 +323,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             def scan():
                 nonlocal boxes, hit
                 boxes = self.ocr(box=name_box) or ()
-                hit = next((b for b in boxes if rx.search(b.name.strip())), None)
+                hit = self._preset_row(boxes, team_name)
                 return hit is not None
 
             def page_names():
@@ -581,7 +578,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
     def prep_panel_swap(self, team_name, group_name=""):
         """准备页左下「预设」面板按队伍名换出战式神（点出战无提示直接关闭；只换式神
         不换御魂，御魂走式神录 A 类）。复用 switch_team_by_page_panel（与突破/狩猎战
-        等同一套面板机器，名字子串匹配兼容编号前缀如「5魂土」）；可选 group_name 先
+        共用面板，队名按完整名称匹配，兼容编号前缀如「5魂土」）；可选 group_name 先
         定位分组再找队伍，留空在当前分组直接找。失败即败由调用方收尾。"""
         return self.switch_team_by_page_panel(
             team_name, group_name,

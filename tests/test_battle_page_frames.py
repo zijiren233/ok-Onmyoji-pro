@@ -131,6 +131,12 @@ class BattlePageFrameTest(VisionFrameTest):
         for frame, expected in (("71", True), ("01", False)):
             self.set_frame(frame)
             self.assertEqual(boss._boss_daily_cap_toast(), expected)
+        self.set_frame('48')
+        boss.ocr_and_click = lambda pattern, *args, box, **kw: bool(boss.ocr(match=pattern, box=box))
+        boss.wait_click_feature = lambda name, **kw: bool(boss.find_one(name, box=kw['box']))
+        boss.wait_click_ocr = lambda match, **kw: bool(boss.ocr(match=match, box=kw['box']))
+        boss.click_rect_random = Mock(side_effect=AssertionError("筛选页未打开时不应点鬼王卡片"))
+        self.assertFalse(boss.Battle())
 
     def test_duel_rank_needs_two_consecutive_lobby_readings(self):
         from src.tasks.DuelTask import DUEL_RANKS, DuelTask
@@ -186,16 +192,43 @@ class BattlePageFrameTest(VisionFrameTest):
         task.sleep = task._bump = Mock()
         task.click_rect_random = Mock()
 
-        def replay_results(condition, **_):
-            for frame in ("119a", "119b", "33"):
-                self.set_frame(frame)
-                if condition():
-                    return True
-            return False
+        for frames, result, taps in (
+                (("119a", "119b", "33"), 1, 2),
+                (("65", "33"), 2, 1),
+                (("119b", "33"), 3, 0),
+                (("119a", "118"), 3, 1)):
+            with self.subTest(frames=frames):
+                def replay_results(condition, **_):
+                    for frame in frames:
+                        self.set_frame(frame)
+                        if state := condition():
+                            return state
+                task.wait_until = replay_results
+                task.click_rect_random.reset_mock()
+                task._bump.reset_mock()
+                self.assertEqual(task._duel_find_finish(60), result)
+                self.assertEqual(task.click_rect_random.call_count, taps)
+                task._bump.assert_called_once_with({1: "win", 2: "lose", 3: "timeout_fight"}[result])
 
-        task.wait_until = replay_results
-        self.assertEqual(task._duel_find_finish(60), 1)
-        self.assertEqual(task.click_rect_random.call_count, 2)
+    def test_duel_requires_the_lobby_to_match_and_battle_to_mark(self):
+        from src.tasks.DuelTask import DuelTask
+
+        for page, expected_matches in (("118", 0), ("33", 1)):
+            with self.subTest(page=page):
+                self.set_frame(page)
+                task = self.task(DuelTask)
+                task.config.update({"Duel": "一段", "AttackNumber": 1, "Green Enable": 1})
+                self.replay_wait_ocr(task)
+                task._time_up = Mock(return_value=False)
+                task._dismiss_passive_popup = task.wait_click_feature = Mock(return_value=True)
+                task._wait_confirm_then_battle = Mock(return_value=False)
+                task._duel_find_finish = Mock(return_value=1)
+                task.click_rect_random = Mock()
+                task.sleep = task.Back_Home = task._grind_rest = Mock()
+                self.assertEqual(task.battle(), bool(expected_matches))
+                taps = [c.args[0] for c in task.click_rect_random.call_args_list]
+                self.assertEqual(taps.count((0.92, 0.81, 0.95, 0.88)), expected_matches)
+                self.assertNotIn(task.green_rects[1], taps)
 
     def test_login_button_and_announcement(self):
         from src.tasks.AutoLoginTask import AutoLoginTask

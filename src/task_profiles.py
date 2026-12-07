@@ -229,15 +229,7 @@ class BatchProfiles:
             return [dict(i) for i in items]
         if not isinstance(config, dict):
             return None
-        data = self._data()
-        batch = None
-        batch_id = str(config.get('_batch_id') or '').strip()
-        if batch_id:
-            batch = self._bm().get_batch(batch_id, data)
-        if batch is None:
-            name = str(config.get('_batch') or '').strip()
-            if name:
-                batch = self._bm().get_batch_by_name(name, data)
+        batch = self._bm().selected_batch(config, self._data())
         return [dict(i) for i in batch['items']] if batch else None
 
     def save(self, name, config, user_keys=None):

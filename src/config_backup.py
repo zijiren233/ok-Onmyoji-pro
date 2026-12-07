@@ -90,8 +90,17 @@ def _default_task_index():
 
 
 def _check_table(table, keys):
-    if not isinstance(table, dict) or not any(isinstance(table.get(key), list) for key in keys):
+    key = next((k for k in keys if isinstance(table, dict) and isinstance(table.get(k), list)), None)
+    if key is None:
         raise ValueError(f"缺少有效的配置列表（{' / '.join(keys)}）")
+    nested_key = {"plans": "rows", "batches": "items"}.get(key)
+    for record in table[key]:
+        if not isinstance(record, dict):
+            raise ValueError(f"备份中的 {key} 包含无效记录")
+        if nested_key and nested_key in record:
+            children = record[nested_key]
+            if not isinstance(children, list) or any(not isinstance(item, dict) for item in children):
+                raise ValueError(f"备份中的 {key} 含有无效的 {nested_key} 列表")
 
 
 def _export_table(path, keys, normalize):

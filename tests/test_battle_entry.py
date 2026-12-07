@@ -272,7 +272,7 @@ class ExploreEntryConfirmTest(unittest.TestCase):
     """进战确认（click_entry_confirm 单源反向口径）：按钮连续 2 轮不再出现才算
     进入；首点被吞补点；双窗超时快速失败；单帧复现重置连续计数。"""
 
-    def _run(self, presence):
+    def _run(self, presence, result=1):
         """presence: {find 调用序号: 按钮是否在场}，缺省不在场（点击生效）。
         时钟打点驱动确认窗（每轮 1 步），不做真实等待。"""
         class FakeExplore(FakePrimitives, ExplorationTask):
@@ -295,7 +295,7 @@ class ExploreEntryConfirmTest(unittest.TestCase):
         task.click = lambda *a, **k: task.clicks.append(('box', getattr(a[0], 'name', a[0])))
         task.change_auto = lambda: task.change_auto_calls.append(1)
         task.wait_battle_start = lambda observe=None: ('battle', False)
-        task.Find_finish = lambda bt: task.find_finish_calls.append(bt) or 1
+        task.Find_finish = lambda bt: task.find_finish_calls.append(bt) or result
         task._explore_block_reason = lambda **k: None
 
         clock = _Clock()
@@ -303,6 +303,36 @@ class ExploreEntryConfirmTest(unittest.TestCase):
              mock.patch.object(base_battle_module, 'time', clock):
             task._explore_battle_once(0.3)
         return task
+
+    def test_timeout_does_not_count_a_completed_fight(self):
+        task = self._run({1: True}, result=3)
+        self.assertEqual(task.count, 1)
+        self.assertEqual(task.trigger_count, 0)
+
+    def test_scene_limits_each_fight_and_keeps_combined_tasks_lap_budget(self):
+        task = self._run({1: True})
+        task.config['AttackNumber'] = 1
+        task._time_up = lambda: False
+        task._daily_capped = lambda area: False
+        task._explore_scan = lambda: 'boss'
+        task._explore_final_battle = lambda: True
+        task.wait_until = lambda condition, **_: next((r for _ in range(6) if (r := condition())), None)
+        for leader, by_laps, expected, completed in ((False, False, 'limit', 1), (True, False, 'limit', 1),
+                                                     (False, True, 'done', 3)):
+            with self.subTest(leader=leader, by_laps=by_laps):
+                task.count = 1
+                task._explore_battle_once = lambda _: setattr(task, 'count', task.count + 1)
+                self.assertEqual(task._fight_chapter(leader=leader, by_laps=by_laps), expected)
+                self.assertEqual(task.count - 1, completed)
+
+    def test_exploration_daily_cap_finishes_task_and_signals_combined_loop(self):
+        task = self._run({1: True})
+        task._daily_capped = lambda area: True
+        task.Back_Home = mock.Mock(return_value=True)
+        self.assertEqual(task._fight_chapter(leader=True), 'limit')
+        self.assertTrue(task.Alone_battle())
+        self.assertFalse(task.Alone_battle(laps=3))
+        self.assertEqual(task.Back_Home.call_count, 2)
 
     def test_first_click_confirmed(self):
         """首点即生效（按钮连续 2 轮不再出现）：单次点击，检测自动后进 Find_finish。"""

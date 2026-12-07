@@ -28,6 +28,29 @@ class BatchStoreTest(unittest.TestCase):
         ok_config.Config.config_folder = self._old_folder
         self._tmp.cleanup()
 
+    def test_deleted_selection_does_not_run_or_copy_a_new_batch_with_same_name(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from src import batch_model as bm
+        from src.task_profiles import BatchProfiles
+        from src.tasks.BatchRunnerTask import BatchRunnerTask
+
+        old = bm.add_batch('每日', [{'task': '日常-签到'}])
+        bm.delete_batch(old['id'])
+        bm.add_batch('每日', [{'task': '周常-秘闻竞速'}])
+        task = BatchRunnerTask(SimpleNamespace(scene=None), None)
+        task._enabled = True
+        task.config = {'_batch_id': old['id'], '_batch': '每日'}
+        task._run_item = Mock(return_value=(True, ''))
+        task.log_warning = task.log_info = Mock()
+        self.assertFalse(task.run())
+        task._run_item.assert_not_called()
+        with self.assertRaises(ValueError):
+            BatchProfiles(self._tmp.name).save('副本', task.config)
+        del task.config['_batch_id']
+        self.assertTrue(task.run())
+        task._run_item.assert_called_once()
+
     def test_default_and_isolation(self):
         from src import batch_model as bm
         data = bm.load_batches()

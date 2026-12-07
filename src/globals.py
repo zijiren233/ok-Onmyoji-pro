@@ -185,16 +185,19 @@ def _migrate_task_config(data, filename, *, is_profile=False):
     return changed
 
 
-def migrate_packed_task_configs(configs_dir):
+def migrate_packed_task_configs(configs_dir, *, include_instances=True):
     """把 configs 目录（含多开实例子目录）下任务配置 JSON 的旧版打包键迁移为独立键。
 
     幂等：没有旧键的文件原样跳过、不回写；单文件损坏时跳过并记日志，不阻断启动。
     返回迁移的文件数。
     """
     migrated = 0
-    if not os.path.isdir(configs_dir):
+    if not os.path.isdir(configs_dir) or _is_reparse_point(configs_dir):
         return 0
-    for root, _dirs, files in os.walk(configs_dir):
+    for root, dirs, files in os.walk(configs_dir):
+        if not include_instances and os.path.relpath(root, configs_dir) == ".":
+            dirs[:] = [name for name in dirs if name == "task_profiles"]
+        dirs[:] = [name for name in dirs if not _is_reparse_point(os.path.join(root, name))]
         parts = os.path.relpath(root, configs_dir).split(os.sep)
         is_profile = "task_profiles" in parts
         bondling_profiles = parts[-2:] == ["task_profiles", BONDLING_TASK_NAME]
@@ -243,7 +246,7 @@ def _is_reparse_point(path):
     return bool(getattr(st, 'st_file_attributes', 0) & 0x400)   # FILE_ATTRIBUTE_REPARSE_POINT
 
 
-def remove_retired_global_configs(configs_dir):
+def remove_retired_global_configs(configs_dir, *, include_instances=True):
     """删除已下线且从未改过的全局配置文件。
 
     全局配置只会落在配置目录根（configs 与各实例 configs/instance_N 的根），不会进
@@ -257,7 +260,8 @@ def remove_retired_global_configs(configs_dir):
     if not os.path.isdir(configs_dir):
         return 0
     from src.instances import list_instances     # 延迟导入：实例目录名单（含 configs 根）
-    for folder in [i.path for i in list_instances(configs_dir)]:
+    folders = [i.path for i in list_instances(configs_dir)] if include_instances else [configs_dir]
+    for folder in folders:
         if _is_reparse_point(folder):
             logger.warning(f"实例目录是链接（junction/符号链接），跳过其中的下线配置清理：{folder}")
             continue

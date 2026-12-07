@@ -41,6 +41,50 @@ class AtomicStoreTest(unittest.TestCase):
 
 @requires_ok
 class HistoricalConfigShapeTest(unittest.TestCase):
+    def test_startup_only_migrates_and_cleans_the_locked_instance(self):
+        import json
+        from unittest.mock import patch
+        from ok.util.config import Config
+        from src import bootstrap
+        from src.config_store import write_json_atomic
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            other = root / "instance_2"
+            for folder in (root, other):
+                write_json_atomic(folder / "DailyTask.json", {"Humanize": "1,5,8"})
+                write_json_atomic(folder / "角色信息.json", {"角色": ""})
+                write_json_atomic(folder / "task_profiles/日常-签到/平日.json", {"Humanize": "1,5,8"})
+            for folder, untouched in ((root, other), (other, root)):
+                with self.subTest(instance=folder.name):
+                    before = {p: p.read_bytes() for p in (untouched / "DailyTask.json",
+                                                           untouched / "task_profiles/日常-签到/平日.json")}
+                    retired_exists = (untouched / "角色信息.json").exists()
+                    with patch.object(Config, "config_folder", str(root)), patch.dict(
+                            bootstrap.config, config_folder=str(folder)):
+                        bootstrap.install_config_migration()
+                    self.assertTrue(json.loads((folder / "DailyTask.json").read_text("utf8"))["Humanize Enable"])
+                    self.assertTrue(json.loads((folder / "task_profiles/日常-签到/平日.json").read_text("utf8"))["Humanize Enable"])
+                    self.assertFalse((folder / "角色信息.json").exists())
+                    self.assertEqual({p: p.read_bytes() for p in before}, before)
+                    self.assertEqual((untouched / "角色信息.json").exists(), retired_exists)
+
+    def test_import_rejects_bad_nested_tables_before_merging_any_user_data(self):
+        from src import config_backup as cb
+        from src.config_store import write_json_atomic
+
+        tables = ({"schedule": {"plans": [None]}}, {"schedule": {"plans": [{"rows": "lost"}]}},
+                  {"schedule": {"rows": ["invalid"]}}, {"batches": {"batches": [{"items": [3]}]}})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, 'DailyTask.json')
+            write_json_atomic(path, {'次数': 3})
+            original = path.read_bytes()
+            for section in tables:
+                with self.subTest(section=section):
+                    with self.assertRaises(ValueError):
+                        cb.import_bundle({'kind': 'global', 'tasks': {'DailyTask': {'次数': 9}}, **section}, folder)
+                    self.assertEqual(path.read_bytes(), original)
+
     def test_bondling_summon_preserves_old_switch_combinations_and_explicit_new_values(self):
         from src.config_store import migrate_bondling_summon
 

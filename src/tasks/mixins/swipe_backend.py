@@ -50,8 +50,11 @@ class SwipeBackendMixin:
         self.log_info('滑动完成')
 
     def swipe(self, from_x, from_y, to_x, to_y, duration=0.5, after_sleep=0.1, settle_time=0):
-        """滑动入口：后台窗口消息拖动（不占鼠标）；异常时回退真实鼠标保证滑动落位。"""
+        """窗口消息后端使用缓动拖动，ADB 等其他后端使用各自的滑动方法。"""
         self._coop_gate()
+        if not callable(getattr(self.executor.interaction, 'post', None)):
+            return super().swipe(from_x, from_y, to_x, to_y, duration=duration,
+                                 after_sleep=after_sleep, settle_time=settle_time)
         self.executor.reset_scene()
         try:
             self._swipe_via_messages(from_x, from_y, to_x, to_y, duration, settle_time)

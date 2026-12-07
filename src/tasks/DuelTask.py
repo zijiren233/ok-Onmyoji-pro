@@ -150,37 +150,34 @@ class DuelTask(BaseBattleTask):
                                     post_action=lambda: self.sleep(0.3)))
 
     def _duel_find_finish(self, battle_time):
-        """斗技专用结算等待：胜利结算没有通用 Battle_Success/Battle_Finish
-        模板形态（tpl_match MISS 0.251/0.338），改用右上横幅 OCR「胜利|失败」判胜负
-        （胜利 conf 0.993 / 失败 conf 0.798），失败画面保留 Battle_Failure 模板兜底
-        （HIT 0.998）；「点击屏幕继续」逐屏点掉（胜场奖励弹窗同款提示），
-        全部点净才算结束。返回 1 胜 / 2 负 / 3 超时，与 Find_finish 语义一致。"""
-        result = 1
-        seen = False
-        tip_re = re.compile("点击|屏幕|继续")
+        """按胜负横幅判定结果，关闭结算和胜场奖励后回到大厅才计入场次。"""
+        result = None
         tip_box = self.box_of_screen(0.34, 0.87, 0.67, 1.0)
-        banner_re = re.compile("胜利|失败")
         banner_box = self.box_of_screen(0.40, 0.02, 0.95, 0.40)
+        lobby_box = self.box_of_screen(0, 0, 0.2, 0.2)
 
         def check():
-            nonlocal result, seen
-            if hits := self.ocr(match=banner_re, box=banner_box):
-                result = 2 if any('失败' in h.name for h in hits) else 1
-                seen = True
-            if self.ocr(match=tip_re, box=tip_box):   # 单帧：内层 wait(0.8) 会击穿外层 0.2s 节流
-                seen = True
-                self.sleep(0.5)
-                self.click_rect_random((0.49, 0.89, 0.97, 0.96))
-                return False
-            if self.find_one('Battle_Failure', threshold=0.9, box=self.B('Battle_Failure')):
-                self.click_rect_random((0.1, 0.1, 0.9, 0.47))
-                result = 2
-                seen = True
-                return False
-            return seen
+            nonlocal result
+            frame = self.frame
+            if frame is None:
+                return None
+            banner = self.ocr(match=re.compile(r'^(胜利|失败)$'), box=banner_box, frame=frame)
+            failed = not banner and self.find_one('Battle_Failure', threshold=0.9,
+                                                  box=self.B('Battle_Failure'), frame=frame)
+            tip = self.ocr(match=self.CONTINUE_TIP_RE, box=tip_box, frame=frame)
+            if self.frame is not frame:
+                return None
+            if banner or failed:
+                result = 2 if failed or any(hit.name == '失败' for hit in banner) else 1
+            if tip and result:
+                self.click_rect_random((0.49, 0.89, 0.97, 0.96), after_sleep=0.5)
+            elif failed:
+                self.click_rect_random((0.1, 0.1, 0.9, 0.47), after_sleep=0.5)
+            elif result and not banner and self.ocr(match='斗技', box=lobby_box, frame=frame) and self.frame is frame:
+                return result
 
-        if self.wait_until(check, time_out=battle_time, settle_time=0,
-                           raise_if_not_found=False, post_action=lambda: self.sleep(0.2)):
+        if result := self.wait_until(check, time_out=battle_time, settle_time=0,
+                                     raise_if_not_found=False, post_action=lambda: self.sleep(0.2)):
             self._bump('win' if result == 1 else 'lose')
             return result
         self.log_warning("战斗结束超时")
@@ -253,14 +250,15 @@ class DuelTask(BaseBattleTask):
             if target_idx == 0 and self.AttackNumber > 0 and self.count > self.AttackNumber:
                 break
             for _ in range(3):
-                if self.wait_ocr(match=re.compile("斗技"),
-                                        time_out=3,
-                                        box=self.box_of_screen(0, 0, 0.2, 0.2),
-                                        raise_if_not_found=False, ):
+                if self.wait_ocr(match="斗技", box=self.box_of_screen(0, 0, 0.2, 0.2),
+                                 time_out=3, raise_if_not_found=False):
                     self.log_info("进入战斗准备页面")
                     break
-                else:
-                    self.click_rect_random((0.44, 0.17, 0.55, 0.27))
+                self.click_rect_random((0.44, 0.17, 0.55, 0.27))
+            else:
+                self.log_warning("未确认返回斗技大厅，结束匹配", screenshot=True)
+                self.Back_Home()
+                return False
             if target_idx != 0:
                 # 目标段位模式：完成清弹窗和段位读取后再判断是否达标
                 cur_idx = self._current_rank_idx()
@@ -283,10 +281,8 @@ class DuelTask(BaseBattleTask):
                 self.log_warning("没有检测到自动上阵")
             if not self._wait_confirm_then_battle():
                 self.log_warning("没有检测到自动战斗")
-            self.log_info("进入绿标")
-            self.sleep(0.3)
-            if self.GreenNum != 0:
-                self.click_rect_random(self.green_rects[self.GreenNum])
+            elif target_slot := self.GreenNum:
+                self.click_rect_random(self.green_rects[target_slot])
             res = self._duel_find_finish(self.BattleTime)
             if res == 2:
                 # 正常战败：记录后继续下一场
