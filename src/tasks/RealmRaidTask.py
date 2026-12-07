@@ -404,23 +404,12 @@ class RealmRaidTask(BaseBattleTask):
 
     def _wait_raid_entry(self):
         """进攻后等待战斗或结算。准备鼓稳定亮起时点鼓，并记录下一场前需要补锁。"""
-        check_drum = self.new_ready_drum_check()
-        clicks = 0
-
         def observe():
-            nonlocal clicks
-            if (self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX))
-                    or any(self.find_one(name, threshold=0.9, box=self.B(name))
-                           for name in ('Battle_Success', 'Battle_Failure'))):
+            if self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX)):
                 return 'settled'
-            if self.ocr(match=re.compile('^(?:自动|手动)$'), box=self.box_of_screen(0.015, 0.86, 0.085, 0.98)):
-                return 'battle'
-            if clicks < 3 and (button := check_drum()):
-                self.click_box(button, after_sleep=0.5)
-                clicks += 1
+            return self.battle_entry_state()
 
-        state = self.wait_until(observe, time_out=8, settle_time=0, post_action=lambda: self.sleep(0.2))
-        return state, bool(clicks)
+        return self.wait_battle_start(observe)
 
     def _raid_retreat_once(self, x, y):
         """进入指定卡片后立即退战（点卡 → 进攻 → 战斗返回 → 确定 → 失败结算），不消耗突破券。
@@ -824,11 +813,8 @@ class RealmRaidTask(BaseBattleTask):
         entry, state.relock_once = self._wait_raid_entry()
         if entry != 'battle':
             return 'entered'  # 进攻已点，由结算流程核对结果。
-        if not state.team_ready:
-            state.team_ready = True
-            self.change_auto()
-        else:
-            self.click_green()
+        self.apply_battle_controls(first_battle=not state.team_ready)
+        state.team_ready = True
         return 'entered'
 
     def _handle_unattackable_target(self, state, target):
@@ -1210,11 +1196,8 @@ class RealmRaidTask(BaseBattleTask):
 
             entry, relock = self._wait_raid_entry()
             if entry == 'battle':
-                if auto_checked:
-                    self.click_green()
-                else:
-                    self.change_auto()
-                    auto_checked = True
+                self.apply_battle_controls(first_battle=not auto_checked)
+                auto_checked = True
             res = self.Find_finish(self.BattleTime)
             if res == 1:
                 self.log_info(f"第{target}个 挑战成功，继续")

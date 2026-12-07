@@ -49,7 +49,6 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
     ALONE_INITIAL_LOCK = False
     EXIT_CONFIRM_BOX = (0.32, 0.52, 0.68, 0.67)
     LEADER_EXIT_HOME_AND_BACK = False
-    MEMBER_FIRST_ROUND_GREEN = False
     MEMBER_FAIL_BACK_HOME = True
     MEMBER_CONFIRM_TIMEOUT = 30
 
@@ -116,14 +115,6 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
         self.wait_click_ocr(match=re.compile("创建|队伍"), box=self.box_of_screen(0.75, 0.8, 0.93, 0.94),
                             time_out=6, raise_if_not_found=False)
 
-    def _prepare_and_start_battle(self):
-        """八岐大蛇不做准备页扫描，第二场起重新上锁后直接点开战。"""
-        if self.count >= 2:
-            # 第二场起重新上锁，否则停在准备界面等人工开战
-            self._lock_team()
-        self.click_relative(0.95, 0.90, after_sleep=0.5)
-        self.log_info("进入battle")
-
     def _leader_first_settle_extra(self):
         """队长模式首场结算后先处理「发现宝藏」弹窗。"""
         if self.wait_ocr(match=re.compile('发现宝藏'), time_out=1, box=self.box_of_screen(0.36, 0.18, 0.65, 0.33)):
@@ -136,32 +127,30 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
             self.click_relative(0.1, 0.1, after_sleep=0.5)
 
     def _alone_round(self):
-        """单人模式单场：点挑战 → Treasure 双识别等战斗结束。"""
-        if self.ocr_and_click(['挑战'], box=self.box_of_screen(0.87, 0.79, 0.98, 0.90)):
-            self.log_info('点击挑战')
-        result = self.Treasure()  # 每场都等待战斗结束
+        """从选层页挑战，领取宝藏或关闭本场结算。"""
+        if not self.ocr_and_click(['挑战'], box=self.box_of_screen(0.87, 0.79, 0.98, 0.90)):
+            self.log_warning('选层页未找到「挑战」')
+            return False
+
+        def entered():
+            return self._solo_result() or ('battle' if self.battle_controls_visible() else None)
+
+        result = self.prepare_battle(first_battle=self.count == 1, observe=entered)
+        if not result or result == 'battle':
+            result = self.wait_until(self._solo_result, time_out=self.BattleTime + 15, settle_time=0,
+                                     raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
         if result == 'treasure':
             self.click_relative(0.1, 0.1, after_sleep=0.5)
             self.log_info("战斗结算：发现宝藏")
             return True
-        if result == 'finish':
-            self.wait_click_feature('Battle_Finish', threshold=0.7,
-                                    box=self.B('Battle_Finish'),
-                                    raise_if_not_found=False, time_out=5,
-                                    after_sleep=1)
+        if result == 'settled':
+            return self._wait_battle_result()
+        if result:
+            self.click_box(result, after_sleep=1)
             return True
-        if res := self.wait_feature('Battle_Finish', threshold=0.7,
-                                    box=self.B('Battle_Finish'),
-                                    raise_if_not_found=False, time_out=5):
-            self.sleep(1)
-            self.click(res, after_sleep=1)
-        else:
-            # Treasure/Battle_Finish 双线都未确认到战斗结束：按失败收队（队长/队员路径同口径），
-            # 绝不计为完成——否则循环会拿「未结束的战场」继续点下一场
-            self.log_warning("单人战斗：未确认到战斗结束（Treasure/Battle_Finish 双线超时）")
-            self.snapshot('御魂单人-战斗结束未确认')
-            return False
-        return True
+        self.log_warning('等待御魂战斗结算超时')
+        self.snapshot('御魂单人-战斗结束未确认')
+        return False
 
     def _alone_exit(self):
         """单人模式结束：Home_Button → 回主页。"""
@@ -213,26 +202,18 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
         self.log_warning(f"找不到{zone}", screenshot=True)
         return False
 
-    def Treasure(self):
-        """首场优先识别结算，后续场次优先识别宝藏。"""
-        first_round = self.count == 1
-        finish_box = self.B('Battle_Finish')
-        treasure_box = self.box_of_screen(0.36, 0.18, 0.65, 0.33)
-
+    def _solo_result(self):
+        """首场先找结算按钮，续场先找宝藏。通用胜负画面交给结算流程。"""
         def finished():
-            return self.find_one('Battle_Finish', threshold=0.7, box=finish_box)
+            return self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish'))
 
-        def check_battle_end():
-            if first_round and finished():
-                return 'finish'
-            if self.ocr(match=re.compile('发现宝藏'), box=treasure_box):
-                return 'treasure'
-            if not first_round and finished():
-                return 'finish'
-            return None
-
-        return self.wait_until(check_battle_end, time_out=self.BattleTime + 15,
-                               raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
+        if self.count == 1 and (button := finished()):
+            return button
+        if self.ocr(match=re.compile('发现宝藏'), box=self.box_of_screen(0.36, 0.18, 0.65, 0.33)):
+            return 'treasure'
+        if self.count != 1 and (button := finished()):
+            return button
+        return 'settled' if self.battle_result_visible() else None
 
     # ---------- 队长大厅建队 / 自动匹配身份分流 ----------
 
@@ -284,18 +265,30 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
         return super().leader_battle()
 
     def _wait_matched_room_start(self):
-        """等待协战房间出现并离开。离开后可能开战，也可能已解散。"""
-        if not self.wait_until(self._still_in_room,
-                               time_out=self.MATCH_ROOM_ENTER_TIMEOUT, settle_time=0,
-                               raise_if_not_found=False, post_action=lambda: self.sleep(0.5)):
+        """确认匹配后的落点。房主开打后处理亮鼓，散房则返回重新匹配。"""
+        def disbanded(_clicked=False):
+            return 'rejoin' if self._recover_disbanded_room() else None
+
+        def room_or_battle():
+            if self._still_in_room():
+                return 'room'
+            return self._match_fight_page() or disbanded()
+
+        state = self.wait_until(room_or_battle, time_out=self.MATCH_ROOM_ENTER_TIMEOUT, settle_time=0,
+                                raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
+        if not state:
             self.snapshot('智能匹配后未进入房间')
             return False
-        if not self.wait_until(lambda: not self._still_in_room(),
-                               time_out=self.MATCH_ROOM_AUTO_START_TIMEOUT, settle_time=0.6,
-                               raise_if_not_found=False, post_action=lambda: self.sleep(0.5)):
-            self.snapshot('匹配房间等房主开打超时')
-            return False
-        return True
+        if state == 'room':
+            if not self.wait_until(lambda: not self._still_in_room(),
+                                   time_out=self.MATCH_ROOM_AUTO_START_TIMEOUT, settle_time=0.6,
+                                   raise_if_not_found=False, post_action=lambda: self.sleep(0.5)):
+                self.snapshot('匹配房间等房主开打超时')
+                return False
+        elif state != 'prep':
+            return state
+        state, _ = self.wait_battle_start(self._match_battle_state, timeout=self.BattleTime, on_unknown=disbanded)
+        return state
 
     def _matched_member_loop(self):
         """跟随匹配队伍连战。开战前散房或房主超时时重新匹配，成功结算后累计场次。"""
@@ -304,12 +297,12 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
             if self._stamina_recent():
                 self._stamina_quit("御魂匹配跟随")
                 break
-            if not self._still_in_room() and not self._rejoin_matched_room():
-                return False
-            left_room = self._wait_matched_room_start()
-            if self._recover_disbanded_room():
+            state = self._wait_matched_room_start()
+            if state == 'rejoin':
+                if not self._rejoin_matched_room():
+                    return False
                 continue
-            if not left_room:
+            if not state:
                 if self._still_in_room():
                     # 房主未开打（标题仍在=未开战，含约 5 分钟自动开始超时）：
                     # 退房重新匹配，不按失败收场
@@ -318,11 +311,8 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
                     self.Back_Home()
                     continue
                 return False
-            if self.count == 1:
-                self.log_info("跟随房主开战，检查自动战斗")
-                self.change_auto()
-            else:
-                self.click_green()
+            if state != 'settled':
+                self.apply_battle_controls(first_battle=self.count == 1)
             if not self._wait_battle_result():
                 return False
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")

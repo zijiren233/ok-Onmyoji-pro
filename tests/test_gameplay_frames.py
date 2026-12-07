@@ -16,6 +16,7 @@ if OK_AVAILABLE:
     from src.tasks.NianBeastTask import NianBeastTask
     from src.tasks.SekijiTask import SekijiTask
     from src.tasks.SoulZonesTask import SoulZonesTask
+    from src.tasks.TrueOrochiTask import TrueOrochiTask
     from src.tasks.feature_mask import apply_feature_masks
 
 
@@ -56,6 +57,110 @@ class GameplayFrameTest(VisionFrameTest):
         for number in ('061', '124', '125'):
             self.assert_ocr(goryou, number, '挑战', (0.79, 0.75, 0.93, 0.98))
 
+    def test_soul_matched_landing_before_and_after_room_exit(self):
+        for initial, landing in (('234', '234'), ('55', '234'), ('76', '76'), ('66', '66'),
+                                 ('55', '67'), ('55', '194'), ('194', '194')):
+            with self.subTest(initial=initial, landing=landing):
+                task = self.task(SoulZonesTask)
+                self.set_frame(initial)
+                task.config['AttackNumber'] = 1
+                task._time_up = task._stamina_recent = lambda: False
+                task.change_auto = Mock()
+                task.Back_Home = Mock()
+                task._wait_battle_result = Mock(return_value=True)
+                task._rejoin_matched_room = Mock(side_effect=AssertionError('仍在本场内'))
+                task.click_box = Mock(side_effect=lambda *a, **kw: self.set_frame('76'))
+                clicks = []
+
+                def replay(check, **kw):
+                    if kw['time_out'] == task.MATCH_ROOM_AUTO_START_TIMEOUT:
+                        self.set_frame(landing)
+                    for tick in range(1, 5):
+                        self.executor.frame = self.executor.frame.copy()
+                        state = check()
+                        if task.click_box.called and not clicks:
+                            clicks.append(tick)
+                        if state:
+                            return state
+                    return None
+
+                task.wait_until = replay
+                self.assertTrue(task._matched_member_loop())
+                self.assertEqual(clicks, [3] if landing == '234' else [])
+                self.assertEqual(task.change_auto.call_count, int(landing in ('234', '76')))
+                task._wait_battle_result.assert_called_once()
+
+    def test_team_rounds_prepare_each_challenge_and_handle_controls_once(self):
+        for cls, role in ((AwakeTask, '队长'), (AwakeTask, '单人'), (SoulZonesTask, '队长'),
+                          (TrueOrochiTask, '队长'), (TrueOrochiTask, '单人'), (SekijiTask, '队长')):
+            with self.subTest(task=cls.__name__, role=role):
+                task = self.task(cls)
+                task.config.update(UserStatus=role, AttackNumber=2)
+                room = '25c' if cls is AwakeTask and role == '单人' else '55'
+                self.set_frame(room)
+                task._time_up = task._stamina_recent = lambda: False
+                task._lock_team = task._leader_first_settle_extra = task._alone_first_settle = Mock()
+                task.Back_Home = task.in_home_and_back = task._exit_with_back_confirm = Mock()
+                task.leader_page = task._alone_exit = Mock(return_value=True)
+                task.change_auto = Mock()
+                task.click_green = Mock()
+                taps = []
+
+                def enter(name=None, *, match=None, box, **kw):
+                    if name == 'Challenge_Featrue':
+                        self.assertTrue(task.find_one(name, threshold=0.7, box=box))
+                    elif match and match.pattern == '挑战':
+                        self.assertTrue(task.ocr(match=match, box=box))
+                    else:
+                        return False
+                    self.set_frame('234')
+                    return True
+
+                def replay(check, **kw):
+                    for tick in range(1, 6):
+                        self.executor.frame = self.executor.frame.copy()
+                        before = task.click_box.call_count
+                        state = check()
+                        if task.click_box.call_count != before:
+                            taps.append((task.count, tick))
+                        if state:
+                            return state
+                    return None
+
+                def finish(_timeout):
+                    self.assertEqual(task.battle_entry_state(), 'battle')
+                    self.set_frame(room)
+                    return 1
+
+                task.wait_click_feature = task.wait_click_ocr = enter
+                task.wait_until = replay
+                task.click_box = Mock(side_effect=lambda *a, **kw: self.set_frame('76'))
+                task.Find_finish = Mock(side_effect=finish)
+                run = task.Alone_battle if role == '单人' else task.leader_battle
+                self.assertTrue(run())
+                self.assertEqual(taps, [(1, 3), (2, 3)])
+                task.change_auto.assert_called_once()
+                task.click_green.assert_called_once()
+                self.assertEqual(task.Find_finish.call_count, 2)
+
+    def test_invited_member_handles_next_battle_settlement_or_disband(self):
+        for next_frame in ('76', '66', '175'):
+            with self.subTest(next_frame=next_frame):
+                self.set_frame('76')
+                task = self.task(SoulZonesTask)
+                task.config.update(UserStatus='队员', AttackNumber=2)
+                task._time_up = task._stamina_recent = lambda: False
+                task.Back_Home = task._lock_team = task._member_first_settle_extra = Mock()
+                task.wait_click_feature = Mock(return_value=False)
+                task.wait_until = lambda check, **kw: check()
+                task.Find_finish = Mock(side_effect=lambda _: self.set_frame(next_frame) or 1)
+                task.change_auto = Mock()
+                task.click_green = Mock()
+                self.assertTrue(task.Member_battle())
+                task.change_auto.assert_called_once()
+                self.assertEqual(task.click_green.call_count, int(next_frame == '76'))
+                self.assertEqual(task.Find_finish.call_count, 1 if next_frame == '175' else 2)
+
     def test_room_hub_home_and_battle_are_distinguishable(self):
         task = self.task(SekijiTask)
         task.Back_Home = Mock()
@@ -86,14 +191,13 @@ class GameplayFrameTest(VisionFrameTest):
                                  number not in ('114', '234'))
 
         task.sleep = Mock()
-        task.wait_feature = lambda name, box, threshold, **kw: task.find_one(name, threshold=threshold, box=box)
         self.set_frame('234')
         drum_face = (0.89, 0.79, 0.95, 0.85)
         self.assert_ocr(task, '234', '准备', drum_face)
         task.config['AttackNumber'] = 1
 
         def replay_wait(condition, **kw):
-            for _ in range(3):
+            for _ in range(4):
                 self.executor.frame = self.executor.frame.copy()
                 if result := condition():
                     return result
@@ -119,6 +223,7 @@ class GameplayFrameTest(VisionFrameTest):
         task.click_box = click_drum
         task.click_rect_random = advance
         self.assertTrue(task.Member_battle())
+        task.change_auto.assert_not_called()
         self.assertEqual(clicks, ['准备', task.LEADER_SETTLE_RECT, task.LEADER_SETTLE_RECT])
         self.assertTrue(task._still_in_room())
 
@@ -132,6 +237,30 @@ class GameplayFrameTest(VisionFrameTest):
                 task.wait_until = lambda condition, **_: condition()
                 task.sleep = task.click_box = task.click_rect_random = Mock()
                 self.assertFalse(task._wait_and_click_settle())
+
+    def test_youkai_fast_defeat_closes_without_waiting_or_counting(self):
+        task = self.task(ExperienceYoukaiTask)
+        self.set_frame('65')
+        task.wait_until = lambda condition, **kw: condition()
+        task.wait_click_feature = Mock(return_value=True)
+        task.click_box = Mock()
+        task.change_auto = Mock()
+        task._time_up = task._stamina_recent = lambda: False
+        task.config['AttackNumber'] = 1
+        self.assertFalse(task.Member_battle())
+        task.click_box.assert_called_once()
+        task.change_auto.assert_not_called()
+        self.assertEqual(task.count, 1)
+
+    def test_youkai_match_distinguishes_room_battle_result_and_disband(self):
+        task = self.task(ExperienceYoukaiTask)
+        task.wait_until = lambda check, **kw: check()
+        for number, expected in [('55', None), ('234', 'prep'), ('76', 'battle'),
+                                 ('235', 'settled'), ('236', 'settled'), ('65', 'settled'),
+                                 ('166', 'disbanded'), ('175', 'disbanded')]:
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual(task._wait_youkai_entry(336, matched=True), expected)
 
     def test_create_experience_room_from_selected_lobby(self):
         task = self.task(ExperienceYoukaiTask)

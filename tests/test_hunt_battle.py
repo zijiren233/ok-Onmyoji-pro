@@ -33,7 +33,7 @@ class HuntBattleTest(unittest.TestCase):
         self.task.info_set = Mock()
         self.task.click_rect_random = Mock()
         self.task.click_box = Mock()
-        self.task.prep_enter_battle = Mock(return_value=True)
+        self.task.battle_controls_visible = Mock(return_value=False)
         self.task.change_auto = Mock()
         self.task.switch_team_by_page_preset = Mock(return_value=True)
         self.task.Back_Home = Mock()
@@ -62,6 +62,8 @@ class HuntBattleTest(unittest.TestCase):
             texts = []
             if box == task.RESULT_BOX and frame.result is not None:
                 texts = ["本次伤害", str(frame.result)]
+            elif box == (0.041, 0.107, 0.135, 0.158) and frame.live is not None:
+                texts = ["当前成绩"]
             elif box == task.DETAIL_CHALLENGE_BOX and frame.done:
                 texts = ["已挑战"]
             elif box == task.TITLE_BOX and frame.hunt_detail:
@@ -114,8 +116,14 @@ class HuntBattleTest(unittest.TestCase):
         self.task.config["BattleTime"] = 210
         self.assertTrue(self.play([Frame(100_000), Frame(100_001), Frame(result=100_002)]))
         self.assertEqual(self.retreat_frames, [])
-        self.assertGreaterEqual(self.timeouts[0], 270)
+        self.assertGreaterEqual(self.timeouts[-1], 270)
         self.task.info_set.assert_called_once_with("本次伤害", "100,002")
+
+    def test_immediate_result_skips_auto(self):
+        self.assertTrue(self.play([Frame(result=12)]))
+        self.task.change_auto.assert_not_called()
+        self.assertEqual(self.pressed, ["挑战", "本次伤害"])
+        self.task.info_set.assert_called_once_with("本次伤害", "12")
 
     def test_natural_result_precedes_live_score_from_same_frame(self):
         self.task.config["Score Mode"] = "摸一下"
@@ -196,6 +204,37 @@ class HuntBattleTest(unittest.TestCase):
 
 
 class HuntResultFrameTest(VisionFrameTest):
+    def test_ready_battle_and_fast_result(self):
+        from src.tasks.HuntTask import HuntTask
+
+        for frames, state, clicks in ((('75', '75', '75', '76'), 'battle', [2]),
+                                      (('75', '77'), 'settled', []), (('76',), 'battle', [])):
+            with self.subTest(frames=frames):
+                task = self.task(HuntTask)
+                pressed = []
+
+                def poll(condition, **_):
+                    for index, frame in enumerate(frames):
+                        self.set_frame(frame)
+                        self.executor.frame = self.executor.frame.copy()
+                        task.click_box = lambda *a, **kw: pressed.append(index)
+                        if result := condition():
+                            return result
+
+                task.wait_until = poll
+                self.assertEqual(task.wait_battle_start(task._hunt_entry_state), (state, bool(clicks)))
+                self.assertEqual(pressed, clicks)
+
+    def test_hunt_score_identifies_battle_when_controls_are_hidden(self):
+        from src.tasks.HuntTask import HuntTask
+
+        task = self.task(HuntTask)
+        task.battle_controls_visible = Mock(return_value=False)
+        for frame, state in (('75', None), ('76', 'battle'), ('77', 'settled')):
+            with self.subTest(frame=frame):
+                self.set_frame(frame)
+                self.assertEqual(task._hunt_entry_state(), state)
+
     def test_retreat_confirmation_only_accepts_combat_exit(self):
         from src.tasks.HuntTask import HuntTask
 

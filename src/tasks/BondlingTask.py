@@ -87,7 +87,6 @@ class BondlingTask(BaseBattleTask):
     SEARCH_BTN_BOX = (0.86, 0.76, 0.99, 0.96)  # 探查按钮（右下）
     FIRE_BOX = (0.85, 0.74, 1.0, 0.97)         # 结契「挑战」按钮（右下）
     LOCK_BOX = (0.52, 0.88, 0.70, 0.98)        # 结契页(x≈0.565)与探查首页(x≈0.655)底栏「阵容」锁
-    BATTLE_MODE_BOX = (0.015, 0.86, 0.085, 0.98)  # 战斗内左下的「自动/手动」
     # 顶部盘子计数与 + 购买按钮
     PLATE_BOXES = {
         "低级盘子": (0.40, 0.01, 0.51, 0.08),
@@ -422,43 +421,29 @@ class BondlingTask(BaseBattleTask):
 
     def _wait_battle_entry(self, after_preset=False, capture=False):
         """区分战斗、快速结算和准备页。应用探查预设后也可能仍在首页。"""
-        check_drum = self.new_ready_drum_check()
-
         def state():
             if self._stamina_recent():
                 return 'stopped'
-            if self.ocr(match=re.compile('^(自动|手动)$'), box=self.box_of_screen(*self.BATTLE_MODE_BOX)):
-                return 'battle'
-            if self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success')) or self.find_one(
-                    'Battle_Failure', threshold=0.9, box=self.B('Battle_Failure')):
-                return 'result'
+            return self.battle_entry_state()
+
+        def other_page(clicked_ready):
             if capture and (self.find_one('Bondling_ManualPlate', threshold=0.82,
                                           box=self.box_of_screen(*self.MANUAL_PLATE_BOX)) or self.ocr(
                     match=[self.CAP_WIN_TITLE, re.compile(r'^(?:放弃结契|再次结契|升至(?:10|20)级解锁)$')],
                     box=self.box_of_screen(*self.CAP_RESULT_BOX))):
                 return 'result'
-            if after_preset and self._stone_screen() == 'search':
+            if after_preset and not clicked_ready and self._stone_screen() == 'search':
                 return 'search'
-            return check_drum()
 
-        for attempt in range(4):
-            screen = self.wait_until(state, time_out=8, settle_time=0,
-                                     post_action=lambda: self.sleep(0.22))
-            if isinstance(screen, str):
-                return screen
-            if screen is None or attempt == 3:
-                break
-            self.click_box(screen, after_sleep=0.5)
-            after_preset = False
+        screen, _ = self.wait_battle_start(state, on_unknown=other_page if capture or after_preset else None)
+        if screen:
+            return 'result' if screen == 'settled' else screen
         self.log_warning("未能确认契灵挑战已开始，停止任务", screenshot=True)
         return 'error'
 
     def _battle_controls(self, screen):
         if screen == 'battle':
-            if self.trigger_count == 1:
-                self.change_auto()
-            else:
-                self.click_green()
+            self.apply_battle_controls(first_battle=self.trigger_count == 1)
 
     def _run_search(self, *, refill=False):
         """只刷探查时持续开战。结契补球时每打一场就重新检查目标槽位。"""

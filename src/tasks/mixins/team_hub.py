@@ -2,7 +2,7 @@
 
 大厅左列展开二级菜单时，可能需要先收起菜单才能选中其他目标或滚动。
 创建御魂、觉醒队伍时在弹窗复核目标和权限，避免使用弹窗的默认副本。
-自动匹配点击后会回庭院排队，以协战房间标题确认入场。
+自动匹配后可能先回庭院排队，也可能直接进入准备、战斗或结算。
 """
 import re
 import time
@@ -179,25 +179,35 @@ class TeamHubNavigator:
         self.log_info('已进入协战房间')
         return True
 
-    def auto_match(self, item, sub_item=None, wait=None, on_selected=None):
-        """智能匹配：大厅选目标 → 点底行「自动匹配/智能匹配」→ 回主页等匹配横幅
-        点匹配 → 轮询进房（「协战队伍」标题）→ 进房返回 True；
-        等待超时（wait 秒，默认 AUTO_MATCH_TIMEOUT=120）点横幅 X 取消并返回 False。
-        匹配成功进房后的后续（邀请/开打）由调用方接手。
+    def _match_battle_state(self):
+        if state := self.battle_entry_state():
+            return state
+        return 'settled' if self._dungeon_reward_visible() else None
 
-        - 匹配按钮双文案（186/187/188/189「自动匹配」、166 御魂「智能匹配」）一个
-          正则覆盖；底行无匹配按钮时（如 155「全部」态）点击失败留证返回 False；
-        - on_selected：目标选中后、点匹配按钮前的可选钩子（如石距的大厅「自动轮换」
-          开关按钮只在选中石距的大厅页出现；YoukaiCardMixin 的 `_hub_badge_veto`
-          角标否决也走这里）。钩子置位 `_attempts_exhausted`（今日已打完）时
-          匹配在此中止返回 False，由调用方循环消费标记按完成收工（幂等定版）；
-        - 横幅出现前先查房间（秒匹配进房的竞态）；横幅消失给 BANNER_GONE_GRACE 秒
-          进房动画宽限，宽限内无房间信号按匹配异常中断留证返回 False，不空等超时；
-        - 超时取消：点 X → 容错确认弹窗 → 复核横幅消失，失败补点一次
-          仍留证（横幅残留会污染后续流程，必须如实报告）。
-        NEEDS LIVE：石距/年兽横幅版式（已实证经验妖怪，判据复用排队文案框）；
-        X 取消的确认弹窗（同版式容错）。
-        """
+    def _match_fight_page(self):
+        """房主可能已经开战。只识别当前页，点鼓和结算交给单场流程。"""
+        if state := self._match_battle_state():
+            return state
+        return 'prep' if self.ready_drum_button() else None
+
+    def _wait_matched_landing(self):
+        """结算后等待转场，确认回到大厅或庭院再匹配下一队。"""
+        def landing():
+            if self._still_in_room():
+                return 'room'
+            if state := self._match_fight_page():
+                return state
+            if self._hub_page_visible() or self._find_home_features():
+                return 'rejoin'
+
+        page = self.wait_until(landing, time_out=self.BANNER_GONE_GRACE, settle_time=0,
+                               raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
+        if not page:
+            self.log_warning('结算后未识别到房间、下场战斗、组队大厅或庭院', screenshot=True)
+        return page
+
+    def auto_match(self, item, sub_item=None, wait=None, on_selected=None):
+        """在大厅匹配目标。确认已进房或开战后返回，排队超时则取消。"""
         if wait is None:
             wait = self.AUTO_MATCH_TIMEOUT
         if not self.open_hub():
@@ -219,56 +229,34 @@ class TeamHubNavigator:
             return False
         self.log_info(f'已点击「自动匹配」，等待匹配横幅（上限 {wait:g} 秒）')
 
-        def _room():
-            return bool(self.ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
-                                 box=self.box_of_screen(*self.ROOM_TITLE_BOX)))
-
-        def _banner():
-            return bool(self.ocr(match=re.compile(self.MATCH_BANNER_PATTERN),
-                                 box=self.box_of_screen(*self.MATCH_BANNER_BOX)))
-
-        # 横幅出现窗口：先查房间（秒匹配竞态）与「今日已打完」toast（角标识别失败
-        # 时的兜底，YoukaiCardMixin._attempts_toast_veto；御魂等未混入任务无此方法
-        # 自动跳过），横幅一直不出现按异常留证失败
-        _toast_veto = getattr(self, '_attempts_toast_veto', None)
-        appear_deadline = time.time() + self.BANNER_APPEAR_WAIT
+        banner_box = self.box_of_screen(*self.MATCH_BANNER_BOX)
+        banner_pattern = re.compile(self.MATCH_BANNER_PATTERN)
+        toast_veto = getattr(self, '_attempts_toast_veto', None)
+        landing_deadline = time.monotonic() + self.BANNER_APPEAR_WAIT
+        queue_deadline = None
         while True:
-            if _room():
-                self.log_info('匹配成功（未等横幅直接进房）')
-                return True
-            if _banner():
-                break
-            if _toast_veto is not None and _toast_veto():
-                self.log_info('入场检查否决匹配（toast：今日次数已用完）')
+            banner = bool(self.ocr(match=banner_pattern, box=banner_box))
+            if toast_veto and toast_veto():
                 return False
-            if time.time() >= appear_deadline:
-                self.snapshot(f'自动匹配-横幅未出现{item}{sub_item or ""}')
-                self.log_warning('点击匹配后未见匹配横幅（页面可能异常）')
-                # 横幅在才点 X 取消，不在不盲点（页面位置未知）
-                return self._cancel_match() if _banner() else False
-            self.sleep(0.5)
-
-        # 主等待：房间信号=成功；横幅消失=给进房动画宽限；toast 兜底；到点取消
-        deadline = time.time() + wait
-        grace_at = None
-        while True:
-            if _room():
-                self.log_info('匹配成功进入协战房间')
-                return True
-            if _banner():
-                grace_at = None
-            elif grace_at is None:
-                grace_at = time.time() + self.BANNER_GONE_GRACE
-            elif time.time() >= grace_at:
-                self.snapshot(f'自动匹配-横幅消失且未进房{item}{sub_item or ""}')
-                self.log_warning('匹配横幅消失且未进入房间（匹配可能被服务端中断）')
-                return False
-            if _toast_veto is not None and _toast_veto():
-                self.log_info('入场检查否决匹配（toast：今日次数已用完）')
-                return False
-            if time.time() >= deadline:
-                self.log_warning(f'匹配等待 {wait:g} 秒超时，取消匹配')
-                return self._cancel_match()
+            now = time.monotonic()
+            if banner and queue_deadline is None:
+                queue_deadline = now + wait
+            if banner and now < queue_deadline:
+                landing_deadline = None
+            else:
+                if self._still_in_room() or self._match_fight_page():
+                    self.log_info('已匹配到队伍')
+                    return True
+                if banner and self.ocr(match=banner_pattern, box=banner_box):
+                    self.log_warning(f'匹配等待 {wait:g} 秒超时，取消匹配')
+                    return self._cancel_match()
+                if landing_deadline is None:
+                    landing_deadline = now + self.BANNER_GONE_GRACE
+                elif now >= landing_deadline:
+                    reason = '横幅未出现' if queue_deadline is None else '横幅消失且未进房'
+                    self.snapshot(f'自动匹配-{reason}{item}{sub_item or ""}')
+                    self.log_warning('未确认匹配已进入房间、准备页、战斗或结算')
+                    return False
             self.sleep(0.5)
 
     def _cancel_match(self):

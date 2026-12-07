@@ -4,7 +4,7 @@ from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 
 
 class TrueOrochiTask(BaseTeamDungeonTask):
-    """真八岐大蛇的副本入口、协战房间和首场准备流程。"""
+    """真八岐大蛇的副本入口、协战房间和逐场准备流程。"""
 
     COUNT_DRIVEN = False  # 只按挑战场数结束，不提供任务总时限。
     SUMMARY_TITLE = "真蛇小结"
@@ -19,6 +19,7 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     TEAM_WAIT_TIMEOUT = 60    # 每个好友位置的等待秒数
     MEMBER_READY_WAIT = 300   # 队员等队长开战
     LEADER_READY_WAIT = 10    # 队长或单人点击房间挑战后等准备页
+    AUTO_READY_FEATURE = 'Trueorochi_Auto_Ready'
 
     README = """## 真八岐大蛇
 一场包含十层挑战。默认完成 1 场，单场最多等待 30 分钟。战斗失败或结算超时会结束任务。
@@ -46,8 +47,8 @@ class TrueOrochiTask(BaseTeamDungeonTask):
                 ("step", "创建仅限邀请的房间，点击房间「挑战」"),
             ]),
         ]),
-        ("step", "首场处理「准备」和「自动准备」，确认自动战斗"),
         ("loop", "按设置的场数挑战", [
+            ("step", "准备鼓持续亮起时点准备，出现「自动准备」时开启。首场开战后确认自动战斗"),
             ("step", "等待最终结算，成功后记录场次"),
         ]),
         ("end", "完成目标场次后返回庭院"),
@@ -90,7 +91,7 @@ class TrueOrochiTask(BaseTeamDungeonTask):
             6: (0.73, 0.50, 0.77, 0.58),
             7: (0.46, 0.80, 0.50, 0.88),   # 7 = 阴阳师
         }
-        # 房间挑战、准备操作或可见战斗界面均可触发结算等待。
+        # 每场确认开战或已结算后才等待十层挑战结果。
         self._round_entered = False
 
     # ---------- 副本导航 ----------
@@ -147,19 +148,14 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     # ---------- 开战链（挑战 → 准备 → 自动准备） ----------
 
     def _lock_team(self, lock: bool = True):
-        """保留游戏内的阵容锁设置，首场同时识别准备页和直接开战。"""
-
-    def _true_orochi_ready_up(self, wait):
-        """处理首场准备页，或确认游戏已直接进入战斗。"""
-        return self._battle_ready_up(wait, self.READY_BOX, self.AUTO_READY_BOX)
+        """保留游戏内的阵容锁设置。"""
 
     def _click_room_challenge(self):
-        """点击房间内的「挑战」，允许本轮等待结算。"""
+        """从协战房间发起本场挑战。"""
         if self.wait_click_feature('Challenge_Featrue', threshold=0.7,
                                    box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
                                    raise_if_not_found=False, time_out=6, after_sleep=1):
             self.log_info("点击挑战")
-            self._round_entered = True
             return True
         self.log_warning("协战房间找不到「挑战」按钮")
         return False
@@ -171,19 +167,8 @@ class TrueOrochiTask(BaseTeamDungeonTask):
             return
         self.log_info("进入battle")
 
-    def _first_round_switch(self):
-        """队员首场等待队长开战。准备完成后确认自动战斗。"""
-        self.log_info("进入检测1")
-        wait = self.MEMBER_READY_WAIT if self.config["UserStatus"] == "队员" else self.LEADER_READY_WAIT
-        if self._true_orochi_ready_up(wait):
-            self._round_entered = True
-        self.log_info("检测是否为自动")
-        # 等其他玩家就绪的间隙战斗界面可能还没亮，自动检测未确认时补一次
-        if not self.change_auto():
-            self.change_auto()
-
     def _wait_battle_result(self):
-        """本轮已点击挑战、已准备或已进战时才等待结算。"""
+        """本轮已确认战斗或结算界面时才等待最终结果。"""
         if not self._round_entered:
             self.log_warning("真蛇战斗未开启（未点到挑战/准备），本轮按失败处理")
             return False

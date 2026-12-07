@@ -357,6 +357,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         if not confirmed:
             self.log_warning("补点后 Boss 入口仍未消失，快速失败重试", screenshot=True)
             return False
+        self.prepare_battle(first_battle=self.count == 1)
         res = self.Find_finish(self.BattleTime)
         if res == 2:
             self.log_warning("战斗失败！！")
@@ -420,9 +421,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 return
             self._entry_fail_streak = 0
             self.log_info("进入战斗")
-            if self.count == 1:
-                self.log_info("检测是否为自动")
-                self.change_auto()
+            self.prepare_battle(first_battle=self.count == 1)
             self.Find_finish(self.BattleTime)
             self.log_info(
                 f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
@@ -830,7 +829,3 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             self.click_relative(0.2, 0.2, after_sleep=0.5)
             self.log_info("点击空白区关闭宝箱奖励页面")
         return True
-
-
-
-        

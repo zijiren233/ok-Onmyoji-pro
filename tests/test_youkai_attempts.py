@@ -280,7 +280,7 @@ class StaminaQuitBranchTest(unittest.TestCase):
         t._stamina_recent = lambda: t._round_entered
         t._exit_matched_room = lambda: True
 
-        def blocked():
+        def blocked(page):
             t._round_entered = True
             return False
 
@@ -481,12 +481,14 @@ class CancelMatchAndRotationTest(unittest.TestCase):
 
     def test_matched_loop_round_fail_room_gone_direct_false(self):
         """单场失败且房间已散：不经退房确认直接 False。"""
+        from unittest.mock import Mock
+
         t = _make_task(NianBeastTask, AttackNumber=1)
         t.trigger_count = 0
         t._lock_team = lambda: None
         t._stamina_recent = lambda: False
         t._still_in_room = lambda: False
-        t.new_ready_drum_check = lambda rect: lambda: None
+        t.new_ready_drum_check = lambda rect: Mock(return_value=None, button=None)
         homes = []
         t.in_home_and_back = lambda: homes.append('home') or True
         exits = []
@@ -500,7 +502,7 @@ class CancelMatchAndRotationTest(unittest.TestCase):
         t = _make_task(GoldYoukaiTask, UserStatus='自动匹配', AttackNumber=1)
         t.add_text(0.06, 0.93, '预设')           # 开打信号常驻
         t._hub_match_room = lambda: True
-        t.wait_click_ready_drum = lambda timeout: False
+        t.wait_battle_start = lambda observe, **kw: ('battle', False)
         t._wait_and_click_settle = lambda rect=None: False
         self.assertFalse(t._matched_battle_loop())
 
@@ -535,6 +537,48 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
         self.assertTrue(t._prep_page_preset_swap())
         self.assertEqual(calls, [])
 
+    def test_all_roles_count_direct_result_without_waiting_for_ready(self):
+        from unittest.mock import Mock
+
+        for role, method in [('队长', '_leader_battle_invite_loop'), ('单人', 'Alone_battle'),
+                             ('队员', 'Member_battle'), ('自动匹配', '_matched_battle_loop')]:
+            with self.subTest(role=role):
+                t = _make_task(GoldYoukaiTask, UserStatus=role, AttackNumber=1)
+                t.features.append((0.3, 0.2, 'Youkai_Success'))
+                t._hub_match_room = t._hub_room = t.Invitation = t.wait_click_feature = Mock(return_value=True)
+                t.wait_battle_start = Mock(side_effect=AssertionError('已结算'))
+                t._wait_and_click_settle = Mock(return_value=True)
+                self.assertTrue(getattr(t, method)())
+                t._wait_and_click_settle.assert_called_once()
+                self.assertEqual(t.count, 2)
+                self.assertEqual(t.change_auto_calls, 0)
+
+    def test_required_preset_skipped_by_auto_start_stops_task(self):
+        t = _make_task(GoldYoukaiTask, **{'Preset Enable': True, 'Team Name': '金币'})
+        t.add_text(0.05, 0.92, '手动')
+        self.assertFalse(t._start_youkai_battle(t._wait_youkai_entry(60)))
+        self.assertEqual(t.change_auto_calls, 0)
+
+    def test_bright_drum_after_all_retries_stops_before_settlement(self):
+        from unittest.mock import Mock
+
+        t = _make_task(GoldYoukaiTask)
+        drum = object()
+        t.new_ready_drum_check = lambda rect: Mock(return_value=drum, button=drum)
+        t.click_box = Mock()
+
+        def poll(condition, **kw):
+            self.assertEqual(kw['time_out'], t.BattleTime)
+            for _ in range(4):
+                if state := condition():
+                    return state
+            self.fail('准备鼓补点用尽时应直接结束等待')
+
+        t.wait_until = poll
+        self.assertFalse(t._start_youkai_battle('prep'))
+        self.assertEqual(t.click_box.call_count, 3)
+        self.assertEqual(t.change_auto_calls, 0)
+
     def test_gate_calls_swap_and_propagates_result(self):
         t = _make_task(GoldYoukaiTask)
         t.config["Preset Enable"] = True
@@ -558,7 +602,7 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
         t.prep_panel_swap = lambda *a, **k: order.append('swap') or True
         t._wait_and_click_settle = lambda rect=None: order.append('settle') or True
 
-        t.wait_click_ready_drum = lambda timeout: order.append('ready_click') or True
+        t.wait_battle_start = lambda observe, **kw: order.append('ready_click') or ('battle', True)
         t.change_auto = lambda: order.append('auto')
         self.assertTrue(t._matched_battle_loop())
         self.assertEqual(order, ['swap', 'ready_click', 'auto', 'settle'])

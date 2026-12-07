@@ -38,7 +38,7 @@ class SecretBattleSwapTest(unittest.TestCase):
         task = FakeSecret()
         task.config = {"Preset Enable": preset, "Team Name": team, "BattleTime": 300}
         task.frame = FakeFrame()
-        task.texts = [(0.38, 0.30, '未通关'), (0.5, 0.92, '自动')]
+        task.texts = [(0.38, 0.30, '未通关')]
         task.features = [(0.885, 0.965, 'Secret_Not_Lock')]   # 初始解锁态
         task.lock_clicks = []
         task.order = []
@@ -78,7 +78,7 @@ class SecretBattleSwapTest(unittest.TestCase):
                     task.texts.append((0.918, 0.815, '准备'))
                     task.texts.append((0.047, 0.947, '预设'))
                 else:
-                    task.texts.append((0.5, 0.92, '自动'))
+                    task.texts.append((0.05, 0.92, '自动'))
             elif key == (0.047, 0.95):   # 预设入口 → 面板打开（入口可能仍可见，状态以「出战」为判据）
                 task.texts = [t for t in task.texts if t[2] != '预设']
                 task.texts.append((0.332, 0.925, '出战'))
@@ -93,7 +93,7 @@ class SecretBattleSwapTest(unittest.TestCase):
                     task.texts.append((0.38, 0.30, '未通关'))
             elif key == '准备':   # 准备页 → 战斗开始
                 task.texts = [t for t in task.texts if t[2] != '准备']
-                task.texts.append((0.5, 0.92, '自动'))
+                task.texts.append((0.05, 0.92, '自动'))
             elif key == 'Secret_Not_Lock':   # 锁翻转
                 task.features = [(0.885, 0.965, 'Secret_Lock')]
             elif key == 'Secret_Lock':
@@ -137,6 +137,21 @@ class SecretBattleSwapTest(unittest.TestCase):
         self.assertFalse(res)
         self.assertEqual(task.battles, 0)
         self.assertEqual(task.order, [])
+
+    def test_locked_race_already_on_finish_skips_auto_and_ready(self):
+        task = self._task(team='', battles=1)
+        original = task.on_click
+
+        def finish_on_entry(kind, key):
+            original(kind, key)
+            if task.texts == [(0.05, 0.92, '自动')]:
+                task.texts.clear()
+                task.features.append((0.25, 0.30, 'Battle_Finish'))
+
+        task.on_click = finish_on_entry
+        self.assertTrue(task.secret_battle())
+        self.assertEqual(task.order, ['fight'])
+        self.assertNotIn(('box', '准备'), task.clicks)
 
     def test_ready_fail_back_on_layer_fails_task(self):
         """点准备未进战且已回落层表页（未通关在场）→ 探针判未进战，失败收尾。"""

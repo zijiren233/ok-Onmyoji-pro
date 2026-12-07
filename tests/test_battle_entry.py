@@ -74,15 +74,21 @@ class ChangeAutoVictoryTest(unittest.TestCase):
 
     def test_victory_during_window_skips_detection(self):
         """检测窗内战斗已打完（横幅在场）：立即 True，零点击零 OCR 依赖。"""
-        task = self._task(features=[(0.3, 0.3, 'Battle_Success')], texts=[])
-        self.assertTrue(task.change_auto())
-        self.assertEqual(task.clicks, [])
+        for banner in ('Battle_Success', 'Battle_Failure'):
+            with self.subTest(banner=banner):
+                task = self._task(features=[(0.3, 0.3, banner)], texts=[])
+                task.ocr = mock.Mock(side_effect=AssertionError('已结算'))
+                self.assertTrue(task.change_auto())
+                self.assertEqual(task.clicks, [])
 
     def test_auto_on_confirmed_without_click(self):
         """底栏读到「自动」：确认已自动，True，无点击。"""
-        task = self._task(features=[], texts=[(0.5, 0.92, '自动')])
+        task = self._task(features=[], texts=[(0.049, 0.919, '自动')])
+        task.sleep = mock.Mock(side_effect=AssertionError('已自动'))
+        task.ocr = mock.Mock(wraps=task.ocr)
         self.assertTrue(task.change_auto())
         self.assertEqual(task.clicks, [])
+        self.assertEqual(task.ocr.call_count, 1)
 
     def test_manual_mode_clicks_toggle(self):
         """底栏读到「手动」：点击切换（真实框架会再轮询确认，桩内单轮即返回）。"""
@@ -101,11 +107,50 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         task.wait_until = fake_wait_until
 
         def _on_click(kind, key):
-            task.texts = [(0.5, 0.92, '自动')]   # 点击生效 → 底栏翻转
+            task.texts = [(0.049, 0.919, '自动')]
 
+        task.green_rects = {1: (0.08, 0.71, 0.12, 0.79)}
+        task.config['Green Enable'] = 1
         task.on_click = _on_click
         self.assertTrue(task.change_auto())
-        self.assertIn(('click', '手动'), task.clicks)
+        self.assertEqual(task.clicks, [('click', '手动'), ('rel', (0.1, 0.75))])
+
+    def test_entry_control_is_consumed_once_only_on_its_recent_frame(self):
+        import numpy as np
+
+        for change in ('same', 'new_frame', 'expired'):
+            with self.subTest(change=change):
+                task = self._task(features=[], texts=[(0.049, 0.919, '自动')])
+                task.frame = np.zeros((2, 2, 3), dtype=np.uint8)
+                with mock.patch.object(base_battle_module.time, 'monotonic', return_value=1):
+                    self.assertEqual(task.battle_entry_state(), 'battle')
+                if change == 'new_frame':
+                    task.frame = task.frame.copy()
+                task.ocr = mock.Mock(wraps=task.ocr)
+                now = 1.3 if change == 'expired' else 1.01
+                with mock.patch.object(base_battle_module.time, 'monotonic', return_value=now):
+                    self.assertTrue(task.change_auto())
+                    self.assertEqual(task.ocr.call_count, int(change != 'same'))
+                    self.assertTrue(task.change_auto())
+                    self.assertEqual(task.ocr.call_count, 1 + int(change != 'same'))
+
+    def test_mode_outside_its_button_does_not_confirm_battle(self):
+        task = self._task(features=[], texts=[(0.63, 0.92, '自动'), (0.049, 0.919, '自动准备')])
+        self.assertIsNone(task.battle_entry_state())
+        task.texts.append((0.56, 0.975, '妖术'))
+        self.assertEqual(task.battle_entry_state(), 'battle')
+
+    def test_prepare_battle_only_applies_controls_after_confirming_battle(self):
+        for state in ('battle', 'settled', None):
+            for first in (True, False):
+                with self.subTest(state=state, first=first):
+                    task = self._task([], [])
+                    task.wait_battle_start = mock.Mock(return_value=(state, False))
+                    task.change_auto = mock.Mock()
+                    task.click_green = mock.Mock()
+                    self.assertEqual(task.prepare_battle(first_battle=first), state)
+                    self.assertEqual(task.change_auto.called, first and state == 'battle')
+                    self.assertEqual(task.click_green.called, not first and state == 'battle')
 
 
 @_requires_ok
@@ -135,6 +180,7 @@ class ExploreEntryConfirmTest(unittest.TestCase):
         task.find_feature = fake_find_feature
         task.click = lambda *a, **k: task.clicks.append(('box', getattr(a[0], 'name', a[0])))
         task.change_auto = lambda: task.change_auto_calls.append(1)
+        task.wait_battle_start = lambda observe=None: ('battle', False)
         task.Find_finish = lambda bt: task.find_finish_calls.append(bt) or 1
         task._explore_block_reason = lambda **k: None
 

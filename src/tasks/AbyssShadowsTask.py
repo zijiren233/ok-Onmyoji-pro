@@ -783,8 +783,7 @@ class AbyssShadowsTask(BaseBattleTask):
             return ('failed' if entry == 'refused' else entry), None
         if entry == 'prepare':
             self.log_info("已到准备页，等待准备鼓")
-            self.prep_enter_battle()
-            entry = self.wait_until(self._battle_or_settlement, time_out=8, settle_time=0)
+            entry, _ = self.wait_battle_start(self._battle_or_settlement, timeout=8)
             if not entry:
                 self.log_warning("准备后未确认开战或结算", screenshot=True)
                 return 'failed', None

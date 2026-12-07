@@ -77,26 +77,74 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             return False
         return True
 
-    def _ready_with_preset(self):
-        if not self._prep_page_preset_swap():
+    def _youkai_result(self):
+        if mark := self.find_one('Youkai_Success', threshold=0.7, box=self.box_of_screen(*self.SUCCESS_BOX)):
+            return True, mark
+        if mark := self.find_one('Battle_Failure', threshold=0.9, box=self.B('Battle_Failure')):
+            return False, mark
+        return None
+
+    def _match_battle_state(self):
+        if self._youkai_result():
+            return 'settled'
+        if self.battle_controls_visible():
+            return 'battle'
+        return None
+
+    def _youkai_entry_state(self):
+        if state := self._match_battle_state():
+            return state
+        if self.ocr(match=re.compile('预设|加成'), box=self.box_of_screen(0.02, 0.87, 0.14, 1.0)):
+            return 'prep'
+        return None
+
+    def _wait_youkai_entry(self, timeout, *, matched=False):
+        def entered():
+            if state := self._youkai_entry_state():
+                return state
+            if matched and not self._still_in_room() and (self._hub_page_visible() or self._find_home_features()):
+                return 'disbanded'
+            return None
+
+        return self.wait_until(entered, time_out=timeout, settle_time=0, raise_if_not_found=False,
+                               post_action=lambda: self.sleep(0.3))
+
+    def _start_youkai_battle(self, state):
+        if not state:
+            self.log_warning('未等到妖气准备页、战斗或结算')
             return False
-        # 队友或游戏自动准备可能已开战，没看到鼓时交给战斗与结算判定。
-        self.wait_click_ready_drum(4)
+        if state == 'prep':
+            if not self._prep_page_preset_swap():
+                return False
+            state, _ = self.wait_battle_start(self._match_battle_state, timeout=self.BattleTime)
+            if state not in ('battle', 'settled'):
+                self.log_warning('妖气准备后未检测到战斗或结算')
+                return False
+        elif self._preset_swap_team():
+            self.log_warning('已跳过准备页，无法应用指定队伍')
+            return False
+        if state != 'settled':
+            self.change_auto()
         return True
 
     def _wait_and_click_settle(
         self,
         settle_rect: tuple[float, float, float, float] | None = None,
     ) -> bool:
-        """关闭胜利画面及随后出现的奖励页，结算标志消失后才记一场。"""
-        success_box = self.box_of_screen(*self.SUCCESS_BOX)
+        """关闭妖气胜利和奖励页，遇到失败立即收尾，只有胜利才记一场。"""
         settle_rect = settle_rect or self.LEADER_SETTLE_RECT
         for first_screen in (True, False):
-            mark = self.wait_feature('Youkai_Success', threshold=0.7, box=success_box,
-                                     raise_if_not_found=False, time_out=self.BattleTime if first_screen else 2,
-                                     post_action=lambda: self.sleep(0.3))
-            if not mark:
+            result = self.wait_until(self._youkai_result, time_out=self.BattleTime if first_screen else 2,
+                                     settle_time=0, raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
+            if not result:
+                if first_screen:
+                    self.log_warning(f"{self.DUNGEON_LABEL}结算等待超时")
                 return not first_screen
+            won, mark = result
+            if not won:
+                self.click_box(mark, after_sleep=0.5)
+                self.log_warning(f"{self.DUNGEON_LABEL}战斗失败，结束任务")
+                return False
             if settle_rect:
                 if first_screen:
                     self.sleep(2)
@@ -105,8 +153,10 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 self.click_box(mark, after_sleep=0.5)
                 if first_screen:
                     self.sleep(2)
-        return bool(self.wait_until(lambda: not self.find_one('Youkai_Success', threshold=0.7, box=success_box),
-                                    time_out=3, settle_time=0.3, raise_if_not_found=False))
+        if self.wait_until(lambda: not self._youkai_result(), time_out=3, settle_time=0.3, raise_if_not_found=False):
+            return True
+        self.log_warning(f"{self.DUNGEON_LABEL}结算画面未关闭")
+        return False
 
     def _run_impl(self):
         self.in_home_and_back()
@@ -222,28 +272,14 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
 
             self.click_rect_random((0.93, 0.85, 0.98, 0.94))
             self.log_info("点击开战，进入战斗")
-            if self.wait_ocr(
-                match=re.compile("预设|加成"),
-                box=self.box_of_screen(0.02, 0.87, 0.14, 1.0),
-                raise_if_not_found=False,
-                time_out=60,
-                post_action=lambda: self.sleep(0.3),
-            ):
-                self.sleep(2)
-                if not self._ready_with_preset():
-                    return False
-            elif self._preset_swap_team():
-                self.log_warning("未找到准备页，无法应用指定队伍")
+            if not self._start_youkai_battle(self._wait_youkai_entry(60)):
                 return False
-            self.log_info("检测是否为自动")
-            self.change_auto()
 
             # 妖气副本结算画面独立，超时后返回 False 结束任务
             if self._wait_and_click_settle(self.LEADER_SETTLE_RECT):
                 self.log_info(f"第 {self.count} 次战斗结束，总计 {self._attack_total_text} 次战斗")
                 self.count += 1
             else:
-                self.log_warning(f"{self.DUNGEON_LABEL}结算等待超时")
                 return False
         return True
 
@@ -264,21 +300,7 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 return False
             self.sleep(1)
             self.click_rect_random((0.93, 0.85, 0.98, 0.94))
-            if self.wait_ocr(
-                match=re.compile("预设|加成"),
-                box=self.box_of_screen(0.02, 0.87, 0.14, 1.0),
-                raise_if_not_found=False,
-                time_out=60,
-                post_action=lambda: self.sleep(0.3),
-            ):
-                self.sleep(2)
-                self.log_info("检测到预设")
-                if not self._ready_with_preset():
-                    return False
-                self.log_info("检测是否为自动")
-                self.change_auto()
-            elif self._preset_swap_team():
-                self.log_warning("未找到准备页，无法应用指定队伍")
+            if not self._start_youkai_battle(self._wait_youkai_entry(60)):
                 return False
 
             # 妖气副本结算画面独立，超时后返回 False 结束任务
@@ -286,7 +308,6 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 self.log_info(f"第 {self.count} 次战斗结束，总计 {self._attack_total_text} 次战斗")
                 self.count += 1
             else:
-                self.log_warning(f"{self.DUNGEON_LABEL}结算等待超时")
                 return False
         return True
 
@@ -297,11 +318,12 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             if self._stamina_recent():
                 # 体力收工按完成计（首轮生效，体力恢复后可再跑）
                 return self._stamina_quit("妖怪队员跟随")
+            state = None
             if self.count > 1 and not self._still_in_room():
-                # 队伍已散（房主解散/打完散房）：队员收工按完成计，
-                # 不再空等下一场超时翻车
-                self.log_info("队伍已散，队员收工")
-                break
+                state = self._youkai_entry_state()
+                if not state:
+                    self.log_info("队伍已散，队员收工")
+                    break
             # 仅第一场战斗前需要接受队长邀请
             if self.count == 1:
                 self.log_info("等待邀请")
@@ -318,28 +340,13 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                     return False
                 self.log_info("进入队伍")
 
-            if self.wait_ocr(
-                match=re.compile("预设|加成"),
-                box=self.box_of_screen(0.02, 0.87, 0.14, 1.0),
-                raise_if_not_found=False,
-                time_out=120,
-                post_action=lambda: self.sleep(0.3),
-            ):
-                self.log_info("开始战斗")
-                if not self._ready_with_preset():
-                    return False
-            else:
-                self.log_warning("未检测到战斗准备页面")
+            if not self._start_youkai_battle(state or self._wait_youkai_entry(120)):
                 return False
-
-            self.log_info("检测是否为自动")
-            self.change_auto()
 
             if self._wait_and_click_settle(self.LEADER_SETTLE_RECT):
                 self.log_info(f"第 {self.count} 次战斗结束，总计 {self._attack_total_text} 次战斗")
                 self.count += 1
             else:
-                self.log_warning("队员结算等待超时")
                 return False
         return True
 
@@ -385,7 +392,13 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 # 体力收工唯一出口是 Back_Home（可能仍在陌生人房间），按完成计
                 self._stamina_quit("妖怪匹配跟随")
                 break
-            if not self._still_in_room():
+            if self.count > 1:
+                page = self._wait_matched_landing()
+                if not page:
+                    return False
+            else:
+                page = 'room' if self._still_in_room() else 'rejoin'
+            if page == 'rejoin':
                 if self.count > 1:
                     self.log_info("战斗结束后已不在房间，回主页重新匹配")
                     self.Back_Home()
@@ -396,30 +409,26 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                         self.log_warning(f"{self.DUNGEON_LABEL}今日次数已用完，收工", notify=True)
                         break
                     return False
-            if not self.wait_ocr(
-                match=re.compile("预设|加成"),
-                box=self.box_of_screen(0.02, 0.87, 0.14, 1.0),
-                raise_if_not_found=False,
-                time_out=self.MATCH_ROOM_AUTO_START_TIMEOUT,
-                post_action=lambda: self.sleep(0.3),   # 5 分钟级等待必须节流（同 Member_battle 口径）
-            ):
+            state = (self._wait_youkai_entry(self.MATCH_ROOM_AUTO_START_TIMEOUT, matched=True)
+                     if page in ('room', 'rejoin') else page)
+            if state == 'disbanded':
+                self.log_info('房间已解散，回庭院重新匹配')
+                self.Back_Home()
+                continue
+            if not state:
                 # 房主不开打（匹配房间约 5 分钟自动开始，超时=房主挂机未点/已解散）：
                 # 退房重新匹配，不按失败收场
                 self.log_warning("等待房主开打超时，退房重新匹配")
                 self.snapshot(f'{self.HUB_ITEM}-匹配房间未开打')
                 self.Back_Home()
                 continue
-            self.sleep(1)
-            if not self._ready_with_preset():
+            if not self._start_youkai_battle(state):
                 return False
-            self.log_info("检测是否为自动")
-            self.change_auto()
             # 妖气副本结算画面独立，超时后返回 False 结束任务
             if self._wait_and_click_settle(self.LEADER_SETTLE_RECT):
                 self.log_info(f"第 {self.count} 次战斗结束，总计 {self._attack_total_text} 次战斗")
                 self.count += 1
             else:
-                self.log_warning(f"{self.DUNGEON_LABEL}结算等待超时")
                 return False
         self.Back_Home()
         return True

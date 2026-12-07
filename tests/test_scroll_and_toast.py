@@ -573,6 +573,7 @@ class AttemptsToastVetoTest(unittest.TestCase):
         """无 toast（次数可用页面异常）→ 走既有横幅超时路径，不误否决。"""
         t = _make_task(GoldYoukaiTask, UserStatus='自动匹配')
         t.BANNER_APPEAR_WAIT = 0.4   # 桩环境缩短横幅出现窗口（真实 time.time 忙等有界）
+        t.ready_drum_button = lambda: None
         t.open_hub = lambda: True
         t.select_target = lambda item, sub=None: True
         t.add_text(0.617, 0.869, '自动匹配')

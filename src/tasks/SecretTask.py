@@ -163,25 +163,20 @@ class SecretTask(BaseBattleTask):
                     # 准备页死角（Back_Home 穿不透准备页）
                     self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
                     return self._layer_table_fail_exit()
-                if not self.prep_enter_battle():
-                    if self.ready_drum_button():
-                        # 补点后「准备」仍在=准备页卡死：盲点箭头退层表页收尾
-                        self.log_warning("点「准备」未进战斗且准备页未响应，退回层表页结束秘闻竞速")
-                        self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
-                        return self._layer_table_fail_exit()
-                    if self.ocr(match=re.compile('未通关'),
-                                box=self.box_of_screen(*self._LAYER_STATUS_BOX)):
-                        self.log_warning("准备页点「准备」未进战斗，结束秘闻竞速")
-                        return self._layer_table_fail_exit()
-                    # 层表页也不在：多半是已开战的加载转场，按已进战交结算识别接管
-                    self.log_info("准备页已过且层表页未见，按已进战处理")
-
-            if self.count == 1:
-                self.log_info("进入检测1")
-                self.log_info("检测是否为自动")
-                self.change_auto()
-            else:
-                self.click_green()
+            state, _ = self.wait_battle_start(self._race_battle_state)
+            if not state:
+                if self._stamina_recent():
+                    self._stamina_quit("秘闻竞速")
+                    break
+                if self.ready_drum_button():
+                    self.log_warning("准备页未响应，退回层表页结束秘闻竞速")
+                    self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
+                    return self._layer_table_fail_exit()
+                if self.ocr(match=re.compile('未通关'), box=self.box_of_screen(*self._LAYER_STATUS_BOX)):
+                    self.log_warning("仍在竞速层表页，挑战未开始")
+                    return self._layer_table_fail_exit()
+            if state != 'settled':
+                self.apply_battle_controls(first_battle=self.count == 1)
 
             res = self.secret_battle_find_finish()
             if res == 2:
@@ -199,6 +194,11 @@ class SecretTask(BaseBattleTask):
             return True
         else:
             return False
+
+    def _race_battle_state(self):
+        if self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish')):
+            return 'settled'
+        return self.battle_entry_state()
 
     def _layer_table_fail_exit(self):
         """失败收尾：沿成功路径同款出口把现场带回主页——层表页左上

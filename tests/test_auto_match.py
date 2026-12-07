@@ -12,11 +12,13 @@ import datetime
 import os
 import sys
 import unittest
+from unittest.mock import Mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
+from tests._vision_frames import VisionFrameTest
 
 if OK_AVAILABLE:
     import numpy as np
@@ -65,6 +67,9 @@ class AutoMatchTest(unittest.TestCase):
 
     def _task(self, item='石距', hook=None):
         task = _make_fake(TeamHubNavigator)
+        task.battle_entry_state = Mock(return_value=None)
+        task._dungeon_reward_visible = Mock(return_value=False)
+        task.ready_drum_button = Mock(return_value=None)
         task.texts = [(0.356, 0.931, '组队')]   # 154 底栏组队文字（大厅入口）
         task.frame = FakeFrame()
         task.BANNER_APPEAR_WAIT = 2             # 缩短真实等待（time.time 实时语义）
@@ -119,6 +124,36 @@ class AutoMatchTest(unittest.TestCase):
         task = self._task(hook=hook)
         self.assertTrue(task.auto_match('石距'))
         self.assertNotIn('前方约有0排队......', [t for _, _, t in task.texts])
+
+    def test_attempts_toast_ends_queue_even_when_banner_is_visible(self):
+        def queued(task, kind, key):
+            if (kind, key) == ('ocr', '自动匹配'):
+                task.texts = _banner_texts()
+
+        task = self._task(hook=queued)
+        task._attempts_toast_veto = Mock(return_value=True)
+        task._match_fight_page = Mock()
+        task._cancel_match = Mock()
+        self.assertFalse(task.auto_match('石距'))
+        task._attempts_toast_veto.assert_called_once()
+        task._match_fight_page.assert_not_called()
+        task._cancel_match.assert_not_called()
+
+    def test_expired_banner_checks_for_room_or_battle_before_cancelling(self):
+        for page in ('room', 'battle'):
+            with self.subTest(page=page):
+                def queued(task, kind, key):
+                    if (kind, key) == ('ocr', '自动匹配'):
+                        task.texts = _banner_texts()
+                        if page == 'room':
+                            task.add_text(0.122, 0.057, '协战队伍')
+                        else:
+                            task.battle_entry_state.return_value = 'battle'
+
+                task = self._task(hook=queued)
+                task._cancel_match = Mock()
+                self.assertTrue(task.auto_match('石距', wait=0))
+                task._cancel_match.assert_not_called()
 
     def test_timeout_clicks_banner_x_and_fails(self):
         """等待超时：点横幅 X（实测位）→ 复核横幅仍在 → 补点一次 → 留证 False。"""
@@ -182,11 +217,54 @@ class AutoMatchTest(unittest.TestCase):
 
         def hook(task, kind, key):
             if kind == 'ocr' and key == '自动匹配':
-                task.texts.extend(_banner_texts('年兽'))
-                task.texts.append((0.122, 0.057, '协战队伍'))
+                task.texts = [(0.122, 0.057, '协战队伍')]
 
         task = self._task(item='年兽', hook=hook)
         self.assertTrue(task.auto_match('年兽', wait=60))
+
+
+class MatchLandingFramesTest(VisionFrameTest):
+    def test_hub_match_hands_fast_landings_to_the_fight_without_clicking(self):
+        from src.tasks.ExperienceYoukaiTask import ExperienceYoukaiTask
+
+        cases = ((NianBeastTask, '年兽', '187', '234'), (SekijiTask, '石距', '186', '76'),
+                 (SekijiTask, '石距', '186', '65'), (NianBeastTask, '年兽', '187', '66'),
+                 (SekijiTask, '石距', '186', '67'), (NianBeastTask, '年兽', '187', '194'),
+                 (ExperienceYoukaiTask, '经验妖怪', '189', '235'), (ExperienceYoukaiTask, '经验妖怪', '189', '236'))
+        for cls, name, lobby, landing in cases:
+            for queued in (False, True):
+                with self.subTest(task=name, page=landing, queued=queued):
+                    self.set_frame(lobby)
+                    task = self.task(cls)
+                    task.open_hub = task._hub_page_visible
+                    task.select_target = lambda item, sub: task._target_confirmed(item, sub)
+                    task.click_box = Mock()
+                    task.click_rect_random = Mock()
+                    task._match_fight_page = Mock(wraps=task._match_fight_page)
+                    pages = iter(['190', '190', landing] if queued else [landing])
+
+                    def press(match, box, **_):
+                        self.assertTrue(task.ocr(match=match, box=box))
+                        self.set_frame(next(pages))
+                        return True
+
+                    task.wait_click_ocr = Mock(side_effect=press)
+                    task.sleep = lambda _: self.set_frame(next(pages))
+                    self.assertTrue(task.auto_match(name))
+                    task.wait_click_ocr.assert_called_once()
+                    task._match_fight_page.assert_called_once()
+                    task.click_box.assert_not_called()
+                    task.click_rect_random.assert_not_called()
+
+    def test_lobby_home_dark_drum_and_exit_dialog_are_not_a_fight(self):
+        from src.tasks.ExperienceYoukaiTask import ExperienceYoukaiTask
+
+        for cls in (NianBeastTask, ExperienceYoukaiTask):
+            task = self.task(cls)
+            for page in ('155', '175', '190', '313', '61'):
+                with self.subTest(task=cls.__name__, page=page):
+                    self.set_frame(page)
+                    self.assertIsNone(task._match_fight_page())
 
 
 @_requires_ok
@@ -432,8 +510,12 @@ class NianBeastTaskTest(unittest.TestCase):
         t = self._task()
         calls = []
         t._wait_matched_teammate = lambda: calls.append('wait')
-        t.wait_click_feature = lambda *a, **k: calls.append('challenge') or True
-        t._matched_ready_up = lambda wait: calls.append('ready') or True
+        t._still_in_room = lambda: True
+        t.wait_until = lambda condition, **kw: condition()
+        t.find_one = lambda *a, **kw: 'challenge'
+        t.click_box = lambda button, **kw: calls.append(button)
+        t.count = 1
+        t._matched_ready_up = lambda wait: calls.append('ready') or 'battle'
         t.change_auto = lambda: True
         t._wait_battle_result = lambda: True
         self.assertTrue(t._matched_round())
@@ -442,7 +524,9 @@ class NianBeastTaskTest(unittest.TestCase):
         # 不空等单场超时（不 stub 它，走真实守卫分支）
         t2 = self._task()
         t2._wait_matched_teammate = lambda: None
-        t2.wait_click_feature = lambda *a, **k: False
+        t2.wait_until = lambda condition, **kw: condition()
+        t2.find_one = lambda *a, **kw: None
+        t2._still_in_room = lambda: False
         t2._matched_ready_up = lambda wait: False
         t2.change_auto = lambda: True
         self.assertFalse(t2._matched_round())

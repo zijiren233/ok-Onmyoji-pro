@@ -155,12 +155,10 @@ class GoryouRealmTask(BuffBattleTask):
             elif self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.79, 0.75, 0.93, 0.98),
                                      raise_if_not_found=False, time_out=6, after_sleep=1):
                 self.log_info("进入战斗")
-            if self.count == 1:
-                self.log_info("进入检测1")
-                self.log_info("检测是否为自动")
-                self.change_auto()
             else:
-                self.click_green()
+                self.log_warning("未找到御灵挑战按钮，结束本轮")
+                return False
+            self.prepare_battle(first_battle=self.count == 1)
             res = self.Find_finish(self.BattleTime)
             if res == 2:
                 self.log_warning("战斗失败！！")

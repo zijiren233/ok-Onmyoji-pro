@@ -16,7 +16,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     - TEAM_SLOT_BOXES / TEAM_WAIT_TIMEOUT：队长模式队友就位检测区域与单个等待上限
     - ALONE_INITIAL_LOCK：单人模式开始前是否先锁定阵容
     - EXIT_CONFIRM_BOX / LEADER_EXIT_HOME_AND_BACK：队长模式结束确认框与回主页方式
-    - MEMBER_FIRST_ROUND_GREEN / MEMBER_FAIL_BACK_HOME / MEMBER_CONFIRM_TIMEOUT：队员模式差异
+    - MEMBER_FAIL_BACK_HOME / MEMBER_CONFIRM_TIMEOUT：队员模式差异
     - dungeon_page：进入副本导航；_dungeon_team_name：按副本选择预设队伍名
     - _enter_team_room / _prepare_and_start_battle / _leader_first_settle_extra /
       _member_first_settle_extra / _alone_round / _alone_exit：流程差异钩子
@@ -41,14 +41,13 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         (0.72, 0.1, 0.94, 0.29),
     )
     TEAM_WAIT_TIMEOUT: int = 30
+    MEMBER_READY_WAIT = 300
+    LEADER_READY_WAIT = 8
+    AUTO_READY_FEATURE = None
     ALONE_INITIAL_LOCK: bool = True
     # 队长模式结束确认弹窗的「确定」按钮区（复核放宽：按钮行 y 0.55-0.66、x 0.53-0.66）
     EXIT_CONFIRM_BOX: tuple[float, float, float, float] = (0.53, 0.55, 0.66, 0.66)
-    # 战斗界面左下技能条（妖术|普攻）——准备链的「已直接开战」判据框
-    # （妖术/普攻仅战斗内存在；房间底栏「自动挑战」含「自动」二字必须避开）
-    BATTLE_UI_BOX: tuple[float, float, float, float] = (0.02, 0.85, 0.99, 1.0)
     LEADER_EXIT_HOME_AND_BACK: bool = True
-    MEMBER_FIRST_ROUND_GREEN: bool = True
     MEMBER_FAIL_BACK_HOME: bool = False
     MEMBER_CONFIRM_TIMEOUT: int = 10
     # 页面级「队伍预设」面板尚未接入时告警用的页面名（子类按副本覆盖）
@@ -206,15 +205,12 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         self.click_relative(0.84, 0.87, after_sleep=1)  # 组队
 
     def _prepare_and_start_battle(self):
-        """队长模式确认准备页后点击开战；第二场起先重新上锁。"""
-        if self.wait_ocr(match=re.compile("协战|队伍"), box=self.box_of_screen(0.03, 0.02, 0.22, 0.14),
-                         raise_if_not_found=False, time_out=6):
-            self.log_info("已回到协战房间")
-            self.sleep(1)
-            if self.count >= 2:
-                # 第二场起重新上锁，否则停在准备界面等人工开战
-                self._lock_team()
-            self.click_rect_random((0.92, 0.85, 0.98, 0.95))
+        """在协战房间点击挑战。续场先按原设置锁定阵容。"""
+        if self.count >= 2:
+            self._lock_team()
+        if self.wait_click_feature('Challenge_Featrue', threshold=0.7, box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
+                                   raise_if_not_found=False, time_out=6, after_sleep=0.5):
+            self.log_info("已点击房间挑战")
 
     def _leader_first_settle_extra(self):
         """队长模式首场结算后的额外弹窗处理，默认无。"""
@@ -227,20 +223,14 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         首场结算弹窗（钩子），失败返回 False。"""
         if not self._enter_solo_battle():
             return False
-        if self.count == 1:
-            self._first_round_switch()
-        else:
-            self.click_green()
-
-        if not self._wait_battle_result():
+        if not self._prepare_dungeon_round() or not self._wait_battle_result():
             return False
         if self.count == 1:
             self._alone_first_settle()
         return True
 
     def _enter_solo_battle(self):
-        """进入单人单场战斗的前置钩子：默认第二场起重新上锁后点副本「挑战」按钮
-        （点不中只告警不阻断，结算线兜底）；子类覆写实现其它进场方式（如真蛇先进房间）。"""
+        """单人从选层页挑战。续场重新锁定阵容，由准备流程确认实际落点。"""
         if self.count >= 2:
             # 第二场起重新上锁，否则停在准备界面等人工开战
             self._lock_team()
@@ -268,11 +258,43 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
     # ---------- 公共步骤 ----------
 
-    def _first_round_switch(self):
-        """首场战斗准备：检测自动战斗。"""
-        self.log_info("进入检测1")
-        self.log_info("检测是否为自动")
-        self.change_auto()
+    def _dungeon_reward_visible(self):
+        """胜利横幅后展示奖励按钮或通关时间。"""
+        return bool(self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish')) or self.ocr(
+            match=re.compile('通关时间'), box=self.box_of_screen(0.04, 0.71, 0.30, 0.92)))
+
+    def _prepare_dungeon_round(self):
+        """逐场处理准备鼓。已进战时首场确认自动，续场按配置点绿标。"""
+        member = self.config['UserStatus'] == '队员'
+        wait = self.MEMBER_READY_WAIT if member else self.LEADER_READY_WAIT
+        if self.config['UserStatus'] == '队长' and self._invite_targets():
+            wait = max(wait, self.TEAM_WAIT_TIMEOUT)
+        following = member and self.count > 1
+
+        def landing(_clicked):
+            in_room = getattr(self, '_still_in_room', None)
+            if following and in_room and in_room():
+                return None
+            if self._dungeon_reward_visible():
+                return 'settled'
+            hub = getattr(self, '_hub_page_visible', None)
+            if following and ((hub and hub()) or self.base_scene()):
+                return 'disbanded'
+            return None
+
+        if self.AUTO_READY_FEATURE:
+            state = self._battle_ready_up(wait, self.READY_BOX, self.AUTO_READY_BOX, self.AUTO_READY_FEATURE,
+                                          on_unknown=landing)
+            if state == 'ready':
+                state, _ = self.wait_battle_start(timeout=self.MEMBER_READY_WAIT, on_unknown=landing)
+        else:
+            state, _ = self.wait_battle_start(timeout=wait, on_unknown=landing)
+        self._round_entered = state in ('battle', 'settled')
+        if state == 'battle':
+            self.apply_battle_controls(first_battle=self.count == 1)
+        elif not state:
+            self.log_warning('未确认进入组队副本战斗或结算')
+        return state
 
     def _lock_team(self, lock: bool = True):
         """锁定（或解锁）准备页阵容锁。"""
@@ -298,34 +320,27 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                                     raise_if_not_found=False, time_out=6, after_sleep=2)
 
     def _battle_ready_up(self, wait, ready_box, auto_ready_box,
-                         auto_ready_feature='Trueorochi_Auto_Ready'):
-        """等准备页出现并点「准备」→「自动准备」（可选），或识别战斗界面已亮
-        （妖术|普攻——队长开局被锁阵容直进时无准备页）。matched_room 与真蛇
-        共用的开战链；「自动准备」识别失败只记日志不失败。"""
-        check_drum = self.new_ready_drum_check(rect=ready_box)
-
-        def _entered():
-            if ready := check_drum():
-                self.click_box(ready, after_sleep=0.5)
-                self.log_info("已点击「准备」")
-                return True
-            if self.ocr(match=re.compile('妖术|普攻'), box=self.box_of_screen(*self.BATTLE_UI_BOX)):
-                self.log_info("未见准备页，战斗已直接开启")
-                return True
-            return False
-
-        if not self.wait_until(_entered, time_out=wait, settle_time=0, raise_if_not_found=False,
-                               # 准备页/战斗界面整段时间不会出现，post_action 节流轮询
-                               post_action=lambda: self.sleep(0.3)):
+                         auto_ready_feature='Trueorochi_Auto_Ready', *, on_unknown=None):
+        """等待准备、直接开战或结算。手动就绪后才检查「自动准备」开关。"""
+        state, _ = self.wait_battle_start(timeout=wait, rect=ready_box, on_unknown=on_unknown, return_on_ready=True)
+        if not state:
             self.log_warning(f"{wait:g} 秒内未等到准备页/战斗界面")
             return False
-        if self.wait_click_feature(auto_ready_feature, threshold=0.7,
-                                   box=self.box_of_screen(*auto_ready_box),
-                                   raise_if_not_found=False, time_out=3, after_sleep=0.5):
-            self.log_info("已点击「自动准备」")
-        else:
-            self.log_info("未找到「自动准备」（可能已开启或直接开战）")
-        return True
+        if state != 'ready':
+            return state
+
+        def auto_ready_or_battle():
+            if entered := self.battle_entry_state():
+                return entered
+            button = self.find_one(auto_ready_feature, threshold=0.7, box=self.box_of_screen(*auto_ready_box))
+            if button:
+                self.click_box(button, after_sleep=0.5)
+                self.log_info("已点击「自动准备」")
+                return 'ready'
+            return None
+
+        return self.wait_until(auto_ready_or_battle, time_out=3, settle_time=0, raise_if_not_found=False,
+                               post_action=lambda: self.sleep(0.3)) or state
 
     # ---------- 队长流程 ----------
 
@@ -390,12 +405,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                 self.log_warning("部分队友未到位，照常开战（记缺席）")
             self._prepare_and_start_battle()
 
-            if self.count == 1:
-                self._first_round_switch()
-            else:
-                self.click_green()
-
-            if not self._wait_battle_result():
+            if not self._prepare_dungeon_round() or not self._wait_battle_result():
                 if self._stamina_recent():
                     self._stamina_quit("队长连战")
                     break
@@ -450,20 +460,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             if self._stamina_recent():
                 self._stamina_quit("队员跟随")
                 break
-            if self.count > 1:
-                # 队伍已散（房主解散/打完散房）：队员收工按完成计，不再空等下一场
-                # 翻车；_still_in_room 仅混入 TeamHubNavigator 的
-                # 任务有（真蛇等场景路无此判据，保持原行为）
-                still = getattr(self, '_still_in_room', None)
-                if still is not None and not still():
-                    self.log_info("队伍已散，队员收工")
-                    break
-            if self.count == 1:
-                self._first_round_switch()
-            if self.MEMBER_FIRST_ROUND_GREEN or self.count >= 2:
-                self.click_green()
-
-            if not self._wait_battle_result():
+            state = self._prepare_dungeon_round()
+            if state == 'disbanded':
+                self.log_info("队伍已散，队员收工")
+                break
+            if not state or not self._wait_battle_result():
                 if self.MEMBER_FAIL_BACK_HOME:
                     self.Back_Home()
                 return False

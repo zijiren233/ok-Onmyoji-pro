@@ -188,11 +188,7 @@ class AreaBossTask(BaseBattleTask):
                     # 未识别到「挑战」（如当日已打完），打日志并中止，不再干等换队与结算超时
                     self.log_warning("未找到「挑战」按钮，结束本轮地域鬼王")
                     return False
-            if self.count == 1:
-                self.log_info("检测是否为自动")
-                self.change_auto()
-            else:
-                self.click_green()
+            self.prepare_battle(first_battle=self.count == 1)
             res = self.Find_finish(self.BattleTime)
             if res == 2:
                 self.log_warning("战斗失败！！")

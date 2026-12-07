@@ -343,14 +343,14 @@ class WantedQuestsTask(BaseBattleTask):
             if applied is None:
                 return None   # 已回列表取证：跳过该卡，剩余场次下轮再打
         stamina = False
-        on_prep = False   # 战后是否直接落回准备页（不经过副本页）
+        landing = 'dungeon'
         for i in range(1, runs + 1):
             if self._stamina_recent():
                 # 秘闻挑战若耗体力：门禁已关弹窗，按已打场次收场（进度保留，下轮再打）
                 self._stamina_quit("悬赏秘闻推荐")
                 stamina = True
                 break
-            if not on_prep:
+            if landing == 'dungeon':
                 fight = self.wait_ocr(match=re.compile('^挑战$'),
                                       box=self.box_of_screen(*self._SECRET_CHALLENGE_BOX),
                                       raise_if_not_found=False, time_out=6)
@@ -373,7 +373,8 @@ class WantedQuestsTask(BaseBattleTask):
                 # 准备页死角（Back_Home 穿不透准备页）
                 self._exit_secret_page(True)
                 return False
-            if not self.prep_enter_battle():
+            state, _ = self.wait_battle_start()
+            if not state:
                 if self._stamina_recent():
                     self._stamina_quit("悬赏秘闻推荐")
                     if not self._exit_secret_page(True):
@@ -394,11 +395,8 @@ class WantedQuestsTask(BaseBattleTask):
                 # 交 change_auto/Find_finish 接管，不弃场
                 self.log_info("准备页已过且副本页未见，按已进战处理")
             self.log_info(f"第 {i}/{runs} 场开打")
-            if self.trigger_count == 1:
-                self.log_info("检测是否为自动")
-                self.change_auto()
-            else:
-                self.click_green()
+            if state != 'settled':
+                self.apply_battle_controls(first_battle=self.trigger_count == 1)
             res = self.Find_finish(self.BattleTime)
             if res == 2:
                 # 秘闻战斗失败=当前阵容打不过该推荐：弃卡回列表继续下一张，不重试
@@ -417,25 +415,22 @@ class WantedQuestsTask(BaseBattleTask):
                 self.log_warning("战斗超时！！")
                 return False
             self.trigger_count += 1
-            if i < runs:
-                landing = self._secret_wait_next_round()
-                if landing is None:
-                    # 战后落点异常：接受已打场次不硬等
-                    self.log_warning("战后未回到副本页/准备页，剩余场次取消", screenshot=True)
-                    break
-                on_prep = landing == 'ready'
-        # 末场后同样等回落地，退出按实际所在页面走
-        landing = self._secret_wait_next_round()
-        on_prep = landing == 'ready'
+            landing = self._secret_wait_next_round()
+            if landing is None or i == runs:
+                return self._finish_secret_rounds(landing)
+        # 体力不足或挑战未开始，从当前实际页面退出。
+        if not self._finish_secret_rounds(self._secret_wait_next_round()):
+            return False
+        return 'stamina' if stamina else True
+
+    def _finish_secret_rounds(self, landing):
         if landing is None:
             # 落点异常：先补一拍准备页返回盲点再走 X——若异常落点实为准备页（渲染
             # 死角读不出「准备」），跳过这拍会让 X 落空、Back_Home 穿不透准备页
             # 两页均安全（准备页→退副本页，副本页左上为纯场景像素实证）
             self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
-            self.log_warning("战后未回到副本页/准备页，走兜底退出", screenshot=True)
-        if not self._exit_secret_page(on_prep):
-            return False
-        return 'stamina' if stamina else True
+            self.log_warning("战后未回到副本页或准备页，剩余场次取消", screenshot=True)
+        return self._exit_secret_page(on_prep=landing == 'ready')
 
     def _exit_secret_page(self, on_prep=False):
         """秘闻副本页退出回悬赏列表（实跑验证）：右上 X（实测）→
@@ -740,11 +735,7 @@ class WantedQuestsTask(BaseBattleTask):
             self.sleep(1)
             self.click_rect_random((0.83, 0.80, 0.93, 0.89))  # 挑战
 
-            if self.trigger_count == 1:
-                self.log_info("检测是否为自动")
-                self.change_auto()
-            else:
-                self.click_green()
+            self.prepare_battle(first_battle=self.trigger_count == 1)
             res = self.Find_finish(self.BattleTime)
             if res == 2:
                 self.log_warning("战斗失败！！")

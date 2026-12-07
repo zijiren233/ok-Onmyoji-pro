@@ -15,12 +15,14 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
+from tests._vision_frames import VisionFrameTest
 
 if OK_AVAILABLE:
     from unittest.mock import Mock, patch
 
     from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
     from src.tasks.NianBeastTask import NianBeastTask
+    from src.tasks.TrueOrochiTask import TrueOrochiTask
     from tests.test_team_hub import FakePrimitives
 
 
@@ -70,6 +72,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
 
     def _room_task(self, in_room=True):
         t = _make_task(AttackNumber=2)
+        t.count = 1
         if in_room:
             t.add_text(0.122, 0.057, "协战队伍")  # 193 房间标题实测同位
         return t
@@ -92,27 +95,58 @@ class MatchedRoomBattleTest(unittest.TestCase):
         t.features.append((0.91, 0.65, "Trueorochi_Auto_Ready"))
         drum = object()
         t.new_ready_drum_check = Mock(return_value=lambda: drum)
-        t.click_box = Mock()
+        t.click_box = Mock(side_effect=lambda box, **_: t.add_text(0.54, 0.97, '妖术') if box is not drum else None)
         with patch.object(BaseTeamDungeonTask, "_wait_battle_result", lambda self: True):
             self.assertTrue(t._matched_round())
         self.assertTrue(t._round_entered)
-        self.assertNotIn(("feature", "Challenge_Featrue"), t.clicks)  # 成员视角无挑战钮
-        t.new_ready_drum_check.assert_called_once_with(rect=t.READY_BOX)
-        t.click_box.assert_called_once_with(drum, after_sleep=0.5)
-        self.assertIn(("feature", "Trueorochi_Auto_Ready"), t.clicks)
-        self.assertGreaterEqual(t.change_auto_calls, 1)
+        self.assertTrue(all(call.args == (t.READY_BOX,) for call in t.new_ready_drum_check.call_args_list))
+        self.assertEqual(t.click_box.call_count, 2)
+        self.assertIs(t.click_box.call_args_list[0].args[0], drum)
+        self.assertEqual(t.click_box.call_args_list[1].args[0].name, 'Trueorochi_Auto_Ready')
+        self.assertEqual(t.change_auto_calls, 1)
 
     def test_round_leader_clicks_challenge(self):
         """队长点房间「挑战」后直接开战，跳过准备鼓。"""
         t = self._room_task(in_room=True)
         t.features.append((0.93, 0.83, "Challenge_Featrue"))  # ROOM_CHALLENGE_BOX 内
-        t.add_text(0.06, 0.92, "妖术")  # 房主已锁定阵容，点挑战后直接开战
+        t.on_click = lambda *_: t.add_text(0.54, 0.97, '妖术')
         t.new_ready_drum_check = Mock(return_value=lambda: None)
         with patch.object(BaseTeamDungeonTask, "_wait_battle_result", lambda self: True):
             self.assertTrue(t._matched_round())
         self.assertTrue(t._round_entered)
-        self.assertIn(("feature", "Challenge_Featrue"), t.clicks)
-        self.assertFalse(any(kind == 'box' for kind, _ in t.clicks))
+        self.assertEqual(t.clicks, [('box', 'Challenge_Featrue')])
+
+    def test_fast_result_ends_both_room_waits_without_ready_or_auto(self):
+        t = self._room_task(in_room=False)
+        t.features.append((0.3, 0.2, 'Battle_Success'))
+        t.new_ready_drum_check = Mock(return_value=Mock(side_effect=AssertionError('已结算')))
+
+        def single_frame(check, **kwargs):
+            state = check()
+            self.assertTrue(state, f"超时 {kwargs['time_out']} 秒的等待应在首帧结束")
+            return state
+
+        t.wait_until = single_frame
+        def close_settlement():
+            t.features.clear()
+            return True
+
+        with patch.object(BaseTeamDungeonTask, '_wait_battle_result', side_effect=close_settlement):
+            self.assertTrue(t._matched_round())
+        self.assertEqual(t.change_auto_calls, 0)
+        self.assertEqual(t.clicks, [])
+
+    def test_true_orochi_only_waits_for_result_after_confirmed_start(self):
+        from tests.test_team_entry_q1 import _make_task
+
+        for state in (False, 'settled', 'battle'):
+            with self.subTest(state=state):
+                t = _make_task(TrueOrochiTask, UserStatus='队员')
+                t._round_entered = True
+                t._battle_ready_up = Mock(return_value=state)
+                t._prepare_dungeon_round()
+                self.assertEqual(t._round_entered, bool(state))
+                self.assertEqual(t.change_auto_calls, int(state == 'battle'))
 
     def test_round_quick_fail_when_nothing_clicked(self):
         """战斗链未开启（挑战/准备都没点到）：快速失败，不空等单场超时（super 不触达）。"""
@@ -131,7 +165,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
         t = self._room_task(in_room=True)
         rounds = []
         # 真身 _matched_round 不自带递增（轮次推进由主循环负责），桩同样只记录
-        t._matched_round = lambda: rounds.append(t.count) or True
+        t._matched_round = lambda page: rounds.append(t.count) or True
         self.assertTrue(t._matched_room_battle(match=lambda: True))
         self.assertEqual(rounds, [1, 2])
         self.assertEqual(t.in_home_calls, 1)
@@ -144,9 +178,10 @@ class MatchedRoomBattleTest(unittest.TestCase):
         rounds = []
         matches = []
 
-        def fake_round():
+        def fake_round(page):
             rounds.append(t.count)
             t.remove_text("协战队伍")  # 本场打完房间即散
+            t.features = [(0.5, 0.4, 'Home_Town')]
             return True
 
         def fake_match():
@@ -199,7 +234,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
         from unittest.mock import Mock
 
         t = self._room_task()
-        t._matched_ready_up = lambda wait: True
+        t._matched_ready_up = lambda wait: 'battle'
         t._wait_battle_result = lambda: False
         match = Mock()
         self.assertFalse(t._matched_room_battle(match))
@@ -213,7 +248,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
         exits = []
         matches = []
 
-        def fake_round():
+        def fake_round(page):
             return False   # 挑战/准备页都没等到=房主未开打
 
         def fake_exit(box):
@@ -247,6 +282,75 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertTrue(t._exit_matched_room())
         self.assertEqual(t.back_confirm_calls, 0)
         self.assertEqual(t.in_home_calls, 1)
+
+
+class MatchedRoomFramesTest(VisionFrameTest):
+    def test_followup_from_room_through_loading_to_next_fight(self):
+        from src.tasks.SekijiTask import SekijiTask
+
+        for cls, next_page in ((NianBeastTask, '234'), (SekijiTask, '76'), (NianBeastTask, '66'),
+                               (SekijiTask, '65'), (SekijiTask, '67'), (NianBeastTask, '313')):
+            with self.subTest(task=cls.__name__, next_page=next_page):
+                task = self.task(cls)
+                task.config['AttackNumber'] = 2
+                self.set_frame('55')
+                task._time_up = task._stamina_recent = lambda: False
+                task._lock_team = task._wait_matched_teammate = Mock()
+                task.in_home_and_back = Mock()
+                task.change_auto, task.click_green = Mock(), Mock()
+                match = Mock(side_effect=AssertionError('转场中不能回庭院重配'))
+                taps = []
+                tick = 0
+
+                def tap(box, **_):
+                    taps.append((task.count, tick, box.name))
+                    self.set_frame('76')
+
+                def finish(_):
+                    if task.count == 1:
+                        self.assertEqual(task.battle_entry_state(), 'battle')
+                        self.set_frame('313')
+                        return 1
+                    if next_page == '65':
+                        self.assertTrue(task.find_one('Battle_Failure', threshold=0.9, box=task.B('Battle_Failure')))
+                        return 2
+                    self.assertEqual(task._match_battle_state(), 'settled' if next_page in ('66', '67') else 'battle')
+                    self.set_frame('313')
+                    return 1
+
+                def replay(check, **kw):
+                    nonlocal tick
+                    for tick in range(1, 5):
+                        if kw['time_out'] == task.BANNER_GONE_GRACE and tick == 2:
+                            self.set_frame(next_page)
+                        self.executor.frame = self.executor.frame.copy()
+                        if state := check():
+                            return state
+                    return None
+
+                task.click_box = tap
+                task.Find_finish = Mock(side_effect=finish)
+                task.wait_until = replay
+                won = next_page not in ('65', '313')
+                self.assertEqual(task._matched_room_battle(match), won)
+                self.assertEqual(task.count - 1, 2 if won else 1)
+                self.assertEqual(task.Find_finish.call_count, 1 if next_page == '313' else 2)
+                self.assertEqual(task.change_auto.call_count, 1)
+                self.assertEqual(task.click_green.call_count, int(next_page in ('234', '76')))
+                self.assertEqual(taps[0][2], 'Challenge_Featrue')
+                self.assertEqual([when for round_no, when, _ in taps if round_no == 2], [3] if next_page == '234' else [])
+                match.assert_not_called()
+
+    def test_residual_victory_cannot_count_as_two_rounds(self):
+        for page in ('66', '67', '194'):
+            with self.subTest(page=page):
+                self.set_frame(page)
+                task = self.task(NianBeastTask)
+                task._round_entered = True
+                task.Find_finish = Mock(return_value=1)
+                task.wait_until = lambda check, **_: check()
+                self.assertFalse(task._wait_battle_result())
+                task.Find_finish.assert_called_once()
 
 
 if __name__ == "__main__":

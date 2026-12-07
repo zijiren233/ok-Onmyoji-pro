@@ -175,13 +175,21 @@ class HuntTask(BaseBattleTask):
                 self.log_warning("换队后未找到麒麟挑战按钮", screenshot=True)
                 return False
         self.click_box(buttons[0], after_sleep=0.3)
-        if not self.prep_enter_battle() and not self.wait_until(
-                lambda: self._result_button() or self.ocr(match="当前成绩", box=self.box_of_screen(0.03, 0.10, 0.14, 0.17)),
-                time_out=4, settle_time=0):
+        state, _ = self.wait_battle_start(self._hunt_entry_state, timeout=10)
+        if not state:
             self.log_warning("未确认进入麒麟战斗", screenshot=True)
             return False
-        self.change_auto()
+        if state == 'battle':
+            self.change_auto()
         return self._wait_hunt_result(target)
+
+    def _hunt_entry_state(self):
+        if self._result_button():
+            return 'settled'
+        if self.battle_controls_visible() or self.ocr(match="当前成绩",
+                                                     box=self.box_of_screen(0.041, 0.107, 0.135, 0.158)):
+            return 'battle'
+        return None
 
     def _result_button(self):
         banner = self.find_one('Battle_Success', threshold=0.8, box=self.box_of_screen(0.2, 0, 0.5, 0.43))
@@ -191,8 +199,7 @@ class HuntTask(BaseBattleTask):
         return hits[0] if hits else None
 
     def _exit_confirmation(self):
-        prompt = self.ocr(match=re.compile(r'(退出|离开|结束)(本[次场])?(战斗|挑战)'),
-                          box=self.box_of_screen(0.29, 0.33, 0.73, 0.54))
+        prompt = self.ocr(match=self.BATTLE_EXIT_PROMPT_RE, box=self.box_of_screen(*self.BATTLE_EXIT_PROMPT_BOX))
         if prompt:
             buttons = self.ocr(match=re.compile(r'^(确定|确认)$'), box=self.box_of_screen(*self.POPUP_OK_BOX))
             return buttons[0] if buttons else None

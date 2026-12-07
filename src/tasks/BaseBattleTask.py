@@ -1,6 +1,10 @@
 import random
 import re
 import time
+from weakref import ref
+
+import cv2
+import numpy as np
 
 from ok import TaskDisabledException
 
@@ -10,6 +14,46 @@ from src.tasks.mixins.scrolling_list import ScrollingListMixin
 
 
 _SCORE_NUM_RE = re.compile(r'\d{1,12}|\d{1,3}(?:[,，]\d{3}){1,3}')
+
+
+class _ReadyDrumCheck:
+    """对连续的新帧计数。准备鼓与出战按钮区域的像素均未改变时复用上次识别。"""
+
+    def __init__(self, task, rect):
+        self.task = task
+        self.rect = rect
+        self.previous = None
+        self.button = None
+        self.regions = ()
+        self.count = 0
+
+    def _regions(self, frame):
+        for rect in (self.rect or self.task.PREP_READY_BOX, self.task.PREP_PANEL_GO_BOX):
+            box = self.task.box_of_screen(*rect)
+            yield frame[box.y:box.y + box.height, box.x:box.x + box.width]
+
+    def __call__(self):
+        frame = self.task.frame
+        if frame is not None and self.previous is frame:
+            return None
+        self.previous = frame
+        regions = tuple(self._regions(frame)) if isinstance(frame, np.ndarray) else ()
+        if self.regions and regions and all(np.array_equal(a, b) for a, b in zip(regions, self.regions, strict=True)):
+            self.task._coop_gate()
+            if self.task.frame is not frame:
+                self.button = None
+        else:
+            self.button = self.task.ready_drum_button(self.rect) if frame is not None else None
+            self.regions = tuple(area.copy() for area in regions) if self.button else ()
+        if self.button is None:
+            self.regions = ()
+            self.count = 0
+            return None
+        self.count += 1
+        if self.count == 3:
+            self.count = 0
+            return self.button
+        return None
 
 
 class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
@@ -511,6 +555,11 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
     # 开/合一律以「出战」出现/消失为判据，不以入口可见性判断；此面板只换式神不换御魂
     # （御魂走式神录 A 类），左下「加成」相邻但被名称框排除
     PREP_READY_BOX = (0.84, 0.75, 1.0, 0.88)
+    BATTLE_MODE_BOX = (0.015, 0.86, 0.085, 0.98)
+    BATTLE_SKILL_BOX = (0.50, 0.945, 0.995, 1.0)
+    BATTLE_EXIT_PROMPT_BOX = (0.29, 0.33, 0.73, 0.54)
+    BATTLE_EXIT_PROMPT_RE = re.compile(r'(?:退出|离开|结束)(?:本[次场])?(?:战斗|挑战)')
+    BATTLE_POLL_INTERVAL = 0.22
     PREP_PANEL_ENTRY_BOX = (0.015, 0.90, 0.085, 1.0)
     PREP_PANEL_ENTRY_POINT = (0.047, 0.95)
     PREP_PANEL_GROUP_BOX = (0.02, 0.26, 0.135, 0.90)
@@ -608,6 +657,10 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
         if frame is None:
             return None
         box = self.box_of_screen(*(rect or self.PREP_READY_BOX))
+        area = frame[box.y:box.y + box.height, box.x:box.x + box.width]
+        # 暗色过场中连一个浅金色像素都没有时，文字和模板均无需识别。
+        if not self._light_drum_pixels(area).any():
+            return None
         hits = self.ocr(box=box, frame=frame)
         button = next((hit for hit in hits if hit.name.strip() == '准备'), None)
         if button is None:
@@ -619,58 +672,67 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
             return None
         face = frame[button.y:button.y + button.height, button.x:button.x + button.width]
         if face.size:
-            blue, green, red = (face[:, :, i] for i in range(3))
             # 字样周围的鼓皮呈浅金色，暗鼓即使笔画清晰也没有这片亮色底。
-            light = (red >= 180) & (green >= 140) & (red >= green) & (green > blue)
             # 队伍预设面板只盖住左半屏，右侧亮鼓仍完整可见。先等「出战」面板关闭。
-            if (light.mean() >= 0.55
+            if (self._light_drum_pixels(face).mean() >= 0.55
                     and not self.ocr(match='出战', box=self.box_of_screen(*self.PREP_PANEL_GO_BOX), frame=frame)
                     and self.frame is frame):
                 return button
         return None
 
+    @staticmethod
+    def _light_drum_pixels(area):
+        blue, green, red = (area[:, :, i] for i in range(3))
+        return (red >= 180) & (green >= 140) & (red >= green) & (green > blue)
+
     def new_ready_drum_check(self, rect=None):
         """每个等待窗口独立计数，连续三张新帧均为亮鼓才返回当帧的按钮。"""
-        previous = None
-        count = 0
+        return _ReadyDrumCheck(self, rect)
+
+    def wait_battle_start(self, observe=None, *, timeout=8, rect=None, on_unknown=None, return_on_ready=False):
+        """返回（观察到的状态，是否点过鼓）。组队需要设置自动准备时可在点鼓后返回 ready。"""
+        observe = observe or self.battle_entry_state
+        check_drum = self.new_ready_drum_check(rect)
+        stuck = object()
+        clicks = 0
+        poll_delay = self.BATTLE_POLL_INTERVAL
 
         def check():
-            nonlocal previous, count
-            frame = self.frame
-            if frame is not None and frame is previous:
+            nonlocal clicks, poll_delay
+            poll_delay = self.BATTLE_POLL_INTERVAL
+            if state := observe():
+                return state
+            if button := check_drum():
+                if clicks == 3:
+                    return stuck
+                clicks += 1
+                self.click_box(button, after_sleep=0.5 if return_on_ready else 0)
+                if return_on_ready:
+                    return 'ready'
+                poll_delay = 0.5
                 return None
-            previous = frame
-            button = self.ready_drum_button(rect) if frame is not None else None
-            if button is None:
-                count = 0
-                return None
-            count += 1
-            if count == 3:
-                count = 0
-                return button
-            return None
+            if on_unknown and check_drum.button is None:
+                return on_unknown(bool(clicks))
 
-        return check
+        state = self.wait_until(check, time_out=timeout, settle_time=0,
+                                post_action=lambda: self.sleep(poll_delay))
+        if state is stuck:
+            self.log_warning("连续三次点击后准备鼓仍亮")
+            state = None
+        return state, bool(clicks)
 
-    def wait_click_ready_drum(self, timeout, *, rect=None):
-        button = self.wait_until(self.new_ready_drum_check(rect), time_out=timeout, settle_time=0,
-                                 post_action=lambda: self.sleep(0.22))
-        if not button:
-            return False
-        self.click_box(button, after_sleep=0.5)
-        return True
+    def prepare_battle(self, *, first_battle, observe=None):
+        """点击挑战后的常规准备流程。首场确认自动，后续只处理配置的绿标。"""
+        state, _ = self.wait_battle_start(observe)
+        if state == 'battle':
+            self.apply_battle_controls(first_battle=first_battle)
+        return state
 
-    def prep_enter_battle(self):
-        """等待稳定亮鼓后开战。首击未生效时，每次补点也须重新确认三帧。"""
-        for attempt in range(3):
-            if not self.wait_click_ready_drum(6):
-                return False
-            if self.wait_until(lambda: not self.ready_drum_button(), time_out=2, settle_time=0,
-                               post_action=lambda: self.sleep(0.2)):
-                return True
-            if attempt < 2:
-                self.log_info("准备鼓仍亮，重新确认后补点")
-        return False
+    def apply_battle_controls(self, *, first_battle):
+        """首场确认自动并按配置点绿标，续场只处理绿标。"""
+        if first_battle:
+            return self.change_auto()
+        return self.click_green()
 
     # 「点击屏幕继续」追加屏的判据与动作区已上收 BaseOmjTask 单源（登录/场景门与
     # Back_Home 循环同样消费），本类经继承取用。
@@ -1040,53 +1102,83 @@ class BaseBattleTask(ScrollingListMixin, BaseOmjTask):
         if not self._map_back_home():
             self._back_home_after_task()
 
-    def change_auto(self):
-        """切自动战斗（绿标配置 self.GreenNum 非 0 时顺带标记集火目标）。
+    def battle_result_visible(self):
+        return any(self.find_one(name, threshold=0.9, box=self.B(name))
+                   for name in ('Battle_Success', 'Battle_Failure'))
 
-        每轮先做毫秒级胜利探针，再用单帧 OCR（不阻塞）判底栏 自动/手动——战斗在
-        检测窗内被打完（自动已开+速通队）时，胜利横幅会顶掉底栏，阻塞式轮询会
-        白烧满超时窗才轮到 Find_finish。横幅常驻直到被点击，探针每轮（~0.4s）
-        必能接住，见到即提前收工交 Find_finish 接管结算（对全部共用任务语义
-        正确：胜利=本场已按自动打完，切自动已无意义）。"""
-        bottom_box = self.box_of_screen(0.02, 0.85, 0.99, 1.0)
+    def _read_battle_control(self):
+        """左下模式按钮优先，只有读不到时才查右下式神技能栏。"""
+        frame = self.frame
+        hits = self.ocr(match=re.compile(r'^(?:自动|手动)$'), box=self.box_of_screen(*self.BATTLE_MODE_BOX), frame=frame)
+        if not hits:
+            hits = self.ocr(match=re.compile(r'^(?:妖术|普攻)'), box=self.box_of_screen(*self.BATTLE_SKILL_BOX), frame=frame)
+        if hits and not self._exit_prompt_covers_battle(frame) and self.frame is frame:
+            return hits[0]
+        return None
+
+    def _exit_prompt_covers_battle(self, frame):
+        """退出弹窗下仍可读到底栏。确定按钮右侧呈金色时才核对弹窗正文。"""
+        if not isinstance(frame, np.ndarray):
+            return False
+        h, w = frame.shape[:2]
+        gold = frame[int(0.615 * h):int(0.622 * h), int(0.605 * w):int(0.615 * w), :3]
+        if not gold.size:
+            return False
+        mask = cv2.inRange(gold, (78, 160, 217), (110, 192, 249))
+        if cv2.countNonZero(mask) < 0.7 * mask.size:
+            return False
+        return bool(self.ocr(match=self.BATTLE_EXIT_PROMPT_RE,
+                             box=self.box_of_screen(*self.BATTLE_EXIT_PROMPT_BOX), frame=frame))
+
+    def battle_controls_visible(self):
+        frame = self.frame
+        button = self._read_battle_control()
+        if button and isinstance(frame, np.ndarray) and self.frame is frame:
+            self._entry_control = ref(frame), time.monotonic(), button
+        return bool(button)
+
+    def battle_entry_state(self):
+        if self.battle_result_visible():
+            return 'settled'
+        if self.battle_controls_visible():
+            return 'battle'
+        return None
+
+    def _take_entry_control(self):
+        # 仅消费刚确认开战的同一帧。等待、输入或换帧后重新读取。
+        seen = getattr(self, '_entry_control', None)
+        self._entry_control = None
+        if seen and time.monotonic() - seen[1] <= self.BATTLE_POLL_INTERVAL:
+            frame = seen[0]()
+            if frame is not None and frame is self.frame:
+                return seen[2]
+        return None
+
+    def _wait_auto_control(self, *, switch_manual, timeout):
+        def act(button):
+            if button.name == '手动':
+                if switch_manual:
+                    self.click(button, after_sleep=0.6)
+                    self.log_info("已点击手动，等待自动战斗生效")
+                return None
+            if target := self.GreenNum:
+                self.click_rect_random(self.green_rects[target], after_sleep=1)
+            return 'auto'
 
         def check():
-            if self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success')):
-                self.log_info("战斗已胜利，跳过自动检测")
-                return True
-            if self.ocr(match=re.compile('妖术|普攻|自动'), box=bottom_box):
-                self.log_info("当前已为自动战斗")
-                self.sleep(0.3)
-                if self.GreenNum != 0:
-                    self.click_rect_random(self.green_rects[self.GreenNum], after_sleep=1)
-                    return True
-                return True
-            elif res := self.ocr(match=re.compile('手动'),
-                                  box=self.box_of_screen(0.02, 0.88, 0.08, 0.96)):
-                self.click(res[0])
-                self.sleep(0.6)   # 留足翻转渲染时间，减少下一轮验证窗内的冗余补点
-                self.log_info("切换为自动战斗")
-                if self.GreenNum != 0:
-                    self.click_rect_random(self.green_rects[self.GreenNum], after_sleep=1)
-                return False
-            return False
-        if self.wait_until(check, time_out=5, settle_time=0, raise_if_not_found=False,
-                           post_action=lambda: self.sleep(0.2)):
-            return True
+            if self.battle_result_visible():
+                return 'settled'
+            if button := self._read_battle_control():
+                return act(button)
+
+        if (button := self._take_entry_control()) and (state := act(button)):
+            return state
+        return self.wait_until(check, time_out=timeout, settle_time=0, post_action=lambda: self.sleep(0.2))
+
+    def change_auto(self):
+        """确认自动或已结算。手动切换后重新确认，绿标只点一次。"""
+        return bool(self._wait_auto_control(switch_manual=True, timeout=5))
 
     def click_green(self):
-        """标记绿标（协战集火目标）；未配置（self.GreenNum=0）静默跳过。"""
-        if self.GreenNum == 0:
-            return False  # 未配置绿标（0=不绿标），静默跳过，不打「准备标记绿标」日志
-        self.log_info("准备标记绿标")
-        if self.wait_ocr(
-                match=re.compile('妖术|普攻|自动'),
-                box=self.box_of_screen(0.02, 0.85, 0.99, 1.0),
-                time_out=8
-        ):
-            self.sleep(0.3)
-            rect = self.green_rects[self.GreenNum]
-            self.log_info(f"点击绿标 {rect}")
-            self.click_rect_random(rect, after_sleep=1)
-            return True
-        return False
+        """仅在自动战斗界面点击配置的绿标，战斗结束时直接返回。"""
+        return bool(self.GreenNum and self._wait_auto_control(switch_manual=False, timeout=8) == 'auto')

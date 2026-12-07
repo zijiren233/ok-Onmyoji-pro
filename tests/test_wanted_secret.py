@@ -311,6 +311,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
 
         def fake_find_finish(bt):
             task.find_finish_inputs.append(bt)
+            task.texts = [t for t in task.texts if t[2] != '自动']
             if '补点' in task.order:
                 task.order.remove('补点')   # 新场次补点标记复位
             names = [t[2] for t in task.texts]
@@ -375,6 +376,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
                     task.order.append('补点')
                     return
                 task.texts = [t for t in task.texts if t[2] != '准备']
+                task.texts.append((0.05, 0.92, '自动'))
         task.on_click = on_click
         return task
 
@@ -402,6 +404,18 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         self.assertEqual([c for c in task.clicks if c[0] == 'box'].count(('box', '准备')), 3)
         self.assertEqual(len(task.find_finish_inputs), 3)
         self.assertTrue(task.exit_calls[0])                # 停在准备页：退出先点返回箭头
+
+    def test_already_settled_skips_ready_auto_and_marking(self):
+        for trigger_count in (1, 2):
+            with self.subTest(trigger_count=trigger_count):
+                task = self._task(remaining=2, post_challenge='void')
+                task.trigger_count = trigger_count
+                task.features = [(0.30, 0.20, 'Battle_Success')]
+                self.assertTrue(task._secret_recommended_battle(dict(self.PICK)))
+                self.assertEqual(len(task.find_finish_inputs), 1)
+                self.assertNotIn(('box', '准备'), task.clicks)
+                self.assertEqual(task.change_auto_calls, [])
+                self.assertEqual(task.click_green_calls, [])
 
     def test_final_landing_none_blind_clicks_prep_back(self):
         """战后落点异常（副本页/准备页都不在）：先补一拍准备页返回盲点再走兜底退出，退出仍按非准备页口径。"""
@@ -472,7 +486,10 @@ class SecretRecommendedBattleTest(unittest.TestCase):
 
     def test_page_lost_after_battle_accepts_partial(self):
         """战后既无「挑战」也无「准备」（落点异常）→ 接受已打场次（1 场）走兜底退出。"""
+        from unittest.mock import Mock
+
         task = self._task()
+        task._secret_wait_next_round = Mock(wraps=task._secret_wait_next_round)
 
         def fake_find(bt):
             task.find_finish_inputs.append(bt)
@@ -484,6 +501,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         self.assertIs(res, True)
         self.assertEqual(len(task.find_finish_inputs), 1)
         self.assertEqual(len(task.exit_calls), 1)
+        task._secret_wait_next_round.assert_called_once_with()
         self.assertTrue(any('剩余场次取消' in w for w in task.warnings))
 
     def test_stamina_gate_quits_before_first_fight(self):

@@ -8,8 +8,8 @@ from tests._vision_frames import VisionFrameTest
 
 
 class GateAndRestartFrameTest(VisionFrameTest):
-    def poll_three_frames(self, condition, **_):
-        for _ in range(3):
+    def poll_entry(self, condition, **_):
+        for _ in range(4):
             self.executor.frame = self.executor.frame.copy()
             if result := condition():
                 return result
@@ -22,7 +22,11 @@ class GateAndRestartFrameTest(VisionFrameTest):
         def advance(text, **_):
             expected, frame = next(upcoming)
             self.assertIn(expected, text.name)
-            self.set_frame(frame)
+            if isinstance(frame, str):
+                self.set_frame(frame)
+            else:
+                self.executor.frame = frame
+                self.executor.method = SimpleNamespace(width=frame.shape[1], height=frame.shape[0])
 
         def wait_click(match, box, **_):
             hits = task.wait_ocr(match=match, box=box)
@@ -37,6 +41,7 @@ class GateAndRestartFrameTest(VisionFrameTest):
     def test_gate_route_starts_and_completes_the_requested_round(self):
         from src.tasks.GateTask import GateTask
 
+        battle = self.gate_round_panels()['36']
         for start_from_progress, target, button in ((True, 36, '确定'), (False, 1, '取消')):
             with self.subTest(button=button):
                 task = self.task(GateTask)
@@ -49,7 +54,7 @@ class GateAndRestartFrameTest(VisionFrameTest):
                 task._back_home_after_task = Mock()
                 task.change_auto = Mock()
                 task._watch_target = Mock(return_value=True)
-                task.wait_until = self.poll_three_frames
+                task.wait_until = self.poll_entry
                 transitions = [('阴界之门', '197'), ('阴界之门', '198')]
                 if start_from_progress:
                     task.config.update({'Preset Enable': True, 'Team Name': '阴界之门', 'Group Name': '默认分组'})
@@ -60,7 +65,7 @@ class GateAndRestartFrameTest(VisionFrameTest):
                         self.set_frame('199')
 
                     task.click_relative = open_preset
-                transitions.extend([('挑战', '200'), (button, '201'), ('准备', '202')])
+                transitions.extend([('挑战', '200'), (button, '201'), ('准备', battle)])
                 steps = self.replay_clicks(task, transitions)
 
                 def start_challenge(rect, **_):
@@ -70,6 +75,7 @@ class GateAndRestartFrameTest(VisionFrameTest):
                 task.click_rect_random = start_challenge
                 self.assertTrue(task.run())
                 self.assertEqual(list(steps), [])
+                task.change_auto.assert_called_once_with()
                 task._watch_target.assert_called_once_with(target)
                 task._back_home_after_task.assert_called_once()
 
@@ -81,9 +87,10 @@ class GateAndRestartFrameTest(VisionFrameTest):
         task.change_auto = Mock()
         self.set_frame('202')
         steps = self.replay_clicks(task, [('准备', '92')])
-        task.wait_until = self.poll_three_frames
+        task.wait_until = self.poll_entry
         self.assertFalse(task._ready_loop())
         self.assertEqual(list(steps), [])
+        task.change_auto.assert_not_called()
 
     def test_gate_new_challenge_does_not_skip_on_guild_progress(self):
         from src.tasks.GateTask import GateTask
@@ -107,11 +114,10 @@ class GateAndRestartFrameTest(VisionFrameTest):
         self.assertFalse(task.battle())
         task._back_home_after_task.assert_not_called()
 
-    def test_gate_battle_rounds_exit_and_settle_on_real_text(self):
+    @staticmethod
+    def gate_round_panels():
         import cv2
         import numpy as np
-
-        from src.tasks.GateTask import GateTask
 
         sheet = cv2.imdecode(np.fromfile(Path(__file__).with_name('fixtures') / 'gate_rounds.png',
                                          dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -124,7 +130,13 @@ class GateAndRestartFrameTest(VisionFrameTest):
                                  ('result', 707, 628, 502, 82)):
             panels[name][y:y+h, x:x+w] = sheet[offset:offset+h, :w]
             offset += h
+        return panels
 
+    def test_gate_battle_rounds_exit_and_settle_on_real_text(self):
+        import cv2
+        from src.tasks.GateTask import GateTask
+
+        panels = self.gate_round_panels()
         for width in (1280, 1600, 1920, 2560):
             with self.subTest(width=width):
                 task = self.task(GateTask)

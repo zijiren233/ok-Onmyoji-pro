@@ -218,12 +218,7 @@ class HeroTask(BuffBattleTask):
                     return False
                 continue
 
-            if self.count == 1:
-                self.log_info("进入检测1")
-                self.log_info("检测是否为自动")
-                self.change_auto()
-            else:
-                self.click_green()
+            self.prepare_battle(first_battle=self.count == 1)
             res = self.Find_finish(self.BattleTime)
             if res == 2:
                 self.log_warning("战斗失败！！")

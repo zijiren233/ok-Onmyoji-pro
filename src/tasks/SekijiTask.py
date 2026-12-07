@@ -178,13 +178,8 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
                                    box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
                                    raise_if_not_found=False, time_out=6, after_sleep=1):
             self.log_info("点击挑战")
-            self._round_entered = True
         else:
             self.log_warning("石距房间找不到「挑战」按钮")
-
-    def _first_round_switch(self):
-        """首场确认自动战斗。"""
-        self.change_auto()
 
     # ---------- 大厅「自动轮换」开关 ----------
 

@@ -1479,38 +1479,57 @@ class FightFlowTest(unittest.TestCase):
         task.texts = [TAG, CHALLENGE_BTN]
         task.switch_team_by_page_panel = lambda *a, **k: True
         task.Lock_team = lambda *a, **k: False
-        task.on_click = lambda kind, key: task.features.append((0.92, 0.81, 'Ready_Drum')) if key == '挑战' else None
-        def prepare():
-            task.clicks.append(('prepare',))
-            task.texts = [BATTLE_HP]
-            return True
-        task.prep_enter_battle = prepare
+        def click(_, key):
+            if key == '挑战':
+                task.features = [(0.92, 0.81, 'Ready_Drum')]
+            elif key == 'Ready_Drum':
+                task.features = []
+                task.texts = [BATTLE_HP]
+
+        def poll(condition, **_):
+            for _ in range(4):
+                task.frame = FakeFrame()
+                if state := condition():
+                    return state
+
+        task.on_click = click
+        task.wait_until = poll
         task._battle_watch = lambda *a, **k: (True, 1)
         self.assertEqual(task.fight_card(task.CARDS[0], '神龙暗域#1'), ('ok', 1))
-        self.assertEqual(task.clicks.count(('prepare',)), 1)
+        self.assertEqual(task.clicks.count(('box', 'Ready_Drum')), 1)
 
     def test_prepare_can_transition_directly_to_battle_or_settlement(self):
         for page, clicked in (('battle', False), ('settlement', False), ('settlement', True), ('unknown', True)):
             with self.subTest(page=page, clicked=clicked):
                 task = self._battle_task(mode='限时打满')
                 task.texts = [TAG, CHALLENGE_BTN]
-                def click(_, key):
-                    if key == '挑战':
-                        task.features = [(0.92, 0.81, 'Ready_Drum')]
-                    elif key == CONTINUE_CENTER:
-                        task.texts = []
-                task.on_click = click
-                def auto_enter():
+                def advance():
                     task.features = []
                     task.texts = {'battle': [BATTLE_HP], 'settlement': [SETTLE_TXT, DAMAGE_NUM, TIP],
                                   'unknown': []}[page]
-                    return clicked
-                task.prep_enter_battle = auto_enter
+
+                def click(_, key):
+                    if key == '挑战':
+                        task.features = [(0.92, 0.81, 'Ready_Drum')]
+                    elif key == 'Ready_Drum':
+                        advance()
+                    elif key == CONTINUE_CENTER:
+                        task.texts = []
+                task.on_click = click
+                def poll(condition, **_):
+                    for _ in range(4):
+                        task.frame = FakeFrame()
+                        if state := condition():
+                            return state
+                        if task.features and not clicked:
+                            advance()
+                task.wait_until = poll
                 task._battle_watch = lambda *a, **k: (True, 123)
                 expected = {'battle': ('ok', 123), 'settlement': ('ok', 64_363_257),
                             'unknown': ('failed', None)}[page]
                 self.assertEqual(task.fight_card(task.CARDS[0], '神龙暗域#1'), expected)
                 self.assertEqual(task.clicks.count(('box', '挑战')), 1)
+                self.assertEqual(task.clicks.count(('box', 'Ready_Drum')), int(clicked))
                 self.assertEqual(task.clicks.count(('rel', CONTINUE_CENTER)), int(page == 'settlement'))
                 self.assertEqual(task.change_auto_calls, int(page == 'battle'))
 

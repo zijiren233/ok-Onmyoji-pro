@@ -235,11 +235,8 @@ class GameEventsBattleTask(BaseBattleTask):
                 if not self._start_challenge():
                     return cleared > 0
 
-                if first_battle:
-                    self.change_auto()
-                    first_battle = False
-                else:
-                    self.click_green()
+                self.prepare_battle(first_battle=first_battle)
+                first_battle = False
                 res = self.Find_finish(self.BattleTime)
                 if res == 3:
                     if self._stamina_recent():

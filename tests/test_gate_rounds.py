@@ -41,7 +41,7 @@ class GateReadyLoopTest(unittest.TestCase):
         return task
 
     def _wait_three_drum_frames(self, task, condition):
-        for _ in range(2):
+        for _ in range(3):
             task.frame = FakeFrame()
             self.assertIsNone(condition())
         task.frame = FakeFrame()
@@ -55,7 +55,7 @@ class GateReadyLoopTest(unittest.TestCase):
         def wait_until(condition, **_):
             if task.texts == [DRUM]:
                 return self._wait_three_drum_frames(task, condition)
-            if not task.texts:
+            if task.texts == [(0.455, 0.04, '第1轮')]:
                 for current in frames:
                     task.texts = [(0.455, 0.04, current)]
                     observed.append(current)
@@ -67,7 +67,7 @@ class GateReadyLoopTest(unittest.TestCase):
         def on_click(kind, key):
             k = (round(key[0], 3), round(key[1], 3)) if kind == 'rel' else key
             if kind == 'box' and key == '准备':
-                task.texts = []
+                task.texts = [(0.455, 0.04, '第1轮')]
             if kind == 'rel' and k == EXIT_CENTER:
                 task.texts = [(0.50, 0.395, '退出后根据当前消灭数立即结算奖励，但今日将无法再参与阴界之门'), CONFIRM]
             if kind == 'box' and key == '确定':
@@ -140,10 +140,25 @@ class GateReadyLoopTest(unittest.TestCase):
                     return condition()
 
                 task.wait_until = wait_until
-                task.on_click = lambda kind, key: task.texts.append(TITLE) if key == CONTINUE_CENTER else None
+                def on_click(kind, key):
+                    if key == '准备':
+                        task.texts = [(0.455, 0.04, '第36轮')]
+                    elif key == CONTINUE_CENTER:
+                        task.texts.append(TITLE)
+
+                task.on_click = on_click
                 self.assertTrue(task._ready_loop(36))
                 self.assertEqual(('box', '准备') in task.clicks, DRUM in first_page)
                 self.assertNotIn(('rel', EXIT_CENTER), task.clicks)
+                self.assertEqual(task.order, [] if SETTLE in first_page else ['auto'])
+
+    def test_drum_followed_by_settlement_skips_auto(self):
+        task = self._task([DRUM])
+        task.wait_until = lambda condition, **_: self._wait_three_drum_frames(task, condition)
+        task.on_click = lambda kind, key: setattr(task, 'texts', [SETTLE] if key == '准备' else [TITLE])
+        self.assertTrue(task._ready_loop(36))
+        self.assertEqual(task.clicks, [('box', '准备'), ('rel', CONTINUE_CENTER)])
+        self.assertEqual(task.order, [])
 
     def test_progress_extends_timeout_but_stuck_round_does_not(self):
         from unittest.mock import patch

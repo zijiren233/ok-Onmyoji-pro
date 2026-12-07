@@ -78,6 +78,28 @@ def _make_task(cls, **config):
 
 
 @_requires_ok
+class DungeonRoundTest(unittest.TestCase):
+    def test_auto_ready_only_for_supported_dungeons_and_requires_battle(self):
+        from unittest.mock import Mock
+
+        from src.tasks.SekijiTask import SekijiTask
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        for cls in (TrueOrochiTask, SekijiTask, AwakeTask, SoulZonesTask):
+            with self.subTest(task=cls.__name__):
+                t = _make_task(cls, UserStatus='队长')
+                t.count = 2
+                t._round_entered = True
+                t._battle_ready_up = Mock(return_value='ready')
+                t.wait_battle_start = Mock(return_value=(None, True))
+                t.click_green = Mock()
+                self.assertFalse(t._prepare_dungeon_round())
+                self.assertFalse(t._round_entered)
+                self.assertEqual(t._battle_ready_up.call_count, int(cls is TrueOrochiTask))
+                t.click_green.assert_not_called()
+
+
+@_requires_ok
 class MroCompatTest(unittest.TestCase):
     """P 组 BuffBattleTask 混入 HomeBuffMixin 后，四个任务类不得再显式声明该 Mixin。"""
 
@@ -211,7 +233,7 @@ class SoulZonesIdentityTest(unittest.TestCase):
         self.assertTrue(t.invitation())
         # leader_battle：消费标志 → 专属匹配连战循环（成员语义：无邀请、无好友等待）
         t.add_text(0.122, 0.057, '协战队伍')   # 房间标题=在房
-        t._wait_matched_room_start = lambda: calls.append('wait_start') or True
+        t._wait_matched_room_start = lambda: calls.append('wait_start') or 'battle'
         t._wait_battle_result = lambda: calls.append('battle') or True
         self.assertTrue(t.leader_battle())
         self.assertNotIn('SCENE_SENTINEL', calls)
@@ -222,6 +244,7 @@ class SoulZonesIdentityTest(unittest.TestCase):
 
     def test_leader_battle_scene_path_untouched(self):
         t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=1)
+        t.ready_drum_button = lambda rect=None: None
         self.assertFalse(t._hub_matched)
         t.add_text(0.17, 0.765, '通关时间00:23')  # 66/67 结算常驻文字：桩环境假胜一轮
         # 队长走基类队长循环（大厅标志未置位时不误入匹配路分支）
@@ -230,6 +253,7 @@ class SoulZonesIdentityTest(unittest.TestCase):
 
     def _room_task(self, texts_with_room=True, remove_on_second_wait=False):
         t = _make_task(SoulZonesTask, UserStatus='自动匹配')
+        t.ready_drum_button = lambda rect=None: None
         if texts_with_room:
             t.add_text(0.122, 0.057, '协战队伍')  # 114/161/162/191 房间标题实测同位
         calls = []
@@ -238,6 +262,7 @@ class SoulZonesIdentityTest(unittest.TestCase):
             calls.append(1)
             if remove_on_second_wait and len(calls) >= 2:
                 t.remove_text('协战队伍')
+                t.add_text(0.05, 0.92, '手动')
 
         def wait_until(condition, time_out=0, settle_time=-1, raise_if_not_found=False,
                        post_action=None, pre_action=None):
@@ -249,13 +274,29 @@ class SoulZonesIdentityTest(unittest.TestCase):
 
     def test_wait_matched_room_start_two_phases(self):
         t, calls = self._room_task(remove_on_second_wait=True)
-        self.assertTrue(t._wait_matched_room_start())  # 先确认进房、再等标题消失=开打
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(t._wait_matched_room_start(), 'battle')
+        self.assertEqual(len(calls), 3)  # 进房、离房、确认战斗
 
     def test_wait_matched_room_never_enters_fails(self):
-        t, calls = self._room_task(texts_with_room=False)
-        self.assertFalse(t._wait_matched_room_start())
-        self.assertTrue(any('未进入房间' in s for s in t.snapshots))
+        for count in (1, 2):
+            with self.subTest(count=count):
+                t, _ = self._room_task(texts_with_room=False)
+                t.count = count
+                self.assertFalse(t._wait_matched_room_start())
+                self.assertTrue(any('未进入房间' in s for s in t.snapshots))
+
+    def test_host_already_finished_skips_rejoin_and_auto(self):
+        from unittest.mock import Mock
+
+        t = _make_task(SoulZonesTask, UserStatus='自动匹配', AttackNumber=1)
+        t.features.append((0.3, 0.2, 'Battle_Success'))
+        t._rejoin_matched_room = Mock(side_effect=AssertionError('不可在结算时重新匹配'))
+        t._wait_battle_result = Mock(return_value=True)
+        self.assertEqual(t._wait_matched_room_start(), 'settled')
+        self.assertTrue(t._matched_member_loop())
+        t._wait_battle_result.assert_called_once_with()
+        self.assertEqual(t.change_auto_calls, 0)
+        self.assertEqual(t.count, 2)
 
     def test_wait_matched_room_host_never_starts_fails(self):
         t, calls = self._room_task()  # 房间标题一直在：房主不开打 → 超时失败
@@ -267,18 +308,20 @@ class SoulZonesIdentityTest(unittest.TestCase):
             with self.subTest(landing=landing):
                 t = _make_task(SoulZonesTask, UserStatus='自动匹配', AttackNumber=1)
                 t.add_text(0.12, 0.057, '协战队伍')
+                t.ready_drum_button = lambda rect=None: None
 
-                def leave_room():
-                    t.remove_text('协战队伍')
-                    if landing == '庭院':
-                        t.features.append((0.5, 0.4, 'Home_Town'))
-                    else:
-                        t.add_text(0.12, 0.057, '组队')
-                        t.add_text(0.84, 0.87, '创建队伍')
-                    return True
+                def transition(condition, **kw):
+                    if kw['time_out'] == t.MATCH_ROOM_AUTO_START_TIMEOUT:
+                        t.remove_text('协战队伍')
+                        if landing == '庭院':
+                            t.features.append((0.5, 0.4, 'Home_Town'))
+                        else:
+                            t.add_text(0.12, 0.057, '组队')
+                            t.add_text(0.84, 0.87, '创建队伍')
+                    return condition()
 
                 from unittest.mock import Mock
-                t._wait_matched_room_start = leave_room
+                t.wait_until = transition
                 t._wait_battle_result = Mock()
                 t.auto_match = Mock(return_value=False)
                 self.assertFalse(t._matched_member_loop())
@@ -298,10 +341,23 @@ class SoulZonesIdentityTest(unittest.TestCase):
                 t = _make_task(SoulZonesTask)
                 t.count = count
                 calls = []
-                t.find_one = lambda *a, **kw: calls.append('finish') or both
+                t.find_one = lambda *a, **kw: calls.append('finish') or ('finish' if both else None)
                 t.ocr = lambda **kw: calls.append('treasure') or both
-                self.assertEqual(t.Treasure(), result)
+                t.battle_result_visible = lambda: False
+                self.assertEqual(t._solo_result(), result)
                 self.assertEqual(calls, order)
+
+    def test_solo_round_rejects_missing_challenge_and_skips_auto_on_finish(self):
+        from unittest.mock import Mock
+
+        t = _make_task(SoulZonesTask, UserStatus='单人')
+        t._wait_battle_result = Mock(side_effect=AssertionError('无需再等结算'))
+        self.assertFalse(t._alone_round())
+        t.add_text(0.91, 0.83, '挑战')
+        t.features.append((0.3, 0.2, 'Battle_Finish'))
+        self.assertTrue(t._alone_round())
+        self.assertEqual(t.clicks, [('ocr', '挑战'), ('box', 'Battle_Finish')])
+        self.assertEqual(t.change_auto_calls, 0)
 
 
 @_requires_ok
@@ -515,7 +571,7 @@ class YoukaiIdentityTest(unittest.TestCase):
         t.add_text(0.06, 0.93, '预设')  # 准备页竖签（开打信号）
         seq = []
         t._hub_match_room = lambda: seq.append('room') or True
-        t.wait_click_ready_drum = lambda timeout: seq.append('ready') or True
+        t.wait_battle_start = lambda observe, **kw: seq.append('ready') or ('battle', True)
         t._wait_and_click_settle = lambda rect=None: seq.append('settle') or True
         self.assertTrue(t._matched_battle_loop())
         self.assertEqual(seq, ['room', 'ready', 'settle'])
@@ -549,17 +605,21 @@ class YoukaiIdentityTest(unittest.TestCase):
 
         def fake_room():
             rooms.append(1)
-            t.remove_text('协战队伍')   # 每次匹配进的房打完即散
+            t.features.clear()
+            t.add_text(0.06, 0.93, '预设')
             return len(rooms) < 3
 
         def fake_settle(rect=None):
             settles.append(t.count)
             t.remove_text('协战队伍')
+            t.remove_text('预设')
+            t.features.append((0.5, 0.4, 'Home_Town'))
             return True
 
         t._hub_match_room = fake_room
         t._wait_and_click_settle = fake_settle
-        t.wait_click_ready_drum = lambda timeout: False  # 游戏已自动开战
+        t.ready_drum_button = lambda: None
+        t.wait_battle_start = lambda observe, **kw: ('battle', False)
         self.assertFalse(t._matched_battle_loop())   # 第三次重配失败才收场
         self.assertEqual(settles, [1, 2, 3])         # 每次重配进房都打了一场
         self.assertEqual(len(rooms), 3)              # 三次重配（第三次失败收场）
