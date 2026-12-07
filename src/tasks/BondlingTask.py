@@ -420,13 +420,9 @@ class BondlingTask(BaseBattleTask):
 
     # ---------- 探查（普通战斗攒球） ----------
 
-    def _wait_battle_entry(self, *, locked, after_preset=False, capture=False):
-        """锁阵后等待自动开战。未确认锁阵时，只点持续显示的准备按钮。"""
-        ready_since = None
-        ready_clicked = False
-
+    def _wait_battle_entry(self, after_preset=False, capture=False):
+        """区分战斗、快速结算和准备页。应用探查预设后也可能仍在首页。"""
         def state():
-            nonlocal ready_since, ready_clicked
             if self._stamina_recent():
                 return 'stopped'
             if self.ocr(match=re.compile('^(自动|手动)$'), box=self.box_of_screen(*self.BATTLE_MODE_BOX)):
@@ -434,28 +430,21 @@ class BondlingTask(BaseBattleTask):
             if self.find_one('Battle_Success', threshold=0.9, box=self.B('Battle_Success')) or self.find_one(
                     'Battle_Failure', threshold=0.9, box=self.B('Battle_Failure')):
                 return 'result'
+            if self.ocr(match='准备', box=self.box_of_screen(*self.PREP_READY_BOX)):
+                return 'ready'
             if capture and (self.find_one('Bondling_ManualPlate', threshold=0.82,
                                           box=self.box_of_screen(*self.MANUAL_PLATE_BOX)) or self.ocr(
                     match=[self.CAP_WIN_TITLE, re.compile(r'^(?:放弃结契|再次结契|升至(?:10|20)级解锁)$')],
                     box=self.box_of_screen(*self.CAP_RESULT_BOX))):
                 return 'result'
-            if after_preset and not ready_clicked and self._stone_screen() == 'search':
+            if after_preset and self._stone_screen() == 'search':
                 return 'search'
-            if not locked and not ready_clicked:
-                ready = self.ocr(match=re.compile('^准备$'), box=self.box_of_screen(*self.PREP_READY_BOX))
-                if not ready:
-                    ready_since = None
-                elif ready_since is None:
-                    ready_since = time.monotonic()
-                elif time.monotonic() - ready_since >= 2:
-                    # 使用本帧的按钮。自动开战时短暂出现的鼓会消失，原位置随即变成式神。
-                    self.click_box(ready[0], after_sleep=0)
-                    ready_clicked = True
-                    return 'ready'
             return None
 
         screen = self.wait_until(state, time_out=8, settle_time=0)
         if screen == 'ready':
+            self.prep_enter_battle()
+            after_preset = False
             screen = self.wait_until(state, time_out=8, settle_time=0)
         if screen not in ('battle', 'result', 'search', 'stopped'):
             self.log_warning("未能确认契灵挑战已开始，停止任务", screenshot=True)
@@ -490,7 +479,7 @@ class BondlingTask(BaseBattleTask):
                 continue
             team = str(self.config.get("Explore Team Name") or "").strip()
             group = str(self.config.get("Explore Group Name") or "").strip()
-            locked = self.Lock_team(self.LOCK_BOX, confirm=2)
+            self.Lock_team(self.LOCK_BOX)
             screen = 'search'
             if (self.config.get("Explore Preset Enable") and team
                     and self._explore_team_ready != (group, team)):
@@ -507,14 +496,14 @@ class BondlingTask(BaseBattleTask):
                 self._bondling_team_ready = None
                 if self._cap_hit('契灵', '探查阶段'):
                     return True
-                screen = self._wait_battle_entry(locked=locked, after_preset=True)
+                screen = self._wait_battle_entry(after_preset=True)
             if screen == 'search':
                 clicked = self.wait_click_ocr(match='探查', box=self.box_of_screen(*self.SEARCH_BTN_BOX),
                                               time_out=2, raise_if_not_found=False, after_sleep=0.4)
                 if clicked and self._cap_hit('契灵', '探查阶段'):
                     return True
                 # 预设出战的转场可能在两次识别间发生，按钮消失后按实际战斗画面接续。
-                screen = self._wait_battle_entry(locked=locked)
+                screen = self._wait_battle_entry()
             empty = 0
             if screen == 'stopped':
                 return self._stamina_quit("契灵探查")
@@ -1104,7 +1093,7 @@ class BondlingTask(BaseBattleTask):
             if not self._ensure_catch_ui() or not self._target_matches():
                 self.log_warning("挑战前未确认目标契灵详情", screenshot=True)
                 return 'error'
-            locked = self.Lock_team(self.LOCK_BOX, confirm=2)
+            self.Lock_team(self.LOCK_BOX)
             if not self.wait_click_ocr(match=re.compile('^(挑战|开战)$'), box=self.box_of_screen(*self.FIRE_BOX),
                                        raise_if_not_found=False, time_out=3, after_sleep=0.4):
                 self.snapshot("契灵-找不到挑战按钮")
@@ -1113,7 +1102,7 @@ class BondlingTask(BaseBattleTask):
                 return 'error'
             if self._cap_hit('契灵', '结契阶段'):
                 return 'done'
-            screen = self._wait_battle_entry(locked=locked, capture=True)
+            screen = self._wait_battle_entry(capture=True)
             if screen == 'stopped':
                 self._stamina_quit("契灵结契")
                 return 'done'

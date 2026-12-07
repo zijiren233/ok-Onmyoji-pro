@@ -93,13 +93,12 @@ class BondlingModeTest(unittest.TestCase):
                 task.config.update({'Bondling Mode': '只刷探查', 'AttackNumber': 1,
                                     'Explore Preset Enable': True, 'Explore Team Name': '探查队'})
                 actions = []
-                task.Lock_team.side_effect = lambda *args, **kw: actions.append('lock') or True
+                task.Lock_team.side_effect = lambda *args: actions.append('lock')
                 task.switch_team_by_page_panel = Mock(side_effect=lambda *a, **kw: actions.append('preset') or True)
                 task.wait_click_ocr.side_effect = lambda **kw: actions.append('search') or True
                 task._wait_battle_entry.side_effect = [screen, 'battle']
                 self.assertEqual(task._run_impl(), screen != 'error')
                 self.assertEqual(actions, ['lock', 'preset'] + (['search'] if screen == 'search' else []))
-                self.assertTrue(all(call.kwargs['locked'] for call in task._wait_battle_entry.call_args_list))
                 self.assertEqual(task.Find_finish.call_count, int(screen != 'error'))
                 self.assertEqual(task.change_auto.call_count, int(screen in ('search', 'battle')))
 
@@ -230,36 +229,8 @@ class BondlingBattleEntryFrames(VisionFrameTest):
                                  ('302', 'error'), ('306', 'error'), ('76', 'battle'), ('211', 'battle')):
             with self.subTest(frame=number):
                 self.set_frame(number)
-                self.assertEqual(task._wait_battle_entry(locked=True), expected)
-
-    def test_auto_entry_does_not_click_the_drum_as_it_turns_into_the_battlefield(self):
-        from src.tasks.BondlingTask import BondlingTask
-
-        for locked, frames, expected, clicks in (
-                (True, ['219', '219', '219', '76'], 'battle', 0),
-                (True, ['219'] * 5, 'error', 0),
-                (False, ['219', '76'], 'battle', 0),
-                (False, ['219', '44', '219', '76'], 'battle', 0),
-                (False, ['219', '219', '219', '219', '76'], 'battle', 1),
-                (False, ['219'] * 6, 'error', 1)):
-            with self.subTest(locked=locked, frames=frames):
-                task = self.task(BondlingTask)
-                pending = iter(enumerate(frames))
-                now = 0
-                task.click_box = Mock()
-
-                def poll(check, **_):
-                    nonlocal now
-                    for elapsed, frame in pending:
-                        now = elapsed
-                        self.set_frame(frame)
-                        if result := check():
-                            return result
-                    return None
-
-                task.wait_until = poll
-                with patch('src.tasks.BondlingTask.time.monotonic', side_effect=lambda: now):
-                    self.assertEqual(task._wait_battle_entry(locked=locked, capture=True), expected)
-                self.assertEqual(task.click_box.call_count, clicks)
-                if clicks:
-                    self.assertEqual(task.click_box.call_args.args[0].name, '准备')
+                self.assertEqual(task._wait_battle_entry(), expected)
+        self.set_frame('219')
+        task.prep_enter_battle = Mock(side_effect=lambda: self.set_frame('76') or True)
+        self.assertEqual(task._wait_battle_entry(), 'battle')
+        task.prep_enter_battle.assert_called_once_with()
