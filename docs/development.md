@@ -30,9 +30,19 @@ ruff check .
 python -m compileall -q main.py main_debug.py deploy.py src tests tools
 python -m unittest discover tests
 python tools/export_flowcharts.py --check
+python tools/startup_probe.py
 ```
 
-可用 `python tools/export_flowcharts.py --task AbyssShadowsTask` 导出单个任务的流程页，用于检查文本和布局。启动验证应使用同一套框架版本，确认应用和任务能加载。真机验证前确认目标窗口与游戏状态。
+可用 `python tools/export_flowcharts.py --task AbyssShadowsTask` 导出单个任务的流程页，用于检查文本和布局。真机验证前确认目标窗口与游戏状态。
+
+启动探针使用当前 Python 环境，在独立子进程中加载项目配置、注册任务并检查截图保留补丁。工作目录、实例配置、日志、截图和点击截图都位于临时目录。探针使用空设备管理器，跳过游戏连接、任务执行和应用重启。两个临时截图目录均放入过期和近期样本，以验证清理结果。
+
+默认使用任务的初始配置。要复验部署副本并加载已有设置，将 `$working` 设为该副本的根目录，然后运行下列命令。`--config-dir` 只复制指定实例目录顶层的 JSON，原文件保持原样。复验其他实例时同时指定对应编号和配置目录。
+
+```powershell
+python tools/startup_probe.py --project-root $working --config-dir "$working/configs"
+python tools/startup_probe.py --project-root $working --instance 2 --config-dir "$working/configs/instance_2"
+```
 
 用应用的 OCR 和模板引擎回放真实截图，覆盖目标页面、同页干扰项与其他页面。记录截图状态和分辨率。`tools/ocr_audit.py` 可检查 OCR 裁框与置信度，`tools/tpl_match.py` 可按素材编号查看 OpenCV 的原始匹配分数；运行时模板还可能使用掩膜。
 
