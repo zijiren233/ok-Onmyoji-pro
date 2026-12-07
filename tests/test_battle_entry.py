@@ -139,8 +139,12 @@ class ChangeAutoVictoryTest(unittest.TestCase):
             return condition()
 
         task.wait_until = poll_once
+        task.ocr = mock.Mock(wraps=task.ocr)
         self.assertFalse(task.change_auto())   # 入场帧+单张新帧手动：不足以切换
         self.assertEqual(task.clicks, [])
+        # OCR 预算：入场帧缓存的手动不重读模式，只补读技能栏 1 次；随后单张新帧
+        # 模式+技能栏各 1 次。同帧不重复识别同一区域
+        self.assertEqual(task.ocr.call_count, 3)
 
         def three_votes_then_auto(condition, **kw):
             for _ in range(3):
@@ -154,6 +158,8 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         task.wait_until = three_votes_then_auto
         self.assertTrue(task.change_auto())
         self.assertEqual(task.clicks, [('click', '手动')])
+        # 三张手动新帧每张 2 次（模式+技能栏），自动确认帧只读模式 1 次
+        self.assertEqual(task.ocr.call_count, 3 + 3 * 2 + 1)
 
     def test_manual_retry_needs_fresh_reads_after_response_window(self):
         manual = '手动'
