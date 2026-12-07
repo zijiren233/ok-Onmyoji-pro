@@ -547,6 +547,48 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
         self.assertTrue(t._prep_page_preset_swap())
         self.assertEqual(calls, [])
 
+    def test_swap_runs_only_on_first_prep_round(self):
+        """首场换队后面板出战持续生效：续场准备页不再开关面板；单帧亮鼓口径
+        只在面板刚收起的首场使用，续场准备页重新加载恢复连续确认。"""
+        from unittest.mock import Mock
+
+        t = _make_task(GoldYoukaiTask, **{'Preset Enable': True, 'Team Name': '金币'})
+        swaps = []
+        drums = []
+        t.prep_panel_swap = lambda *a, **k: swaps.append(a) or True
+        t.count = 1
+        t.apply_battle_controls = Mock()
+
+        def wait_battle_start(observe=None, *, timeout=8, rect=None, on_unknown=None,
+                              return_on_ready=False, quick_drum=False):
+            drums.append(quick_drum)
+            return 'battle', False
+
+        t.wait_battle_start = wait_battle_start
+        self.assertTrue(t._start_youkai_battle('prep'))
+        self.assertTrue(t._start_youkai_battle('prep'))
+        self.assertEqual(len(swaps), 1)
+        self.assertEqual(drums, [True, False])
+        self.assertTrue(t._prep_preset_done)
+        # 每轮 run 复位：调度器可能跨轮复用实例，新 run 重新换队校验
+        t._humanize_reset()
+        self.assertFalse(t._prep_preset_done)
+
+    def test_skipped_prep_after_swapped_round_keeps_configured_team(self):
+        """本轮已换队后续场直接开战（未经准备页）：阵容持续生效，不再算失败。"""
+        from unittest.mock import Mock
+
+        t = _make_task(GoldYoukaiTask, **{'Preset Enable': True, 'Team Name': '金币'})
+        t.prep_panel_swap = Mock(return_value=True)
+        t.wait_battle_start = Mock(return_value=('battle', False))
+        t.apply_battle_controls = Mock()
+        t.count = 1
+        t.add_text(0.05, 0.92, '自动')
+        self.assertTrue(t._start_youkai_battle('prep'))
+        self.assertTrue(t._prep_preset_done)
+        self.assertTrue(t._start_youkai_battle('battle'))
+        self.assertEqual(t.apply_battle_controls.call_count, 2)
+
     def test_all_roles_count_direct_result_without_waiting_for_ready(self):
         from unittest.mock import Mock
 
@@ -620,6 +662,11 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
         t.prep_panel_swap = lambda name, group="", *a, **k: calls.append((name, group)) or True
         self.assertTrue(t._prep_page_preset_swap())
         self.assertEqual(calls, [("金币", "常用")])
+        # 同一轮 run 内首场换过即沿用，不再重复开关面板
+        self.assertTrue(t._prep_page_preset_swap())
+        self.assertEqual(len(calls), 1)
+        # 新一轮 run 复位后重新换队，面板失败按失败传播
+        t._humanize_reset()
         t.prep_panel_swap = lambda *a, **k: False
         self.assertFalse(t._prep_page_preset_swap())
 

@@ -27,6 +27,9 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
     MATCH_WAIT_SECONDS = 120
     # 匹配房间约 5 分钟自动开始（04分52秒后自动开始），留 1 分钟余量
     MATCH_ROOM_AUTO_START_TIMEOUT = 336
+    # 准备页预设换队只在每轮任务首场执行：面板出战后阵容在同一玩法内持续生效，
+    # 续场准备页已是同一队伍，不再重复开关面板（每轮 run 由 _humanize_reset 复位）
+    _prep_preset_done = False
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -65,16 +68,23 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
         configure_preset_settings(self.config_type)
 
     def _prep_page_preset_swap(self) -> bool:
-        """按已配置的队伍名在准备页换出战式神，御魂已在式神录应用。"""
+        """按已配置的队伍名在准备页换出战式神，御魂已在式神录应用。
+        首场换过之后阵容在同一玩法内持续生效，续场准备页已是同一队伍，
+        不再重复开关面板（标记每轮 run 由 _humanize_reset 复位）。"""
         team_name = self._preset_swap_team()
-        if not team_name:
+        if not team_name or self._prep_preset_done:
             return True
         group_name = str(self.config.get("Group Name") or "").strip()
         if not self.prep_panel_swap(team_name, group_name):
             self.log_warning(f"{self.DUNGEON_LABEL}战斗准备页「预设」面板换队失败"
                              f"（找不到队伍「{team_name}」或面板未响应），结束任务")
             return False
+        self._prep_preset_done = True
         return True
+
+    def _humanize_reset(self):
+        super()._humanize_reset()
+        self._prep_preset_done = False
 
     def _youkai_result(self):
         if mark := self.find_one('Youkai_Success', threshold=0.7, box=self.box_of_screen(*self.SUCCESS_BOX)):
@@ -119,15 +129,18 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             self.log_warning('未等到妖气准备页、战斗或结算')
             return False
         if state == 'prep':
+            # 首场换队后面板刚出战收起：页面早已落定，单帧亮鼓即点；
+            # 续场不再开关面板、准备页重新加载，保持两次亮鼓确认
+            just_swapped = bool(self._preset_swap_team()) and not self._prep_preset_done
             if not self._prep_page_preset_swap():
                 return False
-            # 预设面板刚出战收起：页面早已落定，单帧亮鼓即点（换队后重载口径不在此处）
             state, _ = self.wait_battle_start(self._match_battle_state, timeout=self.BattleTime,
-                                              quick_drum=True)
+                                              quick_drum=just_swapped)
             if state not in ('battle', 'settled'):
                 self.log_warning('妖气准备后未检测到战斗或结算')
                 return False
-        elif self._preset_swap_team():
+        elif self._preset_swap_team() and not self._prep_preset_done:
+            # 本轮已换过队时阵容持续生效，跳过准备页不再算失败
             self.log_warning('已跳过准备页，无法应用指定队伍')
             return False
         if state == 'battle':
