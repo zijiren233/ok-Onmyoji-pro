@@ -19,6 +19,7 @@ class _ReadyDrumCheck:
         self.frames = 0
         self.started_at = None
         self.first_button = None
+        self.quick = False
 
     def _regions(self, frame):
         for rect in (self.rect or self.task.PREP_READY_BOX, self.task.PREP_PANEL_GO_BOX):
@@ -58,7 +59,7 @@ class _ReadyDrumCheck:
             self.button = None
             self._clear_window()
         elif self.button is not None:
-            if self.frames:
+            if self.quick or self.frames:
                 self._clear_window()
                 return self.button
             self.first_button = self.button
@@ -132,14 +133,20 @@ class BattleEntryMixin:
         blue, green, red = (area[:, :, i] for i in range(3))
         return (red >= 180) & (green >= 140) & (red >= green) & (green > blue)
 
-    def new_ready_drum_check(self, rect=None):
-        """每个等待窗口独立确认，普通漏检不投票且会计入五帧、1.2 秒窗口。"""
-        return _ReadyDrumCheck(self, rect)
+    def new_ready_drum_check(self, rect=None, *, quick=False):
+        """每个等待窗口独立确认，普通漏检不投票且会计入五帧、1.2 秒窗口。
+        quick=True：准备页「预设」面板刚出战收起的等待，单帧亮鼓即可点击——
+        面板期间右侧亮鼓持续可见、页面早已落定，连续确认只防护换队后重载的暗鼓过场。"""
+        check = _ReadyDrumCheck(self, rect)
+        check.quick = quick
+        return check
 
-    def wait_battle_start(self, observe=None, *, timeout=8, rect=None, on_unknown=None, return_on_ready=False):
-        """返回（观察到的状态，是否点过鼓）。组队需要设置自动准备时可在点鼓后返回 ready。"""
+    def wait_battle_start(self, observe=None, *, timeout=8, rect=None, on_unknown=None,
+                          return_on_ready=False, quick_drum=False):
+        """返回（观察到的状态，是否点过鼓）。组队需要设置自动准备时可在点鼓后返回 ready。
+        quick_drum=True：预设面板出战收起后的单帧亮鼓口径（见 new_ready_drum_check）。"""
         observe = observe or self.battle_entry_state
-        check_drum = self.new_ready_drum_check(rect)
+        check_drum = self.new_ready_drum_check(rect, quick=quick_drum)
         stuck = object()
         clicks = 0
         poll_delay = self.BATTLE_POLL_INTERVAL
@@ -243,7 +250,7 @@ class BattleEntryMixin:
         saw_manual = False
         previous_frame = None
 
-        def check(controls=None):
+        def check(controls=None, *, entry_frame=False):
             nonlocal previous_frame, attempts, retry_after, saw_manual
             frame = self.frame
             if frame is None:
@@ -273,6 +280,10 @@ class BattleEntryMixin:
 
             if not switch_manual or attempts >= 2 or time.monotonic() < retry_after:
                 return None
+            if entry_frame:
+                # 开战瞬间的模式文字可能是瞬时镜像（实机观察到「手动」一闪后转「自动」）：
+                # 入场确认帧只留证不投票，切换需后续两张新帧持续读到手动
+                return None
             if not saw_manual:
                 saw_manual = True
                 return None
@@ -286,7 +297,7 @@ class BattleEntryMixin:
             self.log_info("已点击手动，等待自动战斗生效" if attempts == 1 else "仍为手动，已补点一次")
             return None
 
-        if (cached := self._take_entry_control()) and (state := check(cached)):
+        if (cached := self._take_entry_control()) and (state := check(cached, entry_frame=True)):
             return state
         state = self.wait_until(check, time_out=timeout, settle_time=0,
                                 post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))

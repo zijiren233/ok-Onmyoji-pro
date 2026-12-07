@@ -125,6 +125,36 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         self.assertTrue(task.change_auto())
         self.assertEqual(task.clicks, [('click', '手动'), ('rel', (0.1, 0.75))])
 
+    def test_entry_frame_manual_read_does_not_vote_for_switch(self):
+        """开战入场帧读到的「手动」可能是瞬时镜像（一闪后转自动）：只留证不投票，
+        需后续两张新帧持续读到手动才切换。"""
+        import numpy as np
+
+        task = self._task(features=[], texts=[(0.05, 0.92, '手动')])
+        task.frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        self.assertTrue(task.battle_controls_visible())   # 入场帧读到手动并缓存
+
+        def poll_once(condition, **kw):
+            task.frame = object()
+            return condition()
+
+        task.wait_until = poll_once
+        self.assertFalse(task.change_auto())   # 入场帧+单张新帧手动：不足以切换
+        self.assertEqual(task.clicks, [])
+
+        def two_votes_then_auto(condition, **kw):
+            for _ in range(2):
+                task.frame = object()
+                if state := condition():
+                    return state
+            task.frame = object()
+            task.texts = [(0.049, 0.919, '自动')]
+            return condition()
+
+        task.wait_until = two_votes_then_auto
+        self.assertTrue(task.change_auto())
+        self.assertEqual(task.clicks, [('click', '手动')])
+
     def test_manual_retry_needs_fresh_reads_after_response_window(self):
         manual = '手动'
         for states, expect_times in (

@@ -121,7 +121,9 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
         if state == 'prep':
             if not self._prep_page_preset_swap():
                 return False
-            state, _ = self.wait_battle_start(self._match_battle_state, timeout=self.BattleTime)
+            # 预设面板刚出战收起：页面早已落定，单帧亮鼓即点（换队后重载口径不在此处）
+            state, _ = self.wait_battle_start(self._match_battle_state, timeout=self.BattleTime,
+                                              quick_drum=True)
             if state not in ('battle', 'settled'):
                 self.log_warning('妖气准备后未检测到战斗或结算')
                 return False

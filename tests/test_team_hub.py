@@ -46,7 +46,7 @@ class FakePrepDrum:
         hits = self.ocr(match='准备', box=self.box_of_screen(*(rect or self.PREP_READY_BOX)))
         return hits[0] if hits else None
 
-    def new_ready_drum_check(self, rect=None):
+    def new_ready_drum_check(self, rect=None, *, quick=False):
         return lambda: self.ready_drum_button(rect)
 
     def wait_until(self, condition, **kwargs):

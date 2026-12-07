@@ -435,7 +435,8 @@ class WantedQuestsTask(BaseBattleTask):
                 # 准备页死角（Back_Home 穿不透准备页）
                 self._exit_secret_page(True)
                 return False
-            state, _ = self.wait_battle_start(self.secret_battle_entry_state)
+            # 预设面板刚出战收起：页面早已落定，单帧亮鼓即点（换队后重载口径不在此处）
+            state, _ = self.wait_battle_start(self.secret_battle_entry_state, quick_drum=True)
             if not state:
                 if self._stamina_recent():
                     self._stamina_quit("悬赏秘闻推荐")

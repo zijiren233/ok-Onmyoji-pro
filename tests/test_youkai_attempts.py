@@ -498,7 +498,7 @@ class CancelMatchAndRotationTest(unittest.TestCase):
         t._lock_team = lambda: None
         t._stamina_recent = lambda: False
         t._still_in_room = lambda: False
-        t.new_ready_drum_check = lambda rect: Mock(return_value=None, button=None)
+        t.new_ready_drum_check = lambda rect=None, *, quick=False: Mock(return_value=None, button=None)
         homes = []
         t.in_home_and_back = lambda: homes.append('home') or True
         exits = []
@@ -596,7 +596,7 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
 
         t = _make_task(GoldYoukaiTask)
         drum = object()
-        t.new_ready_drum_check = lambda rect: Mock(return_value=drum, button=drum)
+        t.new_ready_drum_check = lambda rect=None, *, quick=False: Mock(return_value=drum, button=drum)
         t.click_box = Mock()
 
         def poll(condition, **kw):

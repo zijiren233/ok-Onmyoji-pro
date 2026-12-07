@@ -87,6 +87,18 @@ class ReadyDrumSequenceTest(unittest.TestCase):
             self.assertEqual(task.wait_battle_start(), (None, True))
         task.click_box.assert_called_once_with('准备', after_sleep=0)
 
+    def test_quick_drum_clicks_on_first_bright_frame(self):
+        """quick_drum（准备页预设面板刚出战收起）：单帧亮鼓即点，暗鼓仍不点。"""
+        for frames, expected_clicks in (
+                ([['亮'], ['battle']], 1),
+                ([['暗'], ['亮'], ['battle']], 1),
+                ([['暗'], ['battle']], 0)):
+            with self.subTest(frames=frames):
+                task = self.task(frames)
+                self.assertEqual(task.wait_battle_start(quick_drum=True),
+                                 ('battle', bool(expected_clicks)))
+                self.assertEqual(task.click_box.call_count, expected_clicks)
+
     def test_fifth_frame_can_confirm_and_sixth_frame_starts_a_new_window(self):
         for misses, click_frame in ((3, 5), (4, 7)):
             with self.subTest(misses=misses):
