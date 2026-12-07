@@ -240,6 +240,18 @@ class ChangeAutoVictoryTest(unittest.TestCase):
         self.assertTrue(task.change_auto())
         self.assertEqual(task.clicks, [('click', '手动')])
 
+    def test_lock_lineup_while_auto_pending_gate(self):
+        """共享门控：自动未确认时逐场复检并透传 confirm；确认成功后沿用已锁阵容
+        不再调用 Lock_team（任意一场确认生效即停，不限首场）。"""
+        task = self._task([], [])
+        task.Lock_team = mock.Mock(return_value=True)
+        task._auto_check_pending = True
+        self.assertTrue(task.lock_lineup_while_auto_pending((0.8, 0.9, 0.9, 1.0), confirm=3))
+        task.Lock_team.assert_called_once_with((0.8, 0.9, 0.9, 1.0), lock=True, confirm=3)
+        task._auto_check_pending = False
+        self.assertTrue(task.lock_lineup_while_auto_pending((0.8, 0.9, 0.9, 1.0)))
+        task.Lock_team.assert_called_once()          # 已确认：不再调用
+
     def test_prepare_battle_only_applies_controls_after_confirming_battle(self):
         for state in ('battle', 'settled', None):
             for first in (True, False):

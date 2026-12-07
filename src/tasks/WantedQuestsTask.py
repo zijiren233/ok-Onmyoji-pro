@@ -802,8 +802,12 @@ class WantedQuestsTask(BaseBattleTask):
                 if not self.switch_team_by_page_preset(team_name, group_name=group_name):
                     self.log_warning("碎片副本页「队伍预设」面板换队失败（找不到队伍或面板未响应），结束任务")
                     return False
-            # 锁定阵容，下一场可直接开战。
-            self.Lock_team((0.82, 0.66, 0.96, 0.8))
+            # 锁定阵容，下一场可直接开战。换队后必须复检（换队可能重置锁态）；
+            # 未换队的续卡自动确认成功后沿用已锁阵容，不再每卡重检
+            if team_name:
+                self.Lock_team((0.82, 0.66, 0.96, 0.8))
+            else:
+                self.lock_lineup_while_auto_pending((0.82, 0.66, 0.96, 0.8))
             self.sleep(1)
             self.click_rect_random((0.83, 0.80, 0.93, 0.89))  # 挑战
 

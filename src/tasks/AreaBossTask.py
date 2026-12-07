@@ -192,7 +192,8 @@ class AreaBossTask(BaseBattleTask):
                 else:
                     self.log_info("换队出战后未见「挑战」按钮，按已直接进入战斗继续")
             else:
-                self.Lock_team((0.86, 0.88, 1, 1))
+                # 无换队的续场：自动确认成功后沿用已锁阵容，不再每场重检
+                self.lock_lineup_while_auto_pending((0.86, 0.88, 1, 1))
                 if self.ocr_and_click(['挑战'], 0.5, box=self.box_of_screen(0.85, 0.71, 0.95, 0.82)):
                     self.log_info("已点击「挑战」")
                     if self._boss_daily_cap_toast():

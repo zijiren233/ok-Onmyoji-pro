@@ -483,6 +483,15 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             self._confirmed_lineup = key
         return locked
 
+    def lock_lineup_while_auto_pending(self, confirm_box: tuple, *, confirm: float = 2) -> bool:
+        """自动战斗确认成功（_auto_check_pending 清除）后续场沿用已确认的锁定阵容，
+        不再逐场重检；自动未确认或状态不确定时逐场复检并锁定。任意一场确认成功即
+        生效，不限首场。锁态若真被游戏重置，挑战会落回准备页由等待流程处理，
+        不影响完成条件。预设换队后的补锁不经本方法（换队后必须复检，见各调用方）。"""
+        if self._auto_check_pending:
+            return self.Lock_team(confirm_box, lock=True, confirm=confirm)
+        return True
+
     def Lock_team(self, confirm_box: tuple, lock: bool = True, confirm: float = 0):
         """切换战斗准备界面的阵容锁：锁定=点挑战直接开打；解锁=出现准备界面（可换预设）。
         所有调用方只在需要改变当前状态时传入 lock，识别不到图标时按原状继续。

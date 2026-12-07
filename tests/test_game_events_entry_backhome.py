@@ -336,6 +336,22 @@ class BattleLoopLineupLockReuseTest(unittest.TestCase):
         self.assertEqual(task.locks, [1, 1, 1])    # 自动未确认：逐场复检
         self.assertTrue(task._auto_check_pending)
 
+    def test_mid_run_auto_recovery_stops_later_checks(self):
+        """首场自动未确认、第二场确认成功：前两场逐场复检，第三场起沿用不再重检
+        （复用不限定首场，任意一场确认生效即停）。"""
+        task = self._loop_task(first_auto_confirmed=False, rounds=3)
+        round_no = {'n': 0}
+
+        def prepare_battle(*, first_battle):
+            round_no['n'] += 1
+            if round_no['n'] >= 2:
+                task._auto_check_pending = False   # 第二场 change_auto 确认成功
+            return 'battle'
+
+        task.prepare_battle = prepare_battle
+        self.assertTrue(task.battle())
+        self.assertEqual(task.locks, [1, 1])
+
     def test_new_run_reconfirms_after_humanize_reset(self):
         task = self._loop_task(first_auto_confirmed=True, rounds=2)
         self.assertTrue(task.battle())
