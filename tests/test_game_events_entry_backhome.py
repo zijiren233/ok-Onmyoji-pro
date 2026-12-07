@@ -278,5 +278,73 @@ class EventPageSettleLoopTest(unittest.TestCase):
         self.assertEqual(task._read_remaining(), 4)
 
 
+@_requires_ok
+class BattleLoopLineupLockReuseTest(unittest.TestCase):
+    """爬塔战斗循环的阵容锁复用：首场自动战斗确认成功后续场不再重复检测；
+    自动未确认（首场失败）保留逐场复检；新 run 复位后重新首场确认。"""
+
+    def _loop_task(self, first_auto_confirmed=True, rounds=3):
+        class FakeEvent(FakePrimitives, GameEventsBattleTask):
+            frame = None
+            enabled = True    # 类属性遮蔽框架只读 property
+            BattleTime = 300
+            AttackNumber = rounds
+
+        task = FakeEvent()
+        task.frame = _Frame()
+        task.MAX_LOSE_STREAK = 3
+        task.infos = []
+        task.log_info = lambda msg, **kw: task.infos.append(msg)
+        task.log_warning = lambda msg, **kw: task.infos.append('W:' + msg)
+        task.info_set = lambda *a, **k: None
+        task.sleep = lambda s: None
+        task._read_remaining = lambda: rounds
+        task._select_trial_team = lambda: True
+        task._start_challenge = lambda: True
+        task.Find_finish = lambda bt: 1
+        task._dismiss_continue_screens = lambda **k: True
+        task._grind_rest = lambda what: None
+        task._stamina_recent = lambda: False
+        task._back_home_after_task = lambda: None
+        task.locks = []
+
+        def lock_team(*a, **k):
+            task.locks.append(1)
+            return True
+
+        task.Lock_team = lock_team
+
+        def prepare_battle(*, first_battle):
+            if first_battle:
+                # change_auto 的真实口径：确认成功清除 pending，失败保留
+                task._auto_check_pending = not first_auto_confirmed
+            return 'battle'
+
+        task.prepare_battle = prepare_battle
+        task._humanize_reset()   # 生产入口 _run_safe_body 每轮 run 都会复位
+        return task
+
+    def test_first_auto_confirmed_skips_later_lock_checks(self):
+        task = self._loop_task(first_auto_confirmed=True, rounds=3)
+        self.assertTrue(task.battle())
+        self.assertEqual(task.locks, [1])          # 仅首场检测，续场复用
+        self.assertFalse(task._auto_check_pending)
+
+    def test_first_auto_failed_keeps_per_round_checks(self):
+        task = self._loop_task(first_auto_confirmed=False, rounds=3)
+        self.assertTrue(task.battle())
+        self.assertEqual(task.locks, [1, 1, 1])    # 自动未确认：逐场复检
+        self.assertTrue(task._auto_check_pending)
+
+    def test_new_run_reconfirms_after_humanize_reset(self):
+        task = self._loop_task(first_auto_confirmed=True, rounds=2)
+        self.assertTrue(task.battle())
+        self.assertEqual(task.locks, [1])
+        task._humanize_reset()                     # 调度器跨轮复用实例：新 run 重新确认
+        self.assertTrue(task._auto_check_pending)
+        self.assertTrue(task.battle())
+        self.assertEqual(task.locks, [1, 1])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -216,8 +216,11 @@ class GameEventsBattleTask(BaseBattleTask):
                 if self._stamina_recent():
                     self._stamina_quit("爬塔")
                     break
-                # 结算后游戏会重置阵容锁。
-                if not self.Lock_team(self.LOCK_BOX, lock=True, confirm=3):
+                # 首场自动战斗确认成功（_auto_check_pending 清除）后，续场沿用已确认的
+                # 锁定阵容，不再每场重检（锁定开局不经准备页；若锁态真被游戏重置，
+                # 挑战会回到准备页，由等待流程照常处理）。自动未确认或状态不确定时
+                # 逐场复检，失败仅告警按当前阵容挑战
+                if self._auto_check_pending and not self.Lock_team(self.LOCK_BOX, lock=True, confirm=3):
                     self.log_warning("未能确认阵容已锁定，使用当前阵容挑战")
                 if not self._start_challenge():
                     if self._stamina_recent():
