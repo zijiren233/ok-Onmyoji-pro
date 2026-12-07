@@ -126,6 +126,9 @@ class ChangeAutoVictoryTest(unittest.TestCase):
     def test_manual_retry_needs_fresh_reads_after_response_window(self):
         manual = '手动'
         for states, expect_times in (
+                ([(0, manual), (0.25, manual), (0.50, manual), (0.949, manual),
+                  (0.95, manual), (1.17, manual)], [0.25, 1.17]),
+                ([(0, manual), (0.25, manual), (0.47, '自动')], [0.25]),
                 ([(0, manual), (0.2, manual), (1.015, manual), (1.7, '自动')], [0.2]),
                 ([(0, manual), (0.2, manual), (1.8, manual), (2.0, '原帧'), (2.1, '漏读'),
                   (2.3, manual), (2.5, manual), (4.2, manual), (4.4, manual)], [0.2, 2.5]),

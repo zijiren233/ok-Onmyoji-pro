@@ -79,7 +79,7 @@ class BattleEntryMixin:
     BATTLE_EXIT_PROMPT_BOX = (0.29, 0.33, 0.73, 0.54)
     BATTLE_EXIT_PROMPT_RE = re.compile(r'(?:退出|离开|结束)(?:当前|本[次场]|此次)?(?:战斗|挑战)')
     BATTLE_POLL_INTERVAL = 0.22
-    AUTO_SWITCH_RETRY_DELAY = 1.5
+    AUTO_SWITCH_RETRY_DELAY = 0.7
     READY_DRUM_CONFIRM_MAX_FRAMES = 5
     READY_DRUM_CONFIRM_SECONDS = 1.2
 
