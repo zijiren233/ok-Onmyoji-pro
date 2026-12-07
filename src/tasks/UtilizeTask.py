@@ -57,6 +57,8 @@ class UtilizeTask(BaseOmjTask):
             "UtilizeTarget": "搜索时检测哪些结界卡。",
         })
         self.config_type.update({
+            "KekkaiActivation": {"sub_configs": {True: ["Card Rule"]}},
+            "KekkaiUtilize": {"sub_configs": {True: ["UtilizeConfig", "UtilizeTarget"]}},
             "UtilizeConfig": {
                 "type": "drop_down",
                 "options": ["好友优先", "跨区优先"],
@@ -68,6 +70,7 @@ class UtilizeTask(BaseOmjTask):
             "UtilizeTarget": {
                 "type": "drop_down",
                 "options": ["都检测", "只检测斗鱼", "只检测太鼓"],
+                "sub_configs": {"都检测": ["UtilizeRule"]},
             },
             "Card Rule": {
                 "type": "drop_down",

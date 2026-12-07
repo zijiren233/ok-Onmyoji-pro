@@ -2,15 +2,20 @@
 import os
 import re
 import sys
+from collections import ChainMap
 from datetime import datetime
 
 import cv2
 from ok import TaskDisabledException
 
+from src.task_settings import show_when
 from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
 
 VERIFY_GROUP = "验证"
 SHOT_FOLDER = "verify_shots"
+PRESET_NAMES = ("Team Name", "Group Name", "翻页上限")
+HUMANIZE_SETTINGS = ("Humanize Enable", "Humanize Min", "Humanize Max")
+ONCE_SETTINGS = {"AttackNumber": 1, "UserStatus": "单人"}
 
 
 class VerifyMixin:
@@ -23,19 +28,48 @@ class VerifyMixin:
     # False = 配置级/不截图的诊断项：不注入「到达后截图」配置（从不调用 snapshot() 的项
     # 带这个开关只会造成死配置噪音；直调 save_frame() 的采集器仍按需显式声明 True）
     SNAPSHOT_CONFIG = True
+    # 只列该片段确实读取的正式任务参数。None 表示完整运行正式任务。
+    OWNER_SETTINGS = ()
+    HIDDEN_SETTINGS = ()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = f"{self.ICON} {VERIFY_GROUP}-{self.SECTION}-{self.TITLE}"
         self.group_name = VERIFY_GROUP
         self.description = self.DESC
+        self._configure_owner_settings()
         if self.SNAPSHOT_CONFIG:
             self.default_config.update({"到达后截图": True})
             self.config_description.update({
                 "到达后截图": "把验证时刻的画面存到 verify_shots/ 目录（重启不清空），方便发给维护者分析"})
+        for key in self.HIDDEN_SETTINGS:
+            self.config_type[key] = {"hidden": True}
         if self.ALERT:
             self.add_first_run_alert(self.ALERT)
         self._results = []
+
+    def _configure_owner_settings(self):
+        """保留档案键；被直接调用的步骤无需经过正式任务的入口开关。"""
+        full_run = self.OWNER_SETTINGS is None
+        if full_run:
+            editable = set(self.default_config).difference(ONCE_SETTINGS, ("Friend 1", "Friend 2", "FindMode"))
+        else:
+            editable = set(self.OWNER_SETTINGS).union(HUMANIZE_SETTINGS, ("Evidence Shots",))
+        for key in self.default_config:
+            if key.startswith("_"):
+                continue
+            spec = self.config_type.get(key, {})
+            if key not in editable:
+                self.config_type[key] = {k: v for k, v in spec.items() if k not in ("sub_configs", "show_when")}
+                self.config_type[key]["hidden"] = True
+                continue
+            if "show_when" in spec:
+                watched, condition = spec["show_when"]
+                if full_run and ONCE_SETTINGS.keys() & set(watched):
+                    show_when(self.config_type, key, *(k for k in watched if k in editable),
+                              condition=lambda cfg, check=condition: check(ChainMap(ONCE_SETTINGS, cfg)))
+                elif not editable.intersection(watched):
+                    self.config_type[key] = {k: v for k, v in spec.items() if k != "show_when"}
 
     # ---------- 结果记录 ----------
     def check(self, item, cond, detail=""):
@@ -72,13 +106,16 @@ class VerifyMixin:
     def verify(self):
         raise NotImplementedError
 
+    def humanize_allowed(self):
+        """诊断独自导航或单人实战；正式任务保存的组队身份不参与本验证。"""
+        return not self.TEAM_SESSION
+
     def _run_owner(self):
         """使用单人、单次配置运行正式任务，结束后还原内存中的设置。"""
-        overrides = {"AttackNumber": 1, "UserStatus": "单人"}
-        original = {k: self.config[k] for k in overrides if k in self.config}
+        original = {k: self.config[k] for k in ONCE_SETTINGS if k in self.config}
         try:
             for key in original:
-                dict.__setitem__(self.config, key, overrides[key])
+                dict.__setitem__(self.config, key, ONCE_SETTINGS[key])
             ret = super().run()
         finally:
             for key, value in original.items():
@@ -144,7 +181,6 @@ class VerifyTask(VerifyMixin, ExploreRaidLoopTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.default_config.update({"Loop Minutes": 10})   # 验证默认 10 分钟（循环任务默认 60）
-        self.config_type.update({"Loop Minutes": {"min": 1, "max": 1440}})
 
     # ---------- 加成读态（验证专用，不改任何开关）----------
     def _read_buffs(self):

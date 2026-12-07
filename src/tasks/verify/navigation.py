@@ -1,6 +1,6 @@
 """导航、场景识别与式神预设验证。"""
 import re
-from src.tasks.verify.mixin import VerifyTask
+from src.tasks.verify.mixin import HUMANIZE_SETTINGS, PRESET_NAMES, VerifyTask
 
 
 class VerifyBackHome(VerifyTask):
@@ -123,6 +123,7 @@ class VerifyRyouPage(VerifyTask):
 
 
 class VerifyShikigamiSouls(VerifyTask):
+    OWNER_SETTINGS = PRESET_NAMES
     ICON, SECTION, TITLE = "🧭", "导航", "式神录预设应用御魂（按队伍名）"
     DESC = ("按本任务配置的「队伍名」（可配「队伍分组名」定位分组）进式神录预设列表"
             "应用对应御魂配置（只套御魂不换出战式神，斗技/妖气组队/秘闻类场景用），"
@@ -142,6 +143,7 @@ class VerifyShikigamiSouls(VerifyTask):
 
 
 class VerifyRaidPreset(VerifyTask):
+    OWNER_SETTINGS = PRESET_NAMES
     ICON, SECTION, TITLE = "🧭", "导航", "突破页队伍预设换队（不打）"
     DESC = ("主页→探索→结界突破：在个人页与阴阳寮页按「队伍名」（可配「队伍分组名」定位分组）"
             "通过右下角「队伍预设」选队出战并截图，随后回主页。只换队不打，会改变突破锁定阵容。")
@@ -171,6 +173,7 @@ class VerifyRaidPreset(VerifyTask):
 
 
 class VerifyHomeProbe(VerifyTask):
+    HIDDEN_SETTINGS = (*HUMANIZE_SETTINGS, "Evidence Shots", "到达后截图")
     ICON, SECTION, TITLE = "👁", "识别", "主页模板与皮肤识别（只看不点）"
     DESC = "停在庭院运行。查看各入口的匹配度，以及当前识别到的庭院皮肤。"
     _coop_gate_suspend = True

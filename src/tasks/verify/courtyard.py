@@ -6,6 +6,7 @@ from src.tasks.verify.mixin import VerifyTask
 
 
 class VerifyBuffState(VerifyTask):
+    OWNER_SETTINGS = ("Buff Enable",)
     ICON, SECTION, TITLE = "⚡", "加成", "加成面板状态（只看不改）"
     DESC = "在主页（庭院）打开加成面板，逐项报告黄牌/红牌比例与开关判定并截图，然后关面板。不点任何开关。"
     # 强依赖先勾选「Buff Enable」（默认空=必失败），不进全量自检；点名运行前先配置加成
@@ -33,6 +34,7 @@ class VerifyBuffState(VerifyTask):
 
 
 class VerifyBuffOpen(VerifyTask):
+    OWNER_SETTINGS = ("Buff Enable",)
     ICON, SECTION, TITLE = "⚡", "加成", "开启加成（从主页）"
     DESC = "在主页（庭院）直接开启配置里勾选的加成，再重读面板核对确实全部开启。会实际开启限时加成。"
     # 会实际开启限时加成（异常中断会残留开启状态），且默认 Buff Enable 为空必失败，不进全量自检
@@ -48,6 +50,8 @@ class VerifyBuffOpen(VerifyTask):
 
 
 class _VerifyBuffCloseBase(VerifyTask):
+    OWNER_SETTINGS = ("Buff Enable",)
+
     def _close_and_check(self):
         if not self._need_buffs():
             return False

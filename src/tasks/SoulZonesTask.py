@@ -1,5 +1,6 @@
 import re
 
+from src.task_settings import show_when
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 from src.tasks.mixins.team_hub import TeamHubNavigator
 
@@ -10,6 +11,8 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
     MATCH_ROOM_ENTER_TIMEOUT = 30
     MATCH_ROOM_AUTO_START_TIMEOUT = 336  # 房间约五分钟自动开战，另留加载时间
     MATCH_WAIT_SECONDS = 120
+    TEAM_ROLES = ("队长", "自动匹配", "队员", "单人")
+    ZONE_TEAMS = {"悲鸣": "Moans Team", "神罚": "Judgement Team", "虚无": "Nothingness Team"}
 
     README = """## 八岐大蛇
 可选拾层（第 10 层）、悲鸣（第 11 层）、神罚（第 12 层）和虚无（第 13 层）。
@@ -82,29 +85,34 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
                 "type": "drop_down",
                 "options": ["拾层", "悲鸣", "神罚", "虚无"],
                 # 只显示当前所选副本的专用队伍行（配置值保留，切换副本不丢）
-                "sub_configs": {
-                    "悲鸣": ["Moans Team"],
-                    "神罚": ["Judgement Team"],
-                    "虚无": ["Nothingness Team"],
-                },
-            },
-            "UserStatus": {
-                "type": "drop_down",
-                "options": ["队长", "自动匹配", "队员", "单人"],
+                "sub_configs": {zone: [key] for zone, key in self.ZONE_TEAMS.items()},
             },
         })
+        roles = self.config_type["UserStatus"]["sub_configs"]
+        for role in ("队长", "自动匹配", "单人"):
+            roles.setdefault(role, []).append("Soul Zones")
+        roles["单人"].extend(self.ZONE_TEAMS.values())
+        self.config_type["Preset Enable"]["sub_configs"][True].extend(self.ZONE_TEAMS.values())
+
+        def uses_zone_team(config):
+            return config.get("UserStatus") == "单人" and bool(self._zone_team_name(config))
+
+        zone_settings = ("UserStatus", "Soul Zones", *self.ZONE_TEAMS.values())
+        show_when(self.config_type, "Team Name", *zone_settings, condition=lambda config: not uses_zone_team(config))
+        for key in ("Group Name", "翻页上限"):
+            show_when(self.config_type, key, "Team Name", *zone_settings,
+                      condition=lambda config: uses_zone_team(config) or bool(str(config.get("Team Name") or "").strip()))
 
     # ---------- 差异钩子 ----------
 
+    @classmethod
+    def _zone_team_name(cls, config):
+        key = cls.ZONE_TEAMS.get(config.get("Soul Zones"))
+        return str(config.get(key) or "").strip() if key else ""
+
     def _dungeon_team_name(self):
-        """按所选副本取专用预设队伍名；留空回退通用的 Team Name。"""
-        zone_map = {
-            "悲鸣": "Moans Team",
-            "神罚": "Judgement Team",
-            "虚无": "Nothingness Team",
-        }
-        key = zone_map.get(self.config["Soul Zones"])
-        name = str(self.config.get(key) or "").strip() if key else ""
+        """单人挑战优先使用所选层的专用队伍名。"""
+        name = self._zone_team_name(self.config)
         if name:
             self.log_info(f"{self.config['Soul Zones']} 使用专用队伍「{name}」")
             return name

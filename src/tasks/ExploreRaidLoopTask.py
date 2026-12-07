@@ -1,74 +1,37 @@
 import re
 import time
 
+from src.task_settings import configure_active_hours
 from src.tasks.ExplorationTask import ExplorationTask
 from src.tasks.RealmRaidTask import RaidPresetError, RealmRaidTask
 
 
 class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
-    # ── 任务说明与流程图：GUI「流程」页签渲染 ──
-    README = """## 任务说明
-困28（单人探索）与个人+寮突破按突破券存量自动交替的长时循环任务——一条龙挂机：票不足时
-开加成连续刷困28攒票，票满 27 自动转突破（个人+寮交替），打完回困28，直到循环总时长到点。
-## 语义
-- **不是**「打一圈→关加成→回主页再决策」：票不足时开加成**连续**打圈，圈边界顺路读票，
-  满 27 才关加成转突破；**突破段必须含寮突破**。
-- **加成主页化**：每段探索开始前正处圈次轮换回庭院时机，直接在主页点「加成」灯笼提前
-  开加成，再进探索连续打圈（圈间不重复开关）；票满转突破前自动关闭。
-- 圈边界读票在困28详情页（右上角 x/30 只有详情页可读，大地图读不到）。
-- 探索/突破连续失败各自计数 3 次中止+推送；每日次数上限（探索/突破）→ 干净收尾不算失败。
-- 队伍由游戏内「自动轮换」管理：「自动轮换」配置开启（默认）时任务只确保轮换开关已打开
-  （首圈白度检测），探索段不做预设换队；选「关」则跳过轮换检测（不会主动关闭轮换）。
-- **突破段的个人/寮细节见「日常-战斗-个人、寮突破」任务的流程页**；《寮突破优先》（默认关）
-  让突破段每轮先打寮再打个人，先把恢复慢的寮进攻次数用掉。"""
+    README = """## 探索与突破
+单人挑战困难第二十八章。每段探索在庭院开启所选加成，离开探索时关闭。探索使用游戏内的自动轮换，突破可以使用独立的队伍预设。
+- 开启个人突破时，每圈前在章节详情页读票。达到设定张数（默认 27 张）就转入突破。盘面刷新冷却时，先打一圈探索再查票。
+- 同时开启寮突破时，按「寮突破优先」决定先后顺序。单独开启寮突破时，每完成一圈探索就检查寮挑战次数。
+- 关闭两种突破时，持续探索到时限或体力用尽。
+## 结束条件
+剩余时间少于 5 分钟时收尾。达到每日次数上限会结束任务。探索或突破连续失败三次会结束任务并通知。"""
     FLOW_CHART = [
-        ("start", "启动：战斗-困28突破循环（总窗 = 循环总时长）"),
-        ("note", "语义：票不足开加成连续打圈、圈边界顺路读票，满 27 才关加成转突破；突破段必须含寮"),
-        ("loop", "循环轮（直到总窗到点；余量 < 5 分钟收尾）", [
-            ("step", "轮边界：作息检查（夜间休息窗/每日活跃上限）→ 归主页 → idle_humanize 摸鱼"),
-            ("step", "① 探索阶段：主页开加成（庭院「加成」灯笼）→ 进探索大地图 → Alone_battle 连打困28（真圈数）",
-             "圈边界在详情页读票：票满='full' / 时间将尽='time' / 圈数轮换兜底收圈"),
-            ("dec", "探索阶段成功?", [
-                ("失败", [
-                    ("dec", "今日探索次数已达上限?", [
-                        ("是", [
-                            ("end", "干净收尾 return True（明日恢复，不算失败）"),
-                        ]),
-                        ("否", [
-                            ("step", "连续失败 +1；≥3 → 通知+留证并中止任务"),
-                        ]),
-                    ]),
-                ]),
-                ("成功", [
-                    ("step", "探索失败计数清零"),
-                ]),
+        ("start", "回庭院，按作息设置决定是否先休息"),
+        ("loop", "在时限内循环，剩余不足 5 分钟时收尾", [
+            ("step", "在庭院开启所选加成，进入困难第二十八章"),
+            ("dec", "启用了哪些突破？", [
+                ("含个人突破", [("step", "读突破券。达到设定张数时转突破，票不足时继续探索")]),
+                ("只开寮突破", [("step", "完成一圈探索后转寮突破")]),
+                ("均关闭", [("step", "继续探索")]),
             ]),
-            ("dec", "停圈原因 = 票满（'full'）?", [
-                ("否", [
-                    ("step", "跳过突破继续刷困28回票（圈数轮换收圈票未必满）；'time' → 循环自然收尾"),
-                ]),
-                ("是", [
-                    ("step", "② 过渡：此刻在主页且加成已关 → idle_humanize 摸鱼"),
-                    ("step", "③ 突破阶段：个人↔寮交替（细节见「个人、寮突破」任务流程页）"),
-                    ("dec", "突破阶段结果?", [
-                        ("每日上限（'capped'）", [
-                            ("end", "突破今日上限 → 整个循环干净收尾"),
-                        ]),
-                        ("异常（'error'）", [
-                            ("step", "连续 error +1；≥3 → 通知+留证并中止任务"),
-                        ]),
-                        ("正常结束", [
-                            ("step", "盘面打空+刷新冷却 → 强制先刷一圈困28消磨冷却"),
-                        ]),
-                    ]),
-                ]),
-            ]),
+            ("step", "离开探索时关闭加成，按已启用的突破类型和顺序挑战"),
+            ("step", "个人盘面打空且刷新冷却时，先打一圈探索再查票"),
         ]),
-        ("end", "收尾：关加成（自动去重只关一次）→ 当日活跃累计 → 循环小结推送"),
+        ("end", "达到时限、体力不足或达到每日上限时收尾。探索或突破连续失败三次时通知"),
     ]
 
     # 循环任务由票满/总时长/每日活跃上限控制退出，不启用次数驱动的挑战时限配置
     COUNT_DRIVEN = False
+    RAID_COMBAT_SETTINGS = ("Preset Enable",)
     # 每场突破战斗预估耗时（秒）：剩余时间不足 25 分钟时按它换算个人突破本轮最多打几场
     RAID_FIGHT_SECONDS = 45
     # 剩余时间低于该秒数不再开启新阶段（当前阶段打完自然收尾）
@@ -85,10 +48,7 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "战斗-困28突破循环"
-        self.config_type.update({
-            "Loop Minutes": {"min": 1, "max": 1440},
-            "Tickets": {"min": 0, "max": 30},   # 突破券上限 30，超过永不满足转突破条件
-        })
+        self.config_type["Loop Minutes"] = {"min": 1, "max": 1440}
         self.default_config.update({
             "Loop Minutes": 60,
             "Tickets": 27,  # 覆盖默认门槛：接近满票再转突破
@@ -102,7 +62,7 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
             # 继承自探索任务的键，按本任务语义重新归属声明（探索段首圈确保轮换开关已打开）
             "Auto Rotation": "开",
         })
-        self.config_type.update({"Daily Active Hours": {"min": 0, "max": 24}, "Long Rest Minutes": {"min": 0, "max": 1440}})
+        configure_active_hours(self.config_type)
         self.config_description.update({
             "Auto Rotation": "游戏内「自动轮换」开关（困28探索队伍轮换由游戏管理）：开启时任务在探索段首圈确保"
                              "该开关已打开（左下角白度检测，需先在游戏里设置好轮换队伍）；"
@@ -111,12 +71,11 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
         # 循环任务固定单人连打：隐藏继承自探索任务的多人配置项（humanize_allowed 读不到 UserStatus
         # 时按「单人」缺省，与固定单人语义一致；Friend 1 / FindMode 仅队长邀请流程读取，循环内不触达）
         self._drop_config_keys("UserStatus", "Friend 1", "FindMode", "AttackNumber")
-        # 探索继承链已裁掉预设换队（困28不换队）；突破段仍要在突破页「队伍预设」面板按名字换队，按突破语义重新声明
-        self.default_config.update({"Preset Enable": False, "Team Name": "", "Group Name": ""})
         self.config_description.update({
             "Loop Minutes": "循环总时长（分钟）：到点后当前阶段打完即收尾",
-            "Tickets": "突破券达到该张数才停探索进突破（困28详情页右上角 x/30），否则一直刷困28回票",
-            "RyouToppa": "突破段包含寮突破（默认开）：个人票尽后若寮有次数会继续打",
+            "Tickets": "个人突破券达到此张数时结束探索，进入突破。默认 27 张。",
+            "RealmRaid": "在章节详情页检查突破券，达到设定张数后挑战个人结界。",
+            "RyouToppa": "同时开启个人突破时，在同一突破阶段挑战寮结界。只开启寮突破时，每完成一圈探索检查一次寮挑战次数。",
             "Ryou First": "寮突破优先：突破段每轮先打寮突破再打个人突破（默认关=先个人），"
                           "先把恢复慢的寮进攻次数用掉；只改先后顺序，冷却转寮等机制不变",
             "Preset Enable": "个人和寮各自在选出首个可挑战对手后应用预设。困28探索使用游戏内自动轮换。",
@@ -199,10 +158,7 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
                 continue
             explore_fails = 0
 
-            # 2) 突破阶段：仅在确认「票满」停圈时进入；圈数轮换收圈跳过突破，时间将尽交由顶部余量检查收尾
-            if self._explore_stop_reason != 'full':
-                if self._explore_stop_reason != 'time':
-                    self.log_info("探索连打未确认票满（圈数轮换收圈），跳过突破继续刷困28回票")
+            if self._explore_stop_reason not in ('full', 'guild'):
                 continue
             remain = deadline - time.time()
             if remain < self.MIN_PHASE_MARGIN:
@@ -242,12 +198,7 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
     # ---------- 探索连打 ----------
 
     def _explore_phase(self, deadline):
-        """探索连打阶段：归主页 → 于主页提前开加成（buff 主页化）→ 进探索大地图连续打困28
-        （圈间不关加成），由圈边界 stop_when 在详情页读票并在票满（'full'）或时间将尽
-        （'time'）时停止，阶段结束通过 finally 关闭加成。
-
-        返回 True 表示阶段正常结束（含首圈即票满的 0 圈情况），False 表示导航或战斗异常。
-        """
+        """在庭院开启加成、连续探索，离开本段时关闭加成。"""
         # 先确保位于主页，避免上一阶段异常停留在非主页导致探索入口导航失败
         if not self._home_visible():
             self.Back_Home()
@@ -268,7 +219,7 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
                 self.log_warning("选中困难难度失败")
                 return False
             if not self.Alone_battle(laps=self.EXPLORE_MAX_LAPS,
-                                     stop_when=lambda: self._explore_stop_check(deadline)):
+                                     stop_when=lambda laps: self._explore_stop_check(deadline, laps)):
                 self.log_warning("Alone_battle 未正常结束")
                 return False
         finally:
@@ -276,20 +227,21 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
             self.close_buff_after_task()
         return True
 
-    def _explore_stop_check(self, deadline):
-        """Alone_battle 圈边界停止条件（此刻应在困28详情页/落地页，右上角票数 HUD 可见）：
-        时间将尽或票≥Tickets → True 停止连打（同时在 _explore_stop_reason 记录停止原因，
-        供主循环门控是否进突破段）；票数读不到 → False 继续打（EXPLORE_MAX_LAPS 圈数兜底）。
-        突破段以「盘面打空+刷新冷却」收尾后（_raid_cooldown_pending 置位），首个圈边界
-        先打满一圈困28消磨冷却，暂不读票，避免票满时在 5 分钟冷却内反复开关加成空转。"""
-        if self._raid_cooldown_pending:
-            self._raid_cooldown_pending = False
-            self.log_info("个人突破刷新冷却中，先打满一圈困28消磨冷却")
-            return False
+    def _explore_stop_check(self, deadline, completed_laps=0):
+        """在章节详情页决定是否结束探索，按突破类型记录下一阶段。"""
         if time.time() >= deadline - self.MIN_PHASE_MARGIN:
             self.log_info("探索连打时间将尽，本阶段收圈")
             self._explore_stop_reason = 'time'
             return True
+        if not self.config.get("RealmRaid", True):
+            if self.config.get("RyouToppa") and completed_laps:
+                self._explore_stop_reason = 'guild'
+                return True
+            return False
+        if self._raid_cooldown_pending:
+            self._raid_cooldown_pending = False
+            self.log_info("个人突破刷新冷却中，先打满一圈困28消磨冷却")
+            return False
         tickets = self._tickets_ocr_now()
         if tickets is None:
             return False

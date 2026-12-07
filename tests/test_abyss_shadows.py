@@ -483,31 +483,22 @@ class PlanAndPickTest(unittest.TestCase):
             self.assertEqual(reward[2], 2, card_type)
 
     def test_config_sub_configs_declaration(self):
-        """框架 sub_configs 契约：成绩模式按所选值显隐参数行（奖励挡位→三档位+连打上限+档位表
-        难度+低血量打法、自定义成绩→三成绩+连打上限+低血量打法、打死为止/限时打满→连打上限，
-        帮打轮换在各模式下都受限所以行要可见）；难度随代开开关、队伍参数随预设开关显隐。
-        被引用键必须已声明且有描述（防拼错键名静默失效）。"""
+        """奖励档位和自定义成绩分别提供自己的目标参数，所有声明的选项均有帮助。"""
         stub = type('StubExecutor', (), {'scene': None})()
         task = AbyssShadowsTask(stub, None)
         rule = task.config_type["Score Mode"]["sub_configs"]
-        self.assertEqual(set(rule), {"奖励挡位", "自定义成绩", "限时打满", "打死为止", "摸一下"})
-        order = {"Challenge Order", "Region Order", "Target Selection"}
-        shared = order | {"Low HP Skip", "After Round", "Refight Cap"}
-        self.assertEqual(set(rule["奖励挡位"]),
-                         shared | {"Elite Tier", "General Tier", "Boss Tier", "Tier Difficulty", "Low HP Tactic"})
-        self.assertEqual(set(rule["自定义成绩"]),
-                         shared | {"Elite Score", "General Score", "Boss Score", "Low HP Tactic"})
-        self.assertEqual(set(rule["打死为止"]), shared)
-        self.assertEqual(set(rule["摸一下"]), order)
+        self.assertEqual(set(task.config_type["Score Mode"]["options"]),
+                         {"奖励挡位", "自定义成绩", "限时打满", "打死为止", "摸一下"})
+        self.assertEqual(set(rule["奖励挡位"]), {"Elite Tier", "General Tier", "Boss Tier", "Tier Difficulty"})
+        self.assertEqual(set(rule["自定义成绩"]), {"Elite Score", "General Score", "Boss Score"})
         for choice, keys in rule.items():
             self.assertIn(choice, task.config_type["Score Mode"]["options"])
             for key in keys:
                 self.assertIn(key, task.default_config)
                 self.assertIn(key, task.config_description)
-        self.assertEqual(task.config_type["Open Enable"]["sub_configs"], {True: ["Difficulty"]})
         self.assertIn("Difficulty", task.default_config)
         self.assertEqual(task.config_type["Preset Enable"]["sub_configs"],
-                         {True: ["Team Name", "Group Name"]})
+                         {True: ["Team Name", "Group Name", "翻页上限"]})
         for key in ("Team Name", "Group Name"):
             self.assertIn(key, task.default_config)
         # 新增四个顶层配置：默认值与声明齐备
@@ -584,46 +575,8 @@ class PlanAndPickTest(unittest.TestCase):
                                     if isinstance(task.config_type.get(key), dict) else []))
             self.assertTrue(mentioned, f'README 未讲到配置 {key}（{zh[key]}）')
 
-    def test_settings_rows_follow_decision_order(self):
-        """设置页行序=决策顺序（开活动 → 每场怎么打 → 残血怪 → 先打哪种 → 一轮后 → 阵容），
-        继承来的通用调参项排最后；低血量打法只在达标即退的两种模式下出现。复刻表单的
-        排序与显隐规则（非子配置键按 default_config 键序，子配置键紧跟父项）。"""
-        task = AbyssShadowsTask(type('StubExecutor', (), {'scene': None})(), None)
-        rules = {k: t['sub_configs'] for k, t in task.config_type.items()
-                 if isinstance(t, dict) and isinstance(t.get('sub_configs'), dict)}
-        controlled = {c for r in rules.values() for cs in r.values() for c in cs}
-
-        def rows(config):
-            out = []
-
-            def add(key):
-                out.append(key)
-                for sub in (rules[key].get(config.get(key), []) if key in rules else []):
-                    add(sub)
-
-            for key in task.default_config:
-                if key not in controlled:
-                    add(key)
-            return out
-
-        base = dict(task.default_config)
-        tier_mode = rows(base)
-        self.assertEqual(tier_mode[:3], ['Open Enable', 'Score Mode', 'Elite Tier'])
-        for before, after in (('Low HP Tactic', 'Low HP Skip'), ('Low HP Skip', 'Challenge Order'),
-                              ('Challenge Order', 'After Round'), ('After Round', 'Preset Enable'),
-                              ('Preset Enable', 'BattleTime')):
-            self.assertLess(tier_mode.index(before), tier_mode.index(after), f'{before} 应排在 {after} 前')
-        self.assertIn('Low HP Tactic', rows(dict(base, **{'Score Mode': '自定义成绩'})))
-        for mode in ('限时打满', '打死为止'):
-            shown = rows(dict(base, **{'Score Mode': mode}))
-            self.assertNotIn('Low HP Tactic', shown)      # 达标即退才有意义：其余模式不显示
-            self.assertNotIn('Elite Tier', shown)
-        hit_once = rows(dict(base, **{'Score Mode': '摸一下'}))
-        self.assertTrue({'After Round', 'Help Low HP First', 'Low HP Skip', 'Low HP Tactic',
-                         'Elite Tier', 'Refight Cap'}.isdisjoint(hit_once))
-
     def test_score_mode_editor_hides_and_restores_after_round_settings(self):
-        from ok.ui.qt.tasks.config_form import ConfigForm
+        from src.ui.task_settings_patch import TaskSettingsForm
         from ok.util.config import Config
         from tests.test_instances import _qapp
 
@@ -633,7 +586,7 @@ class PlanAndPickTest(unittest.TestCase):
             config = Config("AbyssShadowsTask", task.default_config, folder=folder)
             config["After Round"] = "帮打"
             config["Help Low HP First"] = True
-            form = ConfigForm(task, config, task.default_config, task.config_description, task.config_type)
+            form = TaskSettingsForm(task, config, task.default_config, task.config_description, task.config_type)
             rows = form.config_widget_by_key
             mode = rows["Score Mode"]
             for setting, hidden in (("摸一下", True), ("自定义成绩", False)):

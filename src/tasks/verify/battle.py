@@ -2,13 +2,15 @@
 import os
 import re
 import time
+from src.task_settings import settings_visibility, show_when
 from src.tasks.BaseOmjTask import BaseOmjTask
 from src.tasks.BondlingTask import BondlingTask
 from src.tasks.verify.config_checks import _read_raw_json_dict
-from src.tasks.verify.mixin import VerifyMixin, VerifyTask
+from src.tasks.verify.mixin import PRESET_NAMES, VerifyMixin, VerifyTask
 
 
 class VerifyLoopReadTickets(VerifyTask):
+    OWNER_SETTINGS = ("Tickets",)
     ICON, SECTION, TITLE = "🔁", "循环片段", "开局读票"
     DESC = "循环任务第一步：进困28详情页读右上角突破券再回主页。读到数字即通过。"
 
@@ -39,9 +41,12 @@ class VerifyLoopConfig(VerifyMixin, BaseOmjTask):
             return self.passed
         owner = ExploreRaidLoopTask(self.executor, self._app)
         c = {**owner.default_config, **(raw or {})}
+        visible = settings_visibility(c, owner.config_type)
         problems, notes = [], []
         for key, label in (('Tickets', '票数门槛'), ('Loop Minutes', '循环时长'),
                            ('Daily Active Hours', '每日活跃上限'), ('Long Rest Minutes', '长休息时长')):
+            if not visible(key):
+                continue
             bounds = owner.config_type[key]
             try:
                 value = int(str(c[key]))
@@ -50,11 +55,8 @@ class VerifyLoopConfig(VerifyMixin, BaseOmjTask):
                 continue
             if not bounds['min'] <= value <= bounds['max']:
                 problems.append(f"{label}应在 {bounds['min']}～{bounds['max']} 之间，当前为 {value}")
-        if c.get('Preset Enable'):
-            if not str(c.get('Team Name') or '').strip():
-                notes.append("预设换队已开启但未填队伍名：突破页不换队，用当前锁定阵容")
-        else:
-            notes.append("预设换队未开启：突破页不换队，用当前锁定阵容（探索困28用游戏内自动轮换）")
+        if visible('Team Name') and not str(c.get('Team Name') or '').strip():
+            notes.append("未填队伍名，突破时使用当前阵容")
         rest_window = str(c.get('Rest Window') or '').strip()
         if rest_window and self._hm_range(rest_window) is None:
             problems.append(f"夜间休息窗「{rest_window}」格式不合法（示例：2:00-8:00）；"
@@ -70,11 +72,14 @@ class VerifyLoopConfig(VerifyMixin, BaseOmjTask):
 
 
 class VerifyLoopExplore(VerifyTask):
+    OWNER_SETTINGS = ("Loop Minutes", "RealmRaid", "RyouToppa", "Tickets", "Auto Rotation",
+                      "Buff Enable", "BattleTime", "Green Enable")
     ICON, SECTION, TITLE = "🔁", "循环片段", "探索阶段（限时连打）"
     SAFE = False
     IN_ALL = False   # 消耗体力，与 SAFE=False 同口径显式声明
     ALERT = "此项会实际连续打困28（消耗体力），确认继续？"
-    DESC = "只跑循环任务的探索阶段：开加成→连续打圈→圈边界读票，票满或到时间（循环总时长，验证默认 10 分钟）收尾并关加成。"
+    DESC = ("按配置打困28并关闭加成。启用个人突破时在每圈结束时读票，达到门槛后结束验证。"
+            "只启用寮突破时打一圈，关闭两种突破时按探索时限和圈数上限结束。")
 
     def verify(self):
         self.in_home_and_back()
@@ -87,13 +92,24 @@ class VerifyLoopExplore(VerifyTask):
 
 
 class VerifyLoopRaid(VerifyTask):
+    OWNER_SETTINGS = ("Loop Minutes", "RealmRaid", "RyouToppa", "Ryou First", "Tickets", "Raid Level",
+                      "Buff Enable", "BattleTime", "Green Enable", "Preset Enable", *PRESET_NAMES)
     ICON, SECTION, TITLE = "🔁", "循环片段", "突破阶段（个人+寮）"
     SAFE = False
     IN_ALL = False   # 消耗突破券，与 SAFE=False 同口径显式声明
     ALERT = "此项会实际打个人/寮突破（消耗突破券与寮突破次数），确认继续？"
     DESC = "只跑循环任务的突破阶段：个人+寮交替打到票尽/盘面冷却。剩余时间按循环总时长（验证默认 10 分钟）。消耗突破券。"
+    RAID_COMBAT_SETTINGS = ("BattleTime", "Green Enable", "Preset Enable")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        show_when(self.config_type, "Loop Minutes", "RealmRaid", condition=lambda cfg: cfg.get("RealmRaid"))
+        show_when(self.config_type, "Buff Enable", "RealmRaid", "RyouToppa",
+                  condition=lambda cfg: cfg.get("RealmRaid") or cfg.get("RyouToppa"))
 
     def verify(self):
+        if not self.check("已选择个人或寮突破", self.config.get("RealmRaid") or self.config.get("RyouToppa")):
+            return False
         self.in_home_and_back()
         res = self._raid_phase(max(1, int(self.config["Loop Minutes"] or 10)) * 60)
         self.check("突破阶段结束", res != "error", f"结果: {res}（done=打完 cooldown=盘面冷却 error=进不了突破页）")
@@ -102,6 +118,7 @@ class VerifyLoopRaid(VerifyTask):
 
 
 class VerifyOneFight(VerifyTask):
+    OWNER_SETTINGS = ("Buff Enable", "BattleTime", "Green Enable")
     ICON, SECTION, TITLE = "⚔️", "战斗", "困28打一场普通怪"
     SAFE = False
     IN_ALL = False   # 消耗体力，与 SAFE=False 同口径显式声明
@@ -136,6 +153,7 @@ class VerifyOneFight(VerifyTask):
 
 
 class VerifyOneLap(VerifyTask):
+    OWNER_SETTINGS = ("Buff Enable", "Auto Rotation", "BattleTime", "Green Enable")
     ICON, SECTION, TITLE = "⚔️", "战斗", "困28打一圈（含Boss）"
     SAFE = False
     IN_ALL = False   # 消耗体力，与 SAFE=False 同口径显式声明
@@ -187,6 +205,7 @@ class VerifyRaidLevel(VerifyTask):
 
 class VerifyBondlingPage(VerifyMixin, BondlingTask):
     """验证契灵探查页导航与鸣契石读数。"""
+    OWNER_SETTINGS = ("Bondling Class",)
     ICON, SECTION, TITLE = "🔮", "导航", "契灵之境页面导航"
     SAFE = True
     DESC = "从探索进入契灵之境，切换到所选地域并读取鸣契石数量。"
@@ -210,6 +229,7 @@ class VerifyBondlingPage(VerifyMixin, BondlingTask):
 
 
 class VerifyRaidOne(VerifyTask):
+    OWNER_SETTINGS = ("Tickets", "Raid Level", "BattleTime", "Green Enable", "Preset Enable", *PRESET_NAMES)
     ICON, SECTION, TITLE = "⚔️", "战斗", "个人突破打一个目标"
     SAFE = False
     IN_ALL = False   # 消耗突破券，与 SAFE=False 同口径显式声明
@@ -236,6 +256,7 @@ class VerifyRaidOne(VerifyTask):
 
 
 class VerifyRyouRaid(VerifyTask):
+    OWNER_SETTINGS = ("BattleTime", "Green Enable", "Preset Enable", *PRESET_NAMES)
     ICON, SECTION, TITLE = "⚔️", "战斗", "寮突破（打完所有次数）"
     SAFE = False
     IN_ALL = False   # 消耗寮突破次数，与 SAFE=False 同口径显式声明

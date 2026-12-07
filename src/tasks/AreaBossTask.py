@@ -1,6 +1,7 @@
 import re
 import time
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 
@@ -71,6 +72,7 @@ class AreaBossTask(BaseBattleTask):
                 "options": ["悬赏", "热门", "最新", "征服", "收藏"],
             },
         })
+        configure_preset_settings(self.config_type)
 
     def run(self):
         self._humanize_reset()

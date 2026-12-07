@@ -1,5 +1,6 @@
 import re
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
 from src.tasks.mixins.invite import FriendInviterMixin
 
@@ -52,6 +53,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     MEMBER_CONFIRM_TIMEOUT: int = 10
     # 页面级「队伍预设」面板尚未接入时告警用的页面名（子类按副本覆盖）
     PRESET_PAGE_NAME = "组队副本"
+    TEAM_ROLES = ("队长", "队员", "单人")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -80,15 +82,13 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             "Group Name": "队伍预设分组名（可选）：先定位到该分组再找队伍，留空在当前分组里直接找",
         })
         self.config_type.update({
-            "UserStatus": {
-                "type": "drop_down",
-                "options": ["队长", "队员", "单人"],
-            },
             "FindMode": {
                 "type": "drop_down",
                 "options": ["最近", "好友", "跨区", "寮友"],
             },
         })
+        self._configure_team_roles(list(self.TEAM_ROLES))
+        configure_preset_settings(self.config_type)
 
     # ── 匹配/协战房间战斗链几何（同族实测同框，
     #    原 BaseTeamDungeonTask/TrueOrochiTask/matched_room 三处重声明，单源化） ──

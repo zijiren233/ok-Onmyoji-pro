@@ -270,7 +270,7 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         from src.tasks.BaseBattleTask import BaseBattleTask
 
         t = BaseBattleTask(stub, None)
-        for method in ("_apply_preset_souls", "_shikigami_apply_souls", "_warn_preset_panel_pending"):
+        for method in ("_apply_preset_souls", "_shikigami_apply_souls", "switch_team_by_page_panel"):
             self.assertTrue(callable(getattr(t, method, None)), f"缺少 {method}")
         for gone in ("switch_team_on_prep", "apply_preset_on_prep", "_preset_pending",
                      "switch_task_preset", "SwitchSoul_by_name", "switch_preset_team"):

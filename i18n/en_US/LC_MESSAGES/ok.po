@@ -375,8 +375,8 @@ msgstr "Challenge the Abyss and prioritize personal rewards. See the flow guide 
 msgid "会长或副会长可代开活动。开启会消耗寮勋章，当天无法再打道馆。"
 msgstr "Guild leaders or deputies can open the event. Opening it costs guild medals and locks Guild Dojo for the day."
 
-msgid "代开时使用。易、普、难、极分别消耗 300、600、900、900 寮勋章。"
-msgstr "Difficulty when opening the event. Easy, Normal, Hard, and Extreme cost 300, 600, 900, and 900 guild medals."
+msgid "选择代开活动的难度。奖励挡位设为「跟随挑战难度」时，也用此难度计算成绩目标。代开易、普、难、极分别消耗 300、600、900、900 寮勋章。"
+msgstr "Choose the difficulty when opening the event. Reward targets also use this difficulty when set to follow the challenge difficulty. Opening Easy, Normal, Hard, or Extreme costs 300, 600, 900, or 900 guild medals, respectively."
 
 msgid "「摸一下」对每只有奖励的新怪打出 1 点伤害，拿完可用名额就退出。其他模式可追求指定成绩、打满单场时间或连打至击败。"
 msgstr "Hit once deals at least 1 damage to each new reward target and ends when the available rewards are secured. Other modes aim for a target score, use the full battle timer, or fight until the monster is defeated."
@@ -620,3 +620,12 @@ msgstr "Apply the selected team and Souls before exploring. Leave the team name 
 
 msgid "探查使用的游戏内队伍预设名称。指定的队伍无法应用时结束任务。"
 msgstr "Name of the in-game team preset for exploration. The task stops if the preset cannot be applied."
+
+msgid "个人突破券达到此张数时结束探索，进入突破。默认 27 张。"
+msgstr "Switch from Exploration to Realm Raid once the raid pass count reaches this number. The default is 27."
+
+msgid "在章节详情页检查突破券，达到设定张数后挑战个人结界。"
+msgstr "Check raid passes on the chapter page. Start personal realm raids once the threshold is reached."
+
+msgid "同时开启个人突破时，在同一突破阶段挑战寮结界。只开启寮突破时，每完成一圈探索检查一次寮挑战次数。"
+msgstr "With personal raids enabled, run guild raids in the same raid phase. With guild raids only, check for available guild attempts after each Exploration lap."

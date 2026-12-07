@@ -1,5 +1,6 @@
 import re
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
 
 
@@ -80,6 +81,7 @@ class HeroTask(BuffBattleTask):
                 "options": ["源赖光", "藤原道长"],
             },
         })
+        configure_preset_settings(self.config_type)
         self.israikou = True
 
     # 小结名走 SUMMARY_TITLE（run() 统一由 BuffBattleTask 提供）

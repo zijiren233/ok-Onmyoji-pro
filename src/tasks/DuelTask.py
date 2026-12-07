@@ -1,6 +1,7 @@
 import re
 import time
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 DUEL_RANKS = ["一段", "二段", "三段", "四段", "五段", "六段", "七段", "八段", "九段", "名仕"]
@@ -57,9 +58,11 @@ class DuelTask(BaseBattleTask):
         self.config_type.update({
             "Duel": {
                 "type": "drop_down",
-                "options": ["一段", "二段", "三段", "四段", "五段", "六段", "七段", "八段", "九段", "名仕"],
+                "options": list(DUEL_RANKS),
+                "sub_configs": {DUEL_RANKS[0]: ["AttackNumber"]},
             },
         })
+        configure_preset_settings(self.config_type)
         self.config_description.update({
             "Duel": "目标段位：选「一段」时按挑战次数挂机，其它段位会一直打到该段位后收尾",
             "AttackNumber": "「斗技」选「一段」时生效：按挑战次数挂机，打满该次数即收尾，适合每周刷斗技积分换蓝票的玩家",

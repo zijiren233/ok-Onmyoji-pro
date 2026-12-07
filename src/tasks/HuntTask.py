@@ -1,6 +1,7 @@
 import re
 import time
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.battle_readings import ConsecutiveThreshold, read_battle_score
 
@@ -68,8 +69,8 @@ class HuntTask(BaseBattleTask):
                            "sub_configs": {"自定义成绩": ["Hunt Target Score"]}},
             "Hunt Target Score": {"min": 1, "max": 99_999_999},
             "BattleTime": {"min": self.MIN_BATTLE_TIMEOUT, "max": 600},
-            "Preset Enable": {"sub_configs": {True: ["Team Name", "Group Name", "翻页上限"]}},
         })
+        configure_preset_settings(self.config_type)
         self.config_description.update({
             "Score Mode": "打满一场可争取排名。摸一下在个人成绩大于 0 后结算，自定义成绩在达到目标后结算。",
             "Hunt Target Score": "按万填写个人伤害目标。例如填 1000 表示 1000 万。自然结算时即使未达标，当天也不再开战。",

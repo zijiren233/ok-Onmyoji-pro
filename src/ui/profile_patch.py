@@ -42,21 +42,14 @@ def install_profile_patch():
                 logger.warning(f'ProfileBar 注入失败：{e}')
                 return
         bar.set_task(task)
-        # set_task 会按 default_config 重新点亮档案条——当前页签不是「设置」时要恢复隐藏，
-        # 否则运行中的任务（框架直接进「信息」页签）会被档案条盖住信息页
-        try:
-            cur = self.tabs.current_key()
-        except Exception:
-            cur = 'settings'
-        if cur != 'settings':
-            bar.setVisible(False)
+        bar.show_for_tab(self.tabs.current_key(), self.form if task else None)
         bar.refresh_state(running=bool(getattr(task, 'running', False)))
 
     def show_tab_with_profiles(self, key):
         original_show_tab(self, key)
         bar = getattr(self, 'profile_bar', None)
         if bar is not None and self.task is not None:
-            bar.setVisible(key == 'settings' and bool(getattr(self.task, 'default_config', None)))
+            bar.show_for_tab(key, self.form)
             bar.refresh_state(running=bool(getattr(self.task, 'running', False)))
 
     TaskDetail.show_task = show_task_with_profiles

@@ -118,6 +118,11 @@ class PlateWatchTest(unittest.TestCase):
         self.assertEqual(self.probes, [0, 1, 2, 5, 9])
         self.task._exit_no_plate.assert_called_once_with()
 
+    def test_high_plate_ignores_saved_retry_for_lower_plates(self):
+        self.task.config.update({"Bondling Mode": "高级盘子", "Continuous Catch": True})
+        self.assertFalse(self.replay([(0, False, "结契失败|放弃结契|再次结契")]))
+        self.assertEqual(self.ui.clicks, [("rel", (0.39, 0.87))])
+
     def test_retry_deduplicates_progress_and_stops_at_the_dialog_limit(self):
         self.task.config['Continuous Catch'] = True
         button = '|放弃结契|再次结契'

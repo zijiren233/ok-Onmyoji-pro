@@ -1,6 +1,7 @@
 import re
 import time
 
+from src.task_settings import show_when
 from src.tasks.BaseOmjTask import BaseOmjTask
 
 
@@ -59,6 +60,8 @@ class CourtyardAffairTask(BaseOmjTask):
                 "options": ["取消", "确认"],
             },
         })
+        show_when(self.config_type, "Refresh Limit", "Refresh Target",
+                  condition=lambda config: bool(str(config.get("Refresh Target") or "").strip()))
 
     def run(self):
         self._humanize_reset()

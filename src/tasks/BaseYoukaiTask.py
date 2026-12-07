@@ -1,5 +1,6 @@
 import re
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
 from src.tasks.mixins.invite import FriendInviterMixin
 from src.tasks.mixins.team_hub import TeamHubNavigator
@@ -55,15 +56,13 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                           "再找队伍，留空在当前分组里直接找",
         })
         self.config_type.update({
-            "UserStatus": {
-                "type": "drop_down",
-                "options": ["队长", "自动匹配", "队员", "单人"],
-            },
             "FindMode": {
                 "type": "drop_down",
                 "options": ["最近", "好友", "跨区", "寮友"],
             },
         })
+        self._configure_team_roles(["队长", "自动匹配", "队员", "单人"])
+        configure_preset_settings(self.config_type)
 
     def _prep_page_preset_swap(self) -> bool:
         """按已配置的队伍名在准备页换出战式神，御魂已在式神录应用。"""
@@ -265,7 +264,7 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                     if i == 0
                     else self.box_of_screen(0.42, 0.17, 0.61, 0.32)
                 )
-                if not self.ocr_and_click(friend, time_out=30, box=slot_box,
+                if not self.ocr_and_click(re.compile(re.escape(friend)), time_out=30, box=slot_box,
                                           post_action=lambda: self.sleep(0.4)):
                     all_ready = False
                     break

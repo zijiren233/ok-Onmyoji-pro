@@ -308,8 +308,10 @@ class LoopSettingsTest(unittest.TestCase):
                 ({"Tickets": 30, "Loop Minutes": 1440, "Daily Active Hours": 24, "Long Rest Minutes": 1440}, True),
                 ({"Tickets": -1}, False), ({"Tickets": 31}, False),
                 ({"Loop Minutes": 0}, False), ({"Loop Minutes": 1441}, False),
-                ({"Daily Active Hours": 25}, False), ({"Long Rest Minutes": -1}, False),
-                ({"Long Rest Minutes": 1.5}, False),
+                ({"Daily Active Hours": 25}, False), ({"Daily Active Hours": 1, "Long Rest Minutes": -1}, False),
+                ({"Daily Active Hours": 1, "Long Rest Minutes": 1.5}, False),
+                ({"Daily Active Hours": 0, "Long Rest Minutes": -1}, True),
+                ({"RealmRaid": False, "Tickets": 31}, True),
             ):
                 with self.subTest(config=config):
                     if config is not None:

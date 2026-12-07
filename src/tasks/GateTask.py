@@ -1,6 +1,7 @@
 import re
 import time
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.battle_readings import ConsecutiveThreshold
 
@@ -97,6 +98,7 @@ class GateTask(BaseBattleTask):
         # 阴界之门单轮连战耗时较长，战斗超时默认提到 900 秒（基类默认 180 秒不够用）
         self.default_config["BattleTime"] = 900
         self.config_type["BattleTime"] = {"min": 60, "max": 1800}
+        configure_preset_settings(self.config_type)
         self.config_description["BattleTime"] = (
             "等待下一轮或活动结算的最长时间，默认 900 秒。读到更高的轮数后重新计时。")
         # 每日一次连战，次数与时限记账都不适用；多人玩法永不触发伪装人类

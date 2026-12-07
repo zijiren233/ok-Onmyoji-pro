@@ -1,6 +1,7 @@
 import re
 import time
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 
@@ -46,6 +47,7 @@ class SecretTask(BaseBattleTask):
             "Team Name": "",
             "Group Name": "",
         })
+        configure_preset_settings(self.config_type)
         self.config_description.update({
             "Preset Enable": "预设换队：开启后任务开始在式神录按「队伍名」套对应御魂（秘闻准备界面的"
                              "预设不换御魂），首场进战斗前先解锁——在准备页「预设」面板选同名队伍换出战"

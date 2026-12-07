@@ -113,11 +113,10 @@ class ProfileBar(QFrame):
         self.label.setToolTip('批次即本任务的配置档案：下拉选择要执行的一套，'
                               '保存=复制当前批次、删除=删批次' if batch_mode
                               else '一个任务可保存多份命名配置，随时一键切换')
-        # 与 profile_patch 的可见性规则一致：触发任务 / 无配置项的任务不显示档案条
-        # （set_task 在框架 _open_tab→_show_tab 之后执行，会覆盖 _show_tab 的 setVisible，
-        # 所以这里必须同样按 default_config 判定）
-        self.setVisible(bool(task) and bool(getattr(task, 'default_config', None)))
         self._reload()
+
+    def show_for_tab(self, key, form):
+        self.setVisible(key == 'settings' and (self._is_batch() or bool(form and not form.is_empty)))
 
     def refresh_state(self, running):
         """任务开始/停止时由 tasks_page 调：运行中不允许应用/保存。"""

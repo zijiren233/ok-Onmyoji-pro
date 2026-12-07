@@ -49,12 +49,15 @@ class UberBossTask(BaseBattleTask):
             "Level": 4,
             "Preset Enable": False,
         })
-        self.config_type.update({"Level": {"min": 1, "max": 6}})
+        self.config_type.update({
+            "Level": {"min": 1, "max": 4},
+            "Preset Enable": {"hidden": True},
+        })
+        self.config_type["翻页上限"]["hidden"] = True
         self.config_description.update({
             "Ap Tickets": "当前持有的鬼王票数量，按一星到六星依次填写 6 个数字，缺失的星级填 0（5/6 星暂不支持自动挑战，填了也不会消耗）",
             "Level": "自动打 1~N 星的鬼王（含 N 星；5/6 星暂不支持自动挑战）",
-            "Preset Enable": "预设换队：超鬼王挑战的「队伍预设」选队出战会同时替换御魂和队伍。"
-                             "面板自动选队接入中：开启后暂按当前阵容继续（换队未生效）",
+            "Preset Enable": "超鬼王使用当前阵容。",
         })
         # 超鬼王由票数存量与星级驱动：次数、时限、绿标都不适用；面板换队未接入，队伍名/分组名先不上界面
         self._drop_config_keys("AttackNumber", "Time Limit", "Team Name", "Group Name", "Green Enable")
@@ -70,7 +73,7 @@ class UberBossTask(BaseBattleTask):
         t0 = time.time()
         try:
             self.in_home_and_back()
-            self.level = int(self.config["Level"])
+            self.level = min(4, int(self.config["Level"]))
             # 一~六星各自的票数；个别项非法或缺失按 0 兜底
             tickets = []
             for v in (self.config.get("Ap Tickets") or [])[:6]:
@@ -82,8 +85,6 @@ class UberBossTask(BaseBattleTask):
             # 五/六星暂不支持自动挑战（见 Level 描述），票数只取前四档
             self.one, self.two, self.three, self.four = tickets[:4]
             self.battle_mode = "consume"
-            self._warn_preset_panel_pending("超鬼王")
-
             if not self.page():
                 self.log_warning("进入超鬼王页面失败")
                 return False

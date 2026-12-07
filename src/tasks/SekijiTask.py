@@ -12,6 +12,7 @@ from src.tasks.youkai_guide import attempts_description
 class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, BaseTeamDungeonTask):
     SUMMARY_TITLE = "石距小结"
     TEAM_SESSION = True
+    TEAM_ROLES = ("队长", "自动匹配")
     TEAM_WAIT_TIMEOUT = 60
 
     ROTATION_BTN_BOX = (0.78, 0.80, 0.97, 0.94)
@@ -67,12 +68,6 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
             "Preset Enable": "开战前在式神录应用所选队伍的御魂。应用失败会停止任务。",
             "Team Name": "式神录中的预设队伍名称。留空时沿用当前御魂。",
             "Group Name": "在此分组查找预设队伍。留空时使用当前分组。",
-        })
-        self.config_type.update({
-            "UserStatus": {
-                "type": "drop_down",
-                "options": ["队长", "自动匹配"],
-            },
         })
 
     # ---------- 任务入口 ----------

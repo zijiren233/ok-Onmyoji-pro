@@ -1,6 +1,9 @@
 """汇总验证运行器：收藏夹与全量自检。"""
 from ok import TaskDisabledException, communicate
 
+from src.task_settings import show_when
+from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.BuffBattleTask import BuffBattleTask
 from src.tasks.verify.mixin import VerifyTask
 
 # 收藏夹/全量自检运行子项时，把这些配置从运行器同步给子项（在运行器里配一次即可）
@@ -12,6 +15,8 @@ SHARED_KEYS = ("Buff Enable", "Preset Enable", "Team Name", "Group Name",
 class VerifyRunner(VerifyTask):
     """依次运行子验证项并汇总结果。执行器切到子项期间，停止指令也须转发给子项。"""
     SECTION = "汇总"
+    OWNER_SETTINGS = SHARED_KEYS
+    HIDDEN_SETTINGS = ("Evidence Shots",)
 
     def disable(self):
         """停止运行器，并把停止/解除暂停信号转发给正在运行的子验证项。"""
@@ -97,6 +102,32 @@ class VerifyFavorites(VerifyRunner):
         self.config_type.update({
             "收藏的验证项": {"type": "multi_selection", "options": [c.TITLE for c in RUNNABLE]},
         })
+        # 专门验证换队的子项直接读队伍名；普通战斗子项要先打开预设。
+        preset_tasks = {c.TITLE for c in RUNNABLE if c.OWNER_SETTINGS is None or "Preset Enable" in c.OWNER_SETTINGS}
+        direct_names = {c.TITLE for c in RUNNABLE if c.OWNER_SETTINGS and "Team Name" in c.OWNER_SETTINGS
+                        and "Preset Enable" not in c.OWNER_SETTINGS}
+        buff_tasks = {c.TITLE for c in RUNNABLE if issubclass(c, BuffBattleTask)
+                      and (c.OWNER_SETTINGS is None or "Buff Enable" in c.OWNER_SETTINGS)}
+        humanize_tasks = {c.TITLE for c in RUNNABLE if issubclass(c, BaseBattleTask) and not c.TEAM_SESSION
+                          and "Humanize Enable" not in c.HIDDEN_SETTINGS}
+        shot_tasks = {c.TITLE for c in RUNNABLE if c.SNAPSHOT_CONFIG and "到达后截图" not in c.HIDDEN_SETTINGS}
+        self.config_type["Preset Enable"] = {}
+
+        def selected(config, titles):
+            return not titles.isdisjoint(config.get("收藏的验证项") or [])
+
+        def needs_team(config):
+            return selected(config, direct_names) or (config.get("Preset Enable") and selected(config, preset_tasks))
+
+        for key, titles in (("Preset Enable", preset_tasks), ("Buff Enable", buff_tasks),
+                            ("Humanize Enable", humanize_tasks), ("到达后截图", shot_tasks)):
+            show_when(self.config_type, key, "收藏的验证项", condition=lambda cfg, items=titles: selected(cfg, items))
+        show_when(self.config_type, "Team Name", "收藏的验证项", "Preset Enable", condition=needs_team)
+        show_when(self.config_type, "Group Name", "收藏的验证项", "Preset Enable", "Team Name",
+                  condition=lambda cfg: needs_team(cfg) and bool(str(cfg.get("Team Name") or "").strip()))
+        runnable_titles = {c.TITLE for c in RUNNABLE}
+        show_when(self.config_type, "遇失败继续", "收藏的验证项",
+                  condition=lambda cfg: len(runnable_titles.intersection(cfg.get("收藏的验证项") or [])) > 1)
 
     def verify(self):
         from src.tasks.verify import BY_TITLE
@@ -106,6 +137,7 @@ class VerifyFavorites(VerifyRunner):
 
 
 class VerifyAll(VerifyRunner):
+    OWNER_SETTINGS = ("Buff Enable",)
     ICON, TITLE = "📦", "全量自检（所有安全项，不含战斗）"
     DESC = ("按固定顺序运行全部安全项（诊断→主页入口→页面导航→识别→摸鱼→循环片段→签到类步骤）并出汇总。"
             "不含战斗、消耗资源、纯等待、改动账号状态（加成/预设类需点名单跑）及改动寄养状态的项。")

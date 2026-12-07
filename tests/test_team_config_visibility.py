@@ -1,0 +1,171 @@
+"""组队身份、队伍预设与探索突破轮换的设置和执行条件。"""
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from tests._support import OK_AVAILABLE, requires_ok
+
+if OK_AVAILABLE:
+    from src.task_settings import settings_visibility
+    from src.tasks.AwakeTask import AwakeTask
+    from src.tasks.ExperienceYoukaiTask import ExperienceYoukaiTask
+    from src.tasks.ExplorationTask import ExplorationTask
+    from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
+    from src.tasks.GoldYoukaiTask import GoldYoukaiTask
+    from src.tasks.NianBeastTask import NianBeastTask
+    from src.tasks.SekijiTask import SekijiTask
+    from src.tasks.SoulZonesTask import SoulZonesTask
+    from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+
+@requires_ok
+class TeamSettingsTest(unittest.TestCase):
+    def task(self, cls, **values):
+        task = cls(SimpleNamespace(scene=None), None)
+        task.config = {**task.default_config, **values}
+        task.log_info = Mock()
+        return task
+
+    def test_invitation_solo_rest_and_awakening_layer_follow_role(self):
+        for cls in (AwakeTask, SoulZonesTask, TrueOrochiTask, GoldYoukaiTask, ExperienceYoukaiTask,
+                    SekijiTask, ExplorationTask):
+            task = self.task(cls)
+            visible = settings_visibility(task.config, task.config_type)
+            for role in task.config_type["UserStatus"]["options"]:
+                with self.subTest(task=cls.__name__, role=role):
+                    task.config["UserStatus"] = role
+                    for friend in ("Friend 1", "Friend 2"):
+                        if friend in task.default_config:
+                            task.config[friend] = " "
+                            self.assertEqual(visible(friend), role == "队长")
+                    self.assertFalse(visible("FindMode"))
+                    name_key = "Friend 2" if "Friend 2" in task.config else "Friend 1"
+                    task.config[name_key] = " 好友[1] "
+                    self.assertEqual(visible("FindMode"), role == "队长")
+                    self.assertEqual(task._invite_targets(), ["好友[1]"])
+                    if "Humanize Enable" in task.config:
+                        self.assertEqual(visible("Humanize Enable"), role == "单人")
+                        self.assertEqual(visible("Humanize Min"), role == "单人")
+                    self.assertTrue(visible("Buff Enable"))
+                    if cls is AwakeTask:
+                        for key in ("Awake", "Awake Zones"):
+                            self.assertEqual(visible(key), role != "队员")
+        task = self.task(NianBeastTask)
+        self.assertTrue(settings_visibility(task.config, task.config_type)("Match Wait"))
+        for key in ("UserStatus", "Friend 1", "Friend 2", "FindMode", "Humanize Enable"):
+            self.assertNotIn(key, task.default_config)
+        task = self.task(ExplorationTask)
+        self.assertFalse(settings_visibility(task.config, task.config_type)("翻页上限"))
+
+    def test_invitation_matches_nickname_literally_at_both_steps(self):
+        task = self.task(ExperienceYoukaiTask)
+        task.click_relative = Mock()
+        task.box_of_screen = Mock()
+        task.wait_click_ocr = Mock(return_value=True)
+        task.ocr_and_click = Mock(return_value=True)
+        self.assertTrue(task._invite_one("队员[1]", (0.5, 0.5), (0, 0, 1, 1), "好友"))
+        select = task.ocr_and_click.call_args.args[0]
+        confirm = task.wait_click_ocr.call_args_list[-1].kwargs["match"]
+        for pattern in (select, confirm):
+            self.assertTrue(pattern.fullmatch("队员[1]"))
+            self.assertIsNone(pattern.fullmatch("队员1"))
+
+    def test_soul_layer_and_preset_names_track_the_hot_form_and_disk(self):
+        from ok.core import config_schema
+        from ok.ui.qt.tasks import tasks_page
+        from ok.util.config import Config
+        from src.ui.task_settings_patch import install_task_settings_patch
+        from tests.test_instances import _qapp
+
+        app = _qapp()
+        for module, key in ((tasks_page, "ConfigForm"), (config_schema, "config_visibility")):
+            self.enterContext(patch.object(module, key, getattr(module, key)))
+        install_task_settings_patch()
+        task = self.task(SoulZonesTask)
+        with TemporaryDirectory() as folder:
+            config = Config("SoulZonesTask", task.default_config, folder=folder)
+            form = tasks_page.ConfigForm(task, config, task.default_config, task.config_description, task.config_type)
+            self.addCleanup(form.close)
+            rows = form.config_widget_by_key
+            rows["UserStatus"].combo_box.setCurrentText("单人")
+            rows["Preset Enable"].switch_button.setChecked(True)
+            for zone, key in task.ZONE_TEAMS.items():
+                rows["Soul Zones"].combo_box.setCurrentText(zone)
+                rows[key].update_config("专用队")
+                app.processEvents()
+                self.assertFalse(rows[key].isHidden())
+                self.assertTrue(rows["Team Name"].isHidden())
+                self.assertFalse(rows["Group Name"].isHidden())
+                self.assertFalse(rows["翻页上限"].isHidden())
+                self.assertTrue(all(rows[other].isHidden() for other in task.ZONE_TEAMS.values() if other != key))
+            rows["UserStatus"].combo_box.setCurrentText("队员")
+            for key in ("Soul Zones", *task.ZONE_TEAMS.values(), "Group Name", "翻页上限"):
+                self.assertTrue(rows[key].isHidden(), key)
+            self.assertFalse(rows["Team Name"].isHidden())
+            rows["Team Name"].update_config("通用队")
+            self.assertFalse(rows["Group Name"].isHidden())
+            rows["Preset Enable"].switch_button.setChecked(False)
+            self.assertTrue(rows["Team Name"].isHidden())
+            self.assertTrue(rows["Group Name"].isHidden())
+            reopened = Config("SoulZonesTask", task.default_config, folder=folder)
+            self.assertEqual(reopened["Team Name"], "通用队")
+            self.assertTrue(all(reopened[key] == "专用队" for key in task.ZONE_TEAMS.values()))
+
+    def test_soul_solo_and_team_paths_consume_the_displayed_name(self):
+        task = self.task(SoulZonesTask, **{"Preset Enable": True, "Group Name": " 分组 ",
+                                          "Team Name": "通用队", "Moans Team": "专用队"})
+        task.switch_team_by_page_panel = Mock(return_value=True)
+        task._shikigami_apply_souls = Mock(return_value=True)
+        for role in task.TEAM_ROLES:
+            with self.subTest(role=role):
+                task.config["UserStatus"] = role
+                if role == "单人":
+                    self.assertTrue(task._apply_alone_page_preset())
+                    self.assertEqual(task.switch_team_by_page_panel.call_args.args[:2], ("专用队", "分组"))
+                else:
+                    self.assertTrue(task._apply_preset_souls())
+                    task._shikigami_apply_souls.assert_called_with("通用队", "分组")
+
+    def test_explore_raid_settings_and_switching_at_lap_boundaries(self):
+        task = self.task(ExploreRaidLoopTask, **{"Tickets": 27, "Team Name": "突破队", "Preset Enable": True})
+        visible = settings_visibility(task.config, task.config_type)
+        task._tickets_ocr_now = Mock(return_value=30)
+        for personal in (False, True):
+            for guild in (False, True):
+                with self.subTest(personal=personal, guild=guild):
+                    task.config.update(RealmRaid=personal, RyouToppa=guild)
+                    task._tickets_ocr_now.reset_mock()
+                    for key in ("Tickets", "Raid Level"):
+                        self.assertEqual(visible(key), personal)
+                    self.assertEqual(visible("Ryou First"), personal and guild)
+                    for key in ("Preset Enable", "Team Name", "Group Name", "翻页上限"):
+                        self.assertEqual(visible(key), personal or guild)
+                    for key in ("Buff Enable", "Auto Rotation", "BattleTime", "Green Enable", "Humanize Enable"):
+                        self.assertTrue(visible(key), key)
+                    self.assertEqual(task._explore_stop_check(float("inf"), 0), personal)
+                    self.assertEqual(task._explore_stop_check(float("inf"), 1), personal or guild)
+                    self.assertEqual(task._tickets_ocr_now.call_count, 2 if personal else 0)
+        for hours in (0, 1, 12, 24):
+            task.config["Daily Active Hours"] = hours
+            self.assertEqual(visible("Long Rest Minutes"), hours > 0)
+
+    def test_guild_only_cycle_starts_a_raid_after_exploration(self):
+        task = self.task(ExploreRaidLoopTask, RealmRaid=False, RyouToppa=True)
+        task._home_visible = task.Exploration_page = task.select_hard_mode = Mock(return_value=True)
+        task._stamina_recent = task._daily_capped = Mock(return_value=False)
+        task.humanize_schedule_pause = task.remember_frame = task.idle_humanize = Mock()
+        task.in_home_and_back = task.close_buff_after_task = task._open_buff_early = Mock()
+        task._tickets_ocr_now = Mock(side_effect=AssertionError("寮挑战不消耗个人突破券"))
+        task._raid_checked = Mock(return_value=("capped", 0))
+
+        def explore(*, laps, stop_when):
+            self.assertEqual(task.Alone_battle.call_count, 1)
+            self.assertFalse(stop_when(0))
+            self.assertTrue(stop_when(1))
+            return True
+
+        task.Alone_battle = Mock(side_effect=explore)
+        self.assertTrue(task._run_impl())
+        task.Alone_battle.assert_called_once()
+        task._raid_checked.assert_called_once()

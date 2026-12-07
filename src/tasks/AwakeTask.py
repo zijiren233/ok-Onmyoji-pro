@@ -111,6 +111,8 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                 "options": ["拾层", "壹层"],
             },
         })
+        for role in ("队长", "单人"):
+            self.config_type["UserStatus"]["sub_configs"][role].extend(["Awake", "Awake Zones"])
         # 觉醒大厅无匹配按钮（实测底行只有 刷新/创建队伍），基类共享描述里的
         # 「自动匹配」注记在本任务界面上不适用，覆写为本任务口径
         self.config_description.update({

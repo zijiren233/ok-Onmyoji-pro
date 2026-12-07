@@ -188,9 +188,24 @@ def _home_verify(item):
 def _build(spec, section, icon):
     cls_name, owner_name, title, desc, verify, safe, alert, in_all = spec
     owner = OWNERS[owner_name]
+    if section == "战斗":
+        settings = None
+    elif section == "页面导航":
+        page_fields = {
+            AwakeTask: ("Awake", "Awake Zones"), GoryouRealmTask: ("GoryouRealm",),
+            HeroTask: ("Hero",), SoulZonesTask: ("Soul Zones",),
+        }
+        settings = (*page_fields.get(owner, ()), "Buff Enable")
+    else:
+        settings = {
+            "VerifyStepKekkaiCollect": ("Card Rule",),
+            "VerifyStepKekkaiPlace": ("UtilizeConfig", "UtilizeTarget", "UtilizeRule"),
+            "VerifyStepDelegationPost": tuple(DelegationTask.DELEGATION_MAP),
+            "VerifyStepOrchids": ("First", "Friend 1"),
+        }.get(cls_name, ())
     return type(cls_name, (VerifyMixin, owner), {
         "ICON": icon, "SECTION": section, "TITLE": title, "DESC": desc, "SAFE": safe, "ALERT": alert,
-        "IN_ALL": safe and in_all, "verify": verify, "__module__": __name__})
+        "IN_ALL": safe and in_all, "OWNER_SETTINGS": settings, "verify": verify, "__module__": __name__})
 
 
 def build_generated_classes():

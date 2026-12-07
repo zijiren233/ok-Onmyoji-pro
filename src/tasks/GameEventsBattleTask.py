@@ -1,6 +1,7 @@
 import re
 import time
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.feature_mask import apply_feature_masks
 
@@ -69,6 +70,7 @@ class GameEventsBattleTask(BaseBattleTask):
             "Group Name": "",
             "Team Name": "",
         })
+        configure_preset_settings(self.config_type)
         self.config_description.update({
             "AttackNumber": "本次最多打赢的场数。填 0 会打完剩余次数。",
             "BattleTime": "单场结算等待上限（秒）。战斗超时后结束任务。",

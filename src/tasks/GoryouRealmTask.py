@@ -1,4 +1,5 @@
 import re
+from src.task_settings import configure_preset_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
 
 class GoryouRealmTask(BuffBattleTask):
@@ -56,6 +57,7 @@ class GoryouRealmTask(BuffBattleTask):
                 "options": ["神龙", "白藏主", "黑豹","孔雀"],
             },
         })
+        configure_preset_settings(self.config_type)
     # 小结名走 SUMMARY_TITLE（run() 统一由 BuffBattleTask 提供）
     SUMMARY_TITLE = "御灵小结"
 

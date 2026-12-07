@@ -4,6 +4,7 @@ import time
 import cv2
 import numpy as np
 
+from src.task_settings import configure_preset_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 
@@ -57,6 +58,13 @@ class WantedQuestsTask(BaseBattleTask):
             "Secret Team Name": "",
             "Secret Group Name": "",
         })
+        configure_preset_settings(self.config_type)
+        self.config_type["Preset Enable"]["sub_configs"][True].extend(["Secret Team Name", "Secret Group Name"])
+        show_when(self.config_type, "Secret Group Name", "Secret Team Name",
+                  condition=lambda cfg: bool(str(cfg.get("Secret Team Name") or "").strip()))
+        show_when(self.config_type, "翻页上限", "Team Name", "Secret Team Name",
+                  condition=lambda cfg: any(str(cfg.get(key) or "").strip()
+                                            for key in ("Team Name", "Secret Team Name")))
         self.config_description.update({
             "Preset Enable": "预设换队总开关：开启后每场碎片副本开打前在底部「队伍预设」面板按「队伍名」选队出战"
                              "（同时替换御魂和队伍，可选先切「分组名」），打秘闻推荐进入秘闻副本后亦按「秘闻队伍名」"

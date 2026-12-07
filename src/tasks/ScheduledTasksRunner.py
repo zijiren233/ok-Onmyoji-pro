@@ -17,6 +17,7 @@ from src import scheduler_model as sm
 from src.globals import TASK_MAP
 from src.tasks.BaseOmjTask import BaseOmjTask
 from src.task_profiles import profile_store
+from src.task_settings import configure_active_hours
 
 
 class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
@@ -92,9 +93,8 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
         self.default_config = {'_enabled': False}
         self.default_config.update({"轮询间隔(秒)": 1,
                                     "Rest Window": "", "Daily Active Hours": 0, "Long Rest Minutes": 120})
-        self.config_type.update({"轮询间隔(秒)": {"min": 1, "max": 600},
-                                 "Daily Active Hours": {"min": 0, "max": 24},
-                                 "Long Rest Minutes": {"min": 0, "max": 1440}})
+        self.config_type["轮询间隔(秒)"] = {"min": 1, "max": 600}
+        configure_active_hours(self.config_type)
         self.config_description.update({
             "轮询间隔(秒)": "检查间隔，默认 1 秒",
             "Rest Window": "夜间休息窗（默认空=不用）：如 2:00-8:00，处在这个时段内不启动到期任务，留到时段结束后再跑",

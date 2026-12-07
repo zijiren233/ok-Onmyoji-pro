@@ -294,12 +294,6 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             return True
         return self._shikigami_apply_souls(name, str(self.config.get("Group Name") or "").strip())
 
-    def _warn_preset_panel_pending(self, page_name):
-        """页面级「队伍预设」面板尚未接入时的诚实告警：开启预设但不做任何换队动作。"""
-        if self.config.get("Preset Enable"):
-            self.log_warning(f"{page_name}页面「队伍预设」面板尚未接入自动选队，本次按当前锁定阵容继续（换队未生效）",
-                             notify=True)
-
     def _preset_tab_apply_souls(self, team_name: str, group_name: str = ""):
         """从式神录的指定分组应用预设御魂。分组留空时使用当前分组。"""
         if not team_name:

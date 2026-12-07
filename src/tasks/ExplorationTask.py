@@ -111,10 +111,6 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                              "选「关」则完全跳过轮换检测点击（不会主动关闭轮换）",
         })
         self.config_type.update({
-            "UserStatus": {
-                "type": "drop_down",
-                "options": ["队长", "队员", "单人"],
-            },
             "FindMode": {
                 "type": "drop_down",
                 "options": ["好友", "跨区", "寮友"],
@@ -124,6 +120,9 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 "options": ["开", "关"],
             },
         })
+        self._configure_team_roles(["队长", "队员", "单人"])
+        if "Preset Enable" not in self.default_config:
+            self.config_type["翻页上限"]["hidden"] = True
         # 探索队伍由游戏内「自动轮换」管理，点怪进战也没有准备界面，「预设换队」不成立（不声明相关配置）
         # 探索图里会遇到协助悬赏邀请弹窗：处理方式走全局配置（src/config.py「协作邀请」组）
 
@@ -259,15 +258,14 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
 
     def Invitation(self):
         # 好友留空 = 不邀请：空正则会匹配任意好友文本导致误点，直接按无需邀请成功返回
-        if not self.config.get("Friend 1"):
+        friend = str(self.config.get("Friend 1") or "").strip()
+        if not friend:
             return True
         if text := self.wait_ocr(match=re.compile('协战|队伍'),
                                  box=self.box_of_screen(0, 0, 0.20, 0.10), time_out=6):
             self.log_info(f"OCR: {text}")
-        if self._invite_one(re.escape(self.config["Friend 1"]), (0.83, 0.34), (0.73, 0.09, 0.94, 0.24),
-                            findmode=self.config.get("FindMode"), base_tabs=["好友", "寮友", "跨区"]):
-            return True
-        return False
+        return self._invite_one(friend, (0.83, 0.34), (0.73, 0.09, 0.94, 0.24),
+                                findmode=self.config.get("FindMode"), base_tabs=["好友", "寮友", "跨区"])
 
     # ---------- 探索共用流程 ----------
 
@@ -554,8 +552,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             self._empty_scans = 0    # 每圈重置空扫描计数
             self.handle_coop_invite()
             # Friend 1 留空时跳过队友检测（避免空正则匹配任意文本），但「挑战」按钮仍需点击才能进战
-            if self.config["Friend 1"]:
-                if self.wait_ocr(match=re.compile(self.config["Friend 1"]),
+            if friend := str(self.config.get("Friend 1") or "").strip():
+                if self.wait_ocr(match=re.compile(re.escape(friend)),
                                  time_out=30,
                                  raise_if_not_found=False,
                                  box=self.box_of_screen(0.73, 0.09, 0.94, 0.24),
@@ -680,7 +678,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         """单人探索循环。
 
         laps=None 时按 AttackNumber（场数）与挑战时限控制退出；laps=N 时按真圈数上限控制退出。
-        stop_when 为每圈详情页落位后的外部停止钩子（返回 True 则提前收圈）。
+        stop_when 在每圈详情页收到已完成的圈数，返回 True 时提前收圈。
         正常结束返回 True，导航或进战异常返回 False。
         """
         self.log_info("进入alone_battle")
@@ -746,8 +744,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             else:
                 return False
             # 圈边界停止检查：在详情页落位后、点「探索」进场景前执行（此处右上角突破券 HUD 可读）
-            if stop_when is not None and stop_when():
-                self.log_info("探索连打停止条件触发（票满或时间将尽），提前收圈")
+            if stop_when is not None and stop_when(lap - 1):
+                self.log_info("本段探索结束")
                 break
             if scene_btn is None:
                 # 找不到「探索」入口时快速失败，避免进入无效空扫描等待超时

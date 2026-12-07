@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 from ok import TaskDisabledException
 
+from src.task_settings import show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.bondling_stop import queue_return_home
 
@@ -42,6 +43,7 @@ class BondlingTask(BaseBattleTask):
 
     COUNT_DRIVEN = True
     SUMMON_MODES = ("鸣契石召唤", "直接结束", "探查", "优先召唤再探查")
+    REFILL_MODES = ("探查", "优先召唤再探查")
 
     # ── 契灵类型 → 地域（平安京 / 逢魔之原） ──
     CLASS_AREA = {
@@ -225,7 +227,11 @@ class BondlingTask(BaseBattleTask):
             "Bondling Mode": {
                 "type": "drop_down",
                 "options": ["只刷探查", "低级盘子", "中级盘子", "高级盘子"],
-                "sub_configs": {mode: ["Summon Mode"] for mode in self.PLATE_BOXES},
+                "sub_configs": {
+                    mode: ["Summon Mode", "Minimal Mode", "Priority Bond", "Spell Link", "Preset Enable", buy]
+                          + (["Continuous Catch"] if mode != "高级盘子" else [])
+                    for mode, buy in self.BUY_PLATE_KEY.items()
+                },
             },
             "Summon Mode": {
                 "type": "drop_down",
@@ -240,7 +246,29 @@ class BondlingTask(BaseBattleTask):
                 "type": "drop_down",
                 "options": ["不切换", "神乐", "源博雅", "晴明", "八百比丘尼", "源赖光", "藤原道长"],
             },
+            "Preset Enable": {"sub_configs": {True: ["Team Name", "Group Name"]}},
+            "Explore Preset Enable": {"sub_configs": {True: ["Explore Team Name", "Explore Group Name"]}},
         })
+
+        def can_explore(config):
+            mode = config.get("Bondling Mode")
+            return mode == "只刷探查" or (mode in BondlingTask.PLATE_BOXES
+                                      and config.get("Summon Mode") in BondlingTask.REFILL_MODES)
+
+        def can_search_preset(config):
+            catch = (config.get("Bondling Mode") in BondlingTask.PLATE_BOXES and config.get("Preset Enable")
+                     and str(config.get("Team Name") or "").strip())
+            explore = (can_explore(config) and config.get("Explore Preset Enable")
+                       and str(config.get("Explore Team Name") or "").strip())
+            return bool(catch or explore)
+
+        show_when(self.config_type, "Explore Preset Enable", "Bondling Mode", "Summon Mode", condition=can_explore)
+        for prefix in ("", "Explore "):
+            team = prefix + "Team Name"
+            show_when(self.config_type, prefix + "Group Name", team,
+                      condition=lambda config, key=team: bool(str(config.get(key) or "").strip()))
+        show_when(self.config_type, "翻页上限", "Bondling Mode", "Summon Mode", "Preset Enable", "Team Name",
+                  "Explore Preset Enable", "Explore Team Name", condition=can_search_preset)
 
     # ---------- 编排 ----------
 
@@ -538,7 +566,7 @@ class BondlingTask(BaseBattleTask):
             first = False
             slot_res = self._click_ball_slot()
             if slot_res == 'empty':
-                if self._summon_mode() in ("探查", "优先召唤再探查") and not self._daily_capped('契灵'):
+                if self._summon_mode() in self.REFILL_MODES and not self._daily_capped('契灵'):
                     self.log_info(f"目标契灵「{self.config['Bondling Class']}」当前无球，转探查补球")
                     before = self.count
                     if not self._run_search(refill=True):
@@ -1152,7 +1180,7 @@ class BondlingTask(BaseBattleTask):
         """胜负返回布尔值。仅见奖励时返回 settled；不能确认结算或退出时返回 None。"""
         result_box = self.box_of_screen(*self.CAP_RESULT_BOX)
         win = False
-        cap_again = bool(self.config.get("Continuous Catch", False))
+        cap_again = self.config.get("Bondling Mode") != "高级盘子" and self.config.get("Continuous Catch", False)
         retried_step = 0
         retry_visible = False
         exited = False

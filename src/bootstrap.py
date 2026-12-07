@@ -71,6 +71,7 @@ def install_ui_patches():
     """按固定顺序安装 src/ui 下的界面补丁，单个失败不影响启动。"""
     installers = [
         ("src.ui.spinbox_patch", "install_spinbox_patch", "数字框行编辑区"),
+        ("src.ui.task_settings_patch", "install_task_settings_patch", "任务设置显隐"),
         ("src.ui.profile_patch", "install_profile_patch", "配置档案"),
         ("src.ui.favorite_patch", "install_favorite_patch", "任务收藏"),
         ("src.ui.flow_patch", "install_flow_patch", "任务流程图"),
