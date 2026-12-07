@@ -1,5 +1,7 @@
 """Shared setup for tests that use the installed ok-script framework."""
 
+import atexit
+from functools import cache
 from importlib import import_module
 from importlib.util import find_spec
 import os
@@ -19,3 +21,20 @@ def _load_framework():
 ok = _load_framework()
 OK_AVAILABLE = ok is not None
 requires_ok = skipUnless(OK_AVAILABLE, "需要 ok-script 框架")
+
+
+@cache
+def offscreen_app():
+    """Keep Qt alive across test classes and shut it down before Python releases its wrappers."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+
+    def shutdown():
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        app.shutdown()
+
+    atexit.register(shutdown)
+    return app

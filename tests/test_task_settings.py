@@ -7,6 +7,15 @@ from unittest.mock import patch
 from tests._support import requires_ok
 
 
+def close_widget(widget):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    widget.close()
+    widget.deleteLater()
+    # 离屏测试没有运行 Qt 主循环，显式处理任务切换排队的控件销毁事件。
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @requires_ok
 class TaskSettingsTest(unittest.TestCase):
     @classmethod
@@ -45,8 +54,7 @@ class TaskSettingsTest(unittest.TestCase):
                             self.assertFalse(set(normalize_config_keys(children)) - defaults.keys(), key)
                         if "show_when" in spec:
                             self.assertFalse(set(spec["show_when"][0]) - defaults.keys(), key)
-                    form.close()
-                    form.deleteLater()
+                    close_widget(form)
 
     def test_detail_profiles_follow_editable_fields_and_batch_selection(self):
         from ok.ui.qt.tasks.tasks_page import TaskDetail
@@ -59,7 +67,7 @@ class TaskSettingsTest(unittest.TestCase):
                 patch.object(TaskDetail, "_show_tab", TaskDetail._show_tab):
             install_profile_patch()
             detail = TaskDetail()
-            self.addCleanup(detail.close)
+            self.addCleanup(close_widget, detail)
             for name, hidden, has_bar in [("验证片段", True, False), ("日常任务", False, True),
                                           ("一键多任务", True, True), ("验证片段", True, False)]:
                 with self.subTest(task=name):
@@ -87,7 +95,7 @@ class TaskSettingsTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             config = Config("AbyssShadowsTask", task.default_config, folder=folder)
             form = tasks_page.ConfigForm(task, config, task.default_config, task.config_description, task.config_type)
-            self.addCleanup(form.close)
+            self.addCleanup(close_widget, form)
             rows = form.config_widget_by_key
             form.show()
             form.activateWindow()
@@ -129,7 +137,7 @@ class TaskSettingsTest(unittest.TestCase):
             profiles.save("预设", form.config, user_keys=task.default_config)
             rows["Preset Enable"].switch_button.setChecked(False)
             profiles.save("当前阵容", form.config, user_keys=task.default_config)
-            form.close()
+            close_widget(form)
             form = open_form()
             rows = form.config_widget_by_key
             self.assertTrue(rows["Group Name"].isHidden())
@@ -141,4 +149,4 @@ class TaskSettingsTest(unittest.TestCase):
                 self.assertEqual(rows["Group Name"].isHidden(), hidden)
                 self.assertEqual(rows["翻页上限"].isHidden(), hidden)
                 self.assertEqual(rows["Group Name"].line_edit.text(), "狩猎")
-            form.close()
+            close_widget(form)

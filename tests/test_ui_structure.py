@@ -382,9 +382,9 @@ def _flow_layout():
     """流程图度量器（真实字体度量，offscreen 平台）。"""
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
     from PySide6.QtGui import QFont
-    from PySide6.QtWidgets import QApplication
+    from tests._support import offscreen_app
     from src.ui.flowchart import Layout
-    QApplication.instance() or QApplication([])
+    offscreen_app()
     return Layout(QFont())
 
 

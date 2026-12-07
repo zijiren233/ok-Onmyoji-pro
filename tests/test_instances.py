@@ -20,16 +20,9 @@ from unittest import mock
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
-from tests._support import requires_ok as _requires_ok
+from tests._support import offscreen_app as _qapp, requires_ok as _requires_ok
 
 LOCK_ID = 7001        # 锁用例的编号：远离真实实例（1 起的小整数）
-
-
-def _qapp():
-    """离屏 QApplication（全进程共用一个）。"""
-    os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-    from PySide6.QtWidgets import QApplication
-    return QApplication.instance() or QApplication([])
 
 
 def _fake_win32(windows):
