@@ -127,6 +127,8 @@ class UtilizeTask(BaseOmjTask):
         self.sleep(0.5)
         self.click_relative(0.72, 0.27)
         self.log_info("收取奖励")
+        # 收取可能弹出「获得奖励」卷轴，不关会盖住下一步的结界卡入口
+        self.dismiss_reward_scroll(time_out=3)
         if not self.wait_click_feature('Kekkai_Activation', threshold=0.7,
                                        box=self.box_of_screen(0.67, 0.36, 0.75, 0.59),
                                        raise_if_not_found=False, time_out=6, after_sleep=1):

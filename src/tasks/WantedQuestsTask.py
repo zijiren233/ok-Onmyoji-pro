@@ -806,7 +806,13 @@ class WantedQuestsTask(BaseBattleTask):
             self.sleep(1)
             self.click_rect_random((0.83, 0.80, 0.93, 0.89))  # 挑战
 
-            self.prepare_battle(first_battle=self.trigger_count == 1)
+            state = self.prepare_battle(first_battle=self.trigger_count == 1)
+            if not state and self.ocr(match=re.compile('挑战'),
+                                      box=self.box_of_screen(0.83, 0.79, 0.94, 0.90)):
+                # 挑战点击落空仍留在副本页（战斗未开始无弃场代价）：快速失败，
+                # 不再坠入 Find_finish 空等整个 BattleTime 后误报「战斗超时」
+                self.log_warning("碎片副本「挑战」点击未生效（按钮仍在），结束任务", screenshot=True)
+                return False
             res = self.Find_finish(self.BattleTime)
             if res == 2:
                 self.log_warning("战斗失败！！")

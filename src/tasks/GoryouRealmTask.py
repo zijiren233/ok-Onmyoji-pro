@@ -100,26 +100,35 @@ class GoryouRealmTask(BuffBattleTask):
         return True
 
     def GoryouRealm_page(self):
-        self.into_explore()
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
         # buff 主页化：加成已在任务开头于主页（庭院）提前开启（_open_buff_early），探索途中
         # 不再开；加成只在主页操作（buff 主页化最终形态），调用点时序变化也不做探索途中补开
         # 探索底栏默认收起，「御灵」排底栏第 8 位不在画面内（48 号收起态实测模板分 0.328、
         # 49 号展开态 0.966）：先试展开态匹配，收起则点 »（Exploration_Expand）展开再匹配
-        if not self.wait_click_feature('Exploration_GoryouRealm', threshold=0.7,
+        def click_goryou():
+            if self.wait_click_feature('Exploration_GoryouRealm', threshold=0.7,
                                        box=self.B('bottom'),
                                        raise_if_not_found=False, time_out=1.5, after_sleep=0.8):
+                self.log_info("点击御灵")
+                return
             if not self.wait_click_feature('Exploration_Expand', threshold=0.8,
                                            box=self.box_of_screen(0.54, 0.91, 0.61, 0.99),
                                            raise_if_not_found=False, time_out=1.5, after_sleep=0.8):
                 self.click_rect_random((0.562, 0.93, 0.60, 0.99), after_sleep=0.8)
-            if not self.wait_click_feature('Exploration_GoryouRealm', threshold=0.7,
-                                           box=self.B('bottom'),
-                                           raise_if_not_found=False, time_out=3, after_sleep=1):
+            if self.wait_click_feature('Exploration_GoryouRealm', threshold=0.7,
+                                       box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=3, after_sleep=1):
+                self.log_info("点击御灵")
+            else:
                 self.log_warning("展开底栏后仍未找到御灵入口")
-        else:
-            self.log_info("点击御灵")
-        if self.wait_ocr(match=re.compile("御灵|之境"), box=self.box_of_screen(0.11, 0, 0.24, 0.1),
-                                 raise_if_not_found=False, time_out=6):
+
+        # 以「御灵之境」标题确认到达（点击被吞补点一次）
+        if self.click_entry_confirm(
+                click_goryou,
+                lambda: self.ocr(match=re.compile("御灵|之境"), box=self.box_of_screen(0.11, 0, 0.24, 0.1)),
+                window=6):
             self.log_info("进入御灵页面")
             self.sleep(1)
             if self.config["GoryouRealm"] == "神龙":
@@ -131,6 +140,7 @@ class GoryouRealmTask(BuffBattleTask):
             else:
                 self.click_rect_random((0.82, 0.22, 0.95, 0.54))
             return True
+        self.log_warning("未确认进入御灵页面")
         return False
     def battle(self):
         self.count = 1

@@ -175,23 +175,30 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
     def SoulZones_page(self):
         # buff 主页化：进探索前此刻仍在主页（庭院），加成在此开启，探索路径不碰加成
         self._open_buff_logged()
-        self.into_explore()
-
-        if self.wait_click_feature('Exploration_Soul', threshold=0.7,
-                                        box=self.B('bottom'),
-                                        raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_info("探索 Soul")
-            self.info_set("步骤", "进入御魂页")
-        elif self.ocr_and_click(['御魂','御','魂'],1,box=self.box_of_screen(0.02, 0.86, 0.14, 0.99)):
-            # 兜底框覆盖底栏「御魂」文字（48 号截图实测 x≈0.055-0.105；旧框 0.18-0.26
-            # 罩在「觉醒材料」上，永远兜不住「御魂」）
-            self.log_info("已点击「御魂」入口")
-        else:
-            self.log_warning('找不到探索底栏「御魂」入口', screenshot=True)
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
             return False
 
-        if not self.wait_ocr(match=re.compile("御魂"),box=self.box_of_screen(0.11,0,0.17,0.1),time_out=6):
-            # 29 号截图：御魂标题在左上 (0.11-0.17, 0-0.1)；未确认页面前不盲点八岐大蛇坐标
+        def click_soul():
+            if self.wait_click_feature('Exploration_Soul', threshold=0.7,
+                                       box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=6, after_sleep=1):
+                self.log_info("探索 Soul")
+            elif self.ocr_and_click(['御魂', '御', '魂'], 1, box=self.box_of_screen(0.02, 0.86, 0.14, 0.99)):
+                # 兜底框覆盖底栏「御魂」文字（48 号截图实测 x≈0.055-0.105；旧框 0.18-0.26
+                # 罩在「觉醒材料」上，永远兜不住「御魂」）
+                self.log_info("已点击「御魂」入口")
+            else:
+                self.log_warning('找不到探索底栏「御魂」入口', screenshot=True)
+
+        # 29 号截图：御魂标题在左上 (0.11-0.17, 0-0.1)；以标题确认到达（点击被吞补点一次），
+        # 未确认页面前不盲点八岐大蛇坐标
+        if self.click_entry_confirm(
+                click_soul,
+                lambda: self.ocr(match=re.compile("御魂"), box=self.box_of_screen(0.11, 0, 0.17, 0.1)),
+                window=6):
+            self.info_set("步骤", "进入御魂页")
+        else:
             self.log_warning("未确认御魂页标题，进入御魂失败", screenshot=True)
             return False
         self.click_relative(0.2,0.5,after_sleep=1)  # 29：八岐大蛇塔卡 x≈0.03-0.29，(0.2,0.5) 在卡内

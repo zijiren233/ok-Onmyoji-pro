@@ -118,20 +118,29 @@ class DelegationTask(BaseOmjTask):
 
 
     def Delegation_page(self):
-        """导航到式神委派页面"""
-        self.into_explore()
-        self.info_set("步骤", "进入探索页面")
-        if not self.wait_click_feature('Exploration_Delegation', threshold=0.7, box=self.B('bottom'),
-                                       raise_if_not_found=False, time_out=6, after_sleep=1):
-            if not self.ocr_and_click('委派', box=self.box_of_screen(0.3293, 0.8708, 0.407, 0.9833)):
-                self.log_warning("找不到式神委派入口")
-                return False
-        if not self.wait_ocr(match='式神委派', box=self.box_of_screen(0.025, 0, 0.25, 0.17),
-                             raise_if_not_found=False, time_out=6):
-            self.log_warning("未进入式神委派页面")
+        """导航到式神委派页面（点击被吞补点一次，以页面标题确认到达）"""
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
             return False
-        self.info_set("步骤", "进入式神委派")
-        return True
+        self.info_set("步骤", "进入探索页面")
+
+        def click_delegation():
+            if self.wait_click_feature('Exploration_Delegation', threshold=0.7, box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=6, after_sleep=1):
+                self.log_info("探索 Delegation")
+            elif self.ocr_and_click('委派', box=self.box_of_screen(0.3293, 0.8708, 0.407, 0.9833)):
+                self.log_info("已点击「委派」入口")
+            else:
+                self.log_warning("找不到式神委派入口")
+
+        if self.click_entry_confirm(
+                click_delegation,
+                lambda: self.ocr(match='式神委派', box=self.box_of_screen(0.025, 0, 0.25, 0.17)),
+                window=6):
+            self.info_set("步骤", "进入式神委派")
+            return True
+        self.log_warning("未进入式神委派页面")
+        return False
     def Delegation_select(self):
         """根据用户配置，在委派列表中识别并点击已启用的委派任务。"""
         self.log_info('进入委派任务')

@@ -93,22 +93,31 @@ class AreaBossTask(BaseBattleTask):
             self.log_summary(t0, "鬼王小结")
 
     def AreaBoss_page(self):
-        self.into_explore()
+        """进探索大地图后点底栏「地域鬼王」，以筛选按钮可见确认到达鬼王页（被吞补点一次）。"""
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
 
-        if self.wait_click_feature('Exploration_AreaBoss', threshold=0.7,
-                                        box=self.B('bottom'),
-                                        raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_info("探索 AreaBoss")
-            self.info_set("步骤", "进入探索页面")
-            return True
-        else:
-            if self.ocr_and_click(['地域','鬼王'],1,box=self.box_of_screen(0.48,0.94,0.55,0.98)):
+        def click_area_boss():
+            if self.wait_click_feature('Exploration_AreaBoss', threshold=0.7,
+                                       box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=6, after_sleep=1):
+                self.log_info("探索 AreaBoss")
+                return
+            if self.ocr_and_click(['地域', '鬼王'], 1, box=self.box_of_screen(0.48, 0.94, 0.55, 0.98)):
                 self.log_info("已点击「地域鬼王」入口")
-                return True
             else:
                 self.log_warning("未找到「地域鬼王」入口")
-                return False
-        
+
+        # 筛选按钮仅鬼王页可见（Battle 首轮页签步骤依赖它），作为到达判据
+        if self.click_entry_confirm(
+                click_area_boss,
+                lambda: self.find_one('Areaboss_Filter', threshold=0.7, box=self.B('Areaboss_Filter')),
+                window=4):
+            self.info_set("步骤", "进入探索页面")
+            return True
+        self.log_warning("未确认进入地域鬼王页面")
+        return False
 
     def _boss_daily_cap_toast(self, time_out=2.5):
         """挑战后探测「每日最多挑战1个鬼王」上限 toast（双 toast 叠现），

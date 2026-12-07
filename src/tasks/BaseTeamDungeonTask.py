@@ -227,13 +227,17 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         return True
 
     def _enter_solo_battle(self):
-        """单人从选层页锁定阵容并挑战。"""
+        """单人从选层页锁定阵容并挑战。找不到挑战按钮按失败收场，
+        不再默默 True 交给下游 8 秒战斗等待超时误报。"""
         if self.SOLO_LOCK_BOX:
             self.ensure_lineup_locked(self.SOLO_LOCK_BOX, scope='solo')
         if self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.88, 0.8, 0.98, 0.96),
                                raise_if_not_found=False, time_out=6):
             self.log_info("进入挑战")
-        return True
+            return True
+        self.snapshot("单人-找不到挑战按钮")
+        self.log_warning("选层页找不到「挑战」按钮")
+        return False
 
     def _alone_first_settle(self):
         """单人模式首场结算后的弹窗处理：队长邀请弹窗。"""
@@ -348,7 +352,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     # ---------- 队长流程 ----------
 
     def leader_page(self):
-        """从副本页面创建不公开协战队伍。"""
+        """从副本页面创建不公开协战队伍（点创建后以「协战队伍」标题确认进房，
+        与组队大厅 create_team 同口径）。"""
         if self.ocr_and_click(['组队'], box=self.box_of_screen(0.74, 0.82, 0.83, 0.92)):
             self.log_info('点击组队')
         self.sleep(0.5)
@@ -357,15 +362,28 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         if self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(0.61, 0.67, 0.78, 0.74)):
             self.log_info("已点击「不公开/仅邀请」")
             self.click_relative(0.68, 0.80, after_sleep=1)
-            return True
+            if self._room_title_visible(time_out=8):
+                self.log_info("已进入协战房间")
+                return True
+            self.snapshot("建队后未进入协战房间")
+            self.log_warning("点创建后未确认进入协战房间")
+            return False
         self.log_warning("未找到「不公开/仅邀请」选项")
         return False
 
+    def _room_title_visible(self, time_out=6):
+        """协战房间落位判据：左上「协战队伍」标题（与组队大厅 ROOM_TITLE 同框同词）。"""
+        return bool(self.wait_ocr(match=re.compile('协战|队伍'),
+                                  box=self.box_of_screen(0, 0, 0.18, 0.1),
+                                  raise_if_not_found=False, time_out=time_out))
+
     def invitation(self):
-        """进入协战队伍后依次邀请已配置好友。"""
-        if text := self.wait_ocr(match=re.compile('协战|队伍'),
-                                 box=self.box_of_screen(0, 0, 0.18, 0.1), time_out=6):
-            self.log_info(f"OCR: {text}")
+        """进入协战队伍后依次邀请已配置好友；未见房间标题不按邀请位盲点。"""
+        if not self._room_title_visible():
+            self.snapshot("邀请前未确认协战房间")
+            self.log_warning("未确认进入协战房间，跳过邀请")
+            return False
+        self.log_info("已确认协战房间")
 
         for i, friend in enumerate(self._invite_targets()):
             if i >= len(self.INVITE_SLOT_POINTS):

@@ -346,19 +346,25 @@ class RealmRaidTask(BaseBattleTask):
 
     def RealmRaid_page(self):
         self.invalidate_lineup_lock()
-        self.into_explore()
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
 
-        if self.wait_click_feature('Exploration_RealmRaid', threshold=0.7,
-                                        box=self.B('bottom'),
-                                        raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_info("探索 RealmRaid")
+        def click_raid():
+            if self.wait_click_feature('Exploration_RealmRaid', threshold=0.7,
+                                       box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=6, after_sleep=1):
+                self.log_info("探索 RealmRaid")
+            else:
+                self.log_warning("找不到探索底栏突破入口")
+
+        # 以突破页多重旁证确认到达（点击被吞补点一次）
+        if self.click_entry_confirm(click_raid, self._raid_page_visible, window=6):
             self.info_set("步骤", "进入结界突破")
-        if self._raid_page_visible():
             self.log_info("进入突破页面")
             return True
-        else:
-            self.log_info('找不到突破')
-            return False
+        self.log_warning('找不到突破')
+        return False
 
     # 个人突破 9 张卡头像左上角六边形等级徽章中心（纯数字无前缀，等级文本格式以 screenshots/ 素材为准）
     _LEVEL_BADGES = {
@@ -615,7 +621,18 @@ class RealmRaidTask(BaseBattleTask):
                                    raise_if_not_found=False, time_out=4, after_sleep=1.2):
             return False
         # 点刷新后先弹确认弹窗，正文含「确定」，搜索框收紧到按钮行并精确锚定 ^确定$
-        confirmed = self.ocr_and_click('^确定$', box=self.box_of_screen(0.35, 0.54, 0.70, 0.72), time_out=5)
+        confirm_box = self.box_of_screen(0.35, 0.54, 0.70, 0.72)
+        confirmed = False
+        if self.wait_ocr(match='^确定$', box=confirm_box, raise_if_not_found=False, time_out=5):
+            # 确定点击落空时弹窗仍悬在屏上，后续九宫格卡点击区（y0.22-0.73 与弹窗带重叠）
+            # 会在弹窗上盲点：以按钮行「确定」消失（连续 2 轮）为放行条件，被吞补点一次
+            confirmed = self.click_entry_confirm(
+                lambda: self.ocr_and_click('^确定$', box=confirm_box, time_out=1),
+                lambda: not self.ocr(match='^确定$', box=confirm_box),
+                window=3, signal='gone', pre_check=False)
+            if not confirmed:
+                self.log_warning("刷新确认弹窗未关闭，放弃本次刷新")
+                return False
         if not confirmed:
             # 未见到确认弹窗时复核按钮是否已进入冷却倒计时，排除「未生效却误重置盘面」
             if not self.wait_ocr(match=re.compile(r'刷新\D*\d{1,2}[:：分]'), box=box,
@@ -1000,9 +1017,22 @@ class RealmRaidTask(BaseBattleTask):
         """卡片面板滞留时通过回主页再重进寮页来关闭面板。"""
         self.log_info("回主页后重新进入寮突破页（关掉卡片面板）")
         self.Back_Home()
-        if self.RealmRaid_page():
+        if not self.RealmRaid_page():
+            return
+        # 「刷新」按钮仅个人页可见：页签点击落空滞留个人页时补点一次，防止寮流程用
+        # 2x4 归位误读个人页 3x3 盘面（21 点后不限次窗口无「击败次数」HUD 可依赖，
+        # 故以个人页独有锚的消失为准）
+        for attempt in range(2):
+            if not self.wait_ocr(match=re.compile(r'刷新'), box=self.box_of_screen(0.70, 0.76, 0.92, 0.95),
+                                 raise_if_not_found=False, time_out=1.5):
+                if attempt:
+                    self.log_info("补点页签后已离开个人页")
+                return
+            self.log_warning("仍在个人页签（「刷新」按钮可见），补点「阴阳寮」页签")
             self.click_relative(0.95, 0.6)  # 右侧「阴阳寮」页签
             self.sleep(0.5)
+        self.snapshot("寮页签切换未确认")
+        self.log_warning("未能确认切到寮页签")
 
     # ---------- 失败标记识别与寮突破失败名单 ----------
     # 寮突破结合当日失败名单（<配置目录>/ryou_failed.json，按 0 点换日，与游戏每日刷新一致）与画面失败标记跳过打输过的目标；

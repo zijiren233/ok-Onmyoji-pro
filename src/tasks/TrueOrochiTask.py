@@ -98,33 +98,37 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     # ---------- 副本导航 ----------
 
     def dungeon_page(self):
-        """从庭院开启加成，在探索地图进入真蛇，以详情页的「挑战」确认到达。"""
+        """从庭院开启加成，在探索地图进入真蛇，以详情页的「挑战」确认到达（点击被吞补点一次）。"""
         self._open_buff_logged()
-        self.into_explore()
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
         self.info_set("步骤", "进入探索页面")
 
-        if not self.wait_click_feature('Trueorochi', threshold=0.7,
+        def click_entry():
+            if self.wait_click_feature('Trueorochi', threshold=0.7,
                                        box=self.box_of_screen(*self.ENTRY_ICON_BOX),
                                        raise_if_not_found=False, time_out=6, after_sleep=1.5):
-            if not self.wait_click_ocr(match=re.compile('真八岐|八岐|大蛇'),
-                                       box=self.box_of_screen(*self.ENTRY_OCR_BOX),
-                                       raise_if_not_found=False, time_out=3, after_sleep=1.5):
-                self.snapshot("真蛇-找不到入口")
+                self.log_info("已点击真蛇入口")
+                return
+            if self.wait_click_ocr(match=re.compile('真八岐|八岐|大蛇'),
+                                   box=self.box_of_screen(*self.ENTRY_OCR_BOX),
+                                   raise_if_not_found=False, time_out=3, after_sleep=1.5):
+                self.log_info("已通过 OCR 兜底点击真蛇入口")
+            else:
                 self.log_warning("探索大地图找不到真八岐大蛇入口")
-                return False
-            self.log_info("已通过 OCR 兜底点击真蛇入口")
-        else:
-            self.log_info("已点击真蛇入口")
 
-        # 确认进入详情页后才能继续建房。
-        if not self.wait_feature('Trueorochi_Attack_Ocr', threshold=0.7,
-                                 box=self.box_of_screen(*self.DETAIL_ATTACK_BOX),
-                                 raise_if_not_found=False, time_out=6):
-            self.snapshot("真蛇-详情页未确认")
-            self.log_warning("未确认进入真蛇详情页（右下「挑战」不可见）")
-            return False
-        self.info_set("步骤", "进入真蛇页面")
-        return True
+        # 确认进入详情页后才能继续建房；以右下「挑战」可见为准
+        if self.click_entry_confirm(
+                click_entry,
+                lambda: self.find_feature('Trueorochi_Attack_Ocr', threshold=0.7,
+                                          box=self.box_of_screen(*self.DETAIL_ATTACK_BOX)),
+                window=6):
+            self.info_set("步骤", "进入真蛇页面")
+            return True
+        self.snapshot("真蛇-详情页未确认")
+        self.log_warning("未确认进入真蛇详情页（右下「挑战」不可见）")
+        return False
 
     def leader_page(self):
         """在详情页点「挑战」，处理可能出现的确认弹窗后创建仅限邀请的房间。"""

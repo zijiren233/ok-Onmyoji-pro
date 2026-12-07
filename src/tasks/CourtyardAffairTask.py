@@ -88,6 +88,13 @@ class CourtyardAffairTask(BaseOmjTask):
             if not self._one_key_complete():
                 return False
             self._clear_popups()
+            if getattr(self, '_one_key_expects_all_done', False) and not self._wait_all_complete():
+                # 一键完成/确认点击被吞时右列仍留「完成」按钮：如实报失败交调度重试，
+                # 不把没领的奖励按完成收尾（取消分支本就保留未完成任务，不在此列）
+                self.log_warning("一键完成后未确认全部完成（缺「已完成」红印或仍有「完成」按钮）",
+                                 screenshot=True)
+                self._close_affairs_page()
+                return False
             if not self._close_affairs_page():
                 return False
             return True
@@ -177,7 +184,10 @@ class CourtyardAffairTask(BaseOmjTask):
 
     # ---------- 一键完成 ----------
     def _one_key_complete(self):
-        """点一键完成（Sign_Button 172/177=0.895），确认弹窗按配置取消/确认（默认取消）。"""
+        """点一键完成（Sign_Button 172/177=0.895），确认弹窗按配置取消/确认（默认取消）。
+        `_one_key_expects_all_done` 标记本轮是否以全部完成为预期（确认弹窗按「确认」、
+        或未弹弹窗直接完成），供 run() 在清完弹窗后复核——点击被吞时不按完成收尾。"""
+        self._one_key_expects_all_done = False
         if not self.wait_click_feature('Sign_Button', threshold=0.7,
                                        box=self.box_of_screen(*self.ONE_KEY_BOX),
                                        raise_if_not_found=False, time_out=6, after_sleep=1.5):
@@ -192,6 +202,7 @@ class CourtyardAffairTask(BaseOmjTask):
                 self.ocr_and_click(['确认', '确定'],
                                    box=self.box_of_screen(*self.CONFIRM_OK_BOX), time_out=2)
                 self.log_info("确认弹窗按「确认」处理")
+                self._one_key_expects_all_done = True
             else:
                 self.ocr_and_click(['取消'],
                                    box=self.box_of_screen(*self.CONFIRM_CANCEL_BOX), time_out=2)
@@ -200,7 +211,13 @@ class CourtyardAffairTask(BaseOmjTask):
                 return False
         else:
             self.log_info("未弹确认弹窗（可能全部任务可直接完成）")
+            self._one_key_expects_all_done = True
         return True
+
+    def _wait_all_complete(self, time_out=4):
+        """清完完成链弹窗后等待完成态落定（_is_all_complete 双条件）。"""
+        return bool(self.wait_until(self._is_all_complete, time_out=time_out, settle_time=0,
+                                    raise_if_not_found=False))
 
     # ---------- 完成链弹窗 ----------
     def _clear_popups(self):

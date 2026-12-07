@@ -461,9 +461,14 @@ class AbyssShadowsTask(BaseBattleTask):
 
     # ---- 场景 ----
     def enter_region(self, region):
-        """从活动选择页点击书册，确认进入对应暗域。"""
+        """从活动选择页点击书册，确认进入对应暗域（补点前复核仍在选择页，不盲放固定点）。"""
+        def click_book():
+            if not self.ocr(match=_SELECT_TITLE_RE, box=self.box_of_screen(*self.SELECT_TITLE_BOX)):
+                return
+            self.click_relative(*self.BOOK_POINTS[region], after_sleep=0.6)
+
         ok = self.click_entry_confirm(
-            click=lambda: self.click_relative(*self.BOOK_POINTS[region], after_sleep=0.6),
+            click=click_book,
             entered=lambda: self._current_region_name() == region, window=6.0)
         if not ok:
             self.log_warning(f"点书册没进 {region} 场景", screenshot=True)
@@ -480,9 +485,13 @@ class AbyssShadowsTask(BaseBattleTask):
             state = self.region_state(region)
             return state or self._report_region_selected(region)
 
-        ok = self.click_entry_confirm(
-            click=lambda: self.click_relative(*self.SIDE_POINTS[region], after_sleep=0.6),
-            entered=selected_or_cleared, window=3.0)
+        def click_side():
+            # 补点前复核仍在战报页（「怪物分布」锚），不盲放固定点
+            if not self.ocr(match=_REPORT_ANCHOR_RE, box=self.box_of_screen(*self.REPORT_ANCHOR_BOX)):
+                return
+            self.click_relative(*self.SIDE_POINTS[region], after_sleep=0.6)
+
+        ok = self.click_entry_confirm(click=click_side, entered=selected_or_cleared, window=3.0)
         if ok and state:
             if self._dismiss_gain_popup() is False:
                 return False

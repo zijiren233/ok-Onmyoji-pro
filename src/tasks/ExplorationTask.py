@@ -742,16 +742,34 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         点击后自动领取并弹出奖励页面，需要关闭。"""
         # 常态无宝箱：唯一调用点已保证场景打开且 ≥1 秒（scene_opened + sleep(1)），
         # 宝箱与左下角轮换开关同层渲染，单帧即判，不再烧满 wait_ocr 等待窗
-        results = self.ocr(match=re.compile('宝箱'), box=self.box_of_screen(0.0, 0.60, 0.30, 1.0))
+        chest_box = self.box_of_screen(0.0, 0.60, 0.30, 1.0)
+        results = self.ocr(match=re.compile('宝箱'), box=chest_box)
         if not results:
             return False
-        r = results[0]
-        h, w = self.frame.shape[:2]
         self.log_info("探索宝箱可领取，点击")
-        self.click_relative((r.x + r.width / 2) / w, max((r.y - int(r.height * 3.0)) / h, 0.02), after_sleep=1.2)
-        # 关闭奖励页面：优先匹配领奖按钮（等待 2 秒以覆盖展开动画），未出现则点左上空白区关闭
-        btn = self.wait_ocr(match=re.compile("开心收下|确定|领取"), box=self.box_of_screen(0.30, 0.35, 0.70, 0.88),
-                            time_out=2.0, raise_if_not_found=False)
+
+        def click_chest():
+            hit = self.ocr(match=re.compile('宝箱'), box=chest_box)
+            if not hit:
+                return
+            h, w = self.frame.shape[:2]
+            # 图标在上、文字在下：点文字框上缘约 3 倍字高处的图标（补偿量沿用旧口径）
+            self.click_relative((hit[0].x + hit[0].width / 2) / w,
+                                max((hit[0].y - int(hit[0].height * 3.0)) / h, 0.02), after_sleep=1.2)
+
+        reward_box = self.box_of_screen(0.30, 0.35, 0.70, 0.88)
+
+        def claimed():
+            if self.ocr(match=re.compile("开心收下|确定|领取"), box=reward_box):
+                return True
+            # 奖励页未弹出时以宝箱图标消失为领取生效判据
+            return not self.ocr(match=re.compile('宝箱'), box=chest_box)
+
+        if not self.click_entry_confirm(click_chest, claimed, window=3):
+            self.log_warning("宝箱点击后未确认领取（奖励页与图标消失均未见）", screenshot=True)
+            return False
+        # 关闭奖励页面：优先匹配领奖按钮（已由 claimed 确认在场的概率高），未出现则点左上空白区关闭
+        btn = self.ocr(match=re.compile("开心收下|确定|领取"), box=reward_box)
         if btn:
             self.click_box(btn[0], after_sleep=0.5)
             self.log_info("点击领奖按钮关闭宝箱奖励页面")

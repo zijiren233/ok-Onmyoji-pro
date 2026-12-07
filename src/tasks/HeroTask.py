@@ -102,7 +102,9 @@ class HeroTask(BuffBattleTask):
         return True
 
     def hero_page(self):
-        self.into_explore()
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
 
         # buff 主页化：加成已在任务开头于主页（庭院）提前开启（_open_buff_early），探索途中
         # 不再开；加成只在主页操作（buff 主页化最终形态），调用点时序变化也不做探索途中补开

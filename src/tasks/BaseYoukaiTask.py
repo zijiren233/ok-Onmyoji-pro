@@ -196,7 +196,9 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
     def youkai_page(self):
         """妖气探索页导航（诊断验证项 VerifyPageYoukai 使用）：进探索 → 底栏「妖气探索」。
         主流程不再经过本页（建队一律走组队大厅，队员在探索页等邀请）。"""
-        self.into_explore()
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
         if self.wait_click_feature(
             'Exploration_Youkai',
             threshold=0.7,

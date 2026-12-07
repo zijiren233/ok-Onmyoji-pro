@@ -128,6 +128,23 @@ class DuelTask(BaseBattleTask):
             else:
                 self.log_warning("一键装备弹窗未点中「忽略」，继续后续流程")
 
+    def _start_match_drum(self):
+        """点起战鼓进入匹配。start 鼓：该位读「练」conf 0.999（非「战」）——下游链
+        （匹配→对方选择→胜利→胜场奖励）端到端实证可跑通；该鼓是否计段位 NEEDS LIVE，
+        实机确认一次。自动上阵缺席且鼓位仍读出「战/练」字样（匹配页无此鼓）时说明
+        首点未生效、匹配未启动：补点一次，避免 120s 空等后中止任务。"""
+        self.click_rect_random((0.92, 0.81, 0.95, 0.88))
+        self._dismiss_passive_popup()
+        if self.wait_click_feature('Duel_Auto_Choose', threshold=0.8,
+                                   time_out=6, box=self.box_of_screen(0.0, 0.13, 0.08, 0.27),
+                                   raise_if_not_found=False):
+            return
+        self.log_warning("没有检测到自动上阵")
+        if self.ocr(match=re.compile('^[战斗练]$'), box=self.box_of_screen(0.90, 0.79, 0.97, 0.90)):
+            self.log_info("起战鼓仍在（首点未生效），补点一次")
+            self.click_rect_random((0.92, 0.81, 0.95, 0.88))
+            self._dismiss_passive_popup()
+
     def _wait_confirm_then_battle(self):
         """点「战」后到开战的过渡等待（33b 匹配 → 118 进攻阵容确认 → 战斗内）：
         轮询中出现「确定」鼓（ (0.919,0.835) conf 1.0；大厅战/练鼓与匹配页均无「确定」，
@@ -271,14 +288,7 @@ class DuelTask(BaseBattleTask):
                     return False
                 self.log_info(f"当前段位:{DUEL_RANKS[cur_idx]}")
             self.sleep(1)
-            # start 鼓：该位读「练」conf 0.999（非「战」）——下游链（匹配→对方选择→
-            # 胜利→胜场奖励）端到端实证可跑通；该鼓是否计段位 NEEDS LIVE，实机确认一次
-            self.click_rect_random((0.92, 0.81, 0.95, 0.88))
-            self._dismiss_passive_popup()
-            if not self.wait_click_feature('Duel_Auto_Choose', threshold=0.8,
-                                           time_out=6, box=self.box_of_screen(0.0, 0.13, 0.08, 0.27),
-                                           raise_if_not_found=False):
-                self.log_warning("没有检测到自动上阵")
+            self._start_match_drum()
             if not self._wait_confirm_then_battle():
                 self.log_warning("没有检测到自动战斗")
             elif target_slot := self.GreenNum:

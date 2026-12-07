@@ -1663,6 +1663,8 @@ class LoopAndResumeTest(unittest.TestCase):
         task = _fake_task()
         task.calls = []
         task.config["After Round"] = "退出"
+        # 战报页锚（切区补点前复核用）：真实战报页常驻「怪物分布」标题
+        task.texts = [(0.305, 0.236, '怪物分布')]
         task.enter_region = lambda region: task.calls.append(('book', region)) or True
         task.selected_region = None
         task._report_region_selected = lambda region: task.selected_region == region
@@ -1673,7 +1675,15 @@ class LoopAndResumeTest(unittest.TestCase):
                 task.calls.append(('enter', task.selected_region))
 
         task.on_click = select_tab
-        task._open_report = lambda: task.calls.append(('report',)) or True
+
+        def open_report_stub():
+            task.calls.append(('report',))
+            # 真实战报页常驻「怪物分布」锚；用例可能整体替换 texts，开页时补齐
+            if not any(name == '怪物分布' for _, _, name in task.texts):
+                task.texts.append((0.305, 0.236, '怪物分布'))
+            return True
+
+        task._open_report = open_report_stub
         task._close_report_if_open = lambda: None
         task.wait_assembly = lambda: 'ready'
         task._ledger_load = lambda: None

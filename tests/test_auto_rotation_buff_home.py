@@ -338,6 +338,7 @@ class BuffEarlyOpenTest(unittest.TestCase):
         t.into_explore = lambda: True
         t.wait_click_feature = lambda *a, **k: True
         t.wait_ocr = lambda *a, **k: [FakeOcrBox("御灵")]
+        t.ocr = lambda *a, **kw: [FakeOcrBox("御灵")]
         t.sleep = lambda *a: None
         t.click_rect_random = lambda *a, **k: None
         self.assertTrue(t.GoryouRealm_page())

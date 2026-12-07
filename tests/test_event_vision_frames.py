@@ -18,6 +18,19 @@ if OK_AVAILABLE:
     from src.tasks.WantedQuestsTask import WantedQuestsTask
 
 
+class _StepClock:
+    """脚本时钟：每次 time() 返回当前值并 +step，替代真实确认窗等待。"""
+
+    def __init__(self, step=0.2, start=1000.0):
+        self.now = start
+        self.step = step
+
+    def time(self):
+        t = self.now
+        self.now += self.step
+        return t
+
+
 class EventVisionFrameTest(VisionFrameTest):
 
     def test_raid_waits_for_stable_drum_or_direct_entry(self):
@@ -351,9 +364,12 @@ class EventVisionFrameTest(VisionFrameTest):
     def test_delegation_requires_its_title_after_the_entry_click(self):
         task = self.task(DelegationTask)
         task.into_explore = task.info_set = Mock()
+        task.sleep = Mock()  # 入口确认窗轮询间隙（真实确认窗用 navigation.time 假时钟缩步）
         self.replay_wait_ocr(task)
+        clock = _StepClock()
         for after, expected in (('48', False), ('138', True)):
-            with self.subTest(after=after):
+            with self.subTest(after=after), \
+                    patch('src.tasks.mixins.navigation.time', clock):
                 self.set_frame('48')
                 task.wait_click_feature = lambda *a, **kw: self.set_frame(after) or True
                 self.assertEqual(task.Delegation_page(), expected)

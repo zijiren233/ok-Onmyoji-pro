@@ -52,6 +52,7 @@ class Q1Primitives(FakePrimitives):
 
     def into_explore(self, **kw):
         self.explore_calls.append('into_explore')
+        return True
 
     def click_explore_entrance(self, **kw):
         self.explore_calls.append('explore_entrance')

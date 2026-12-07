@@ -132,13 +132,13 @@ class GateTask(BaseBattleTask):
                              raise_if_not_found=False, time_out=8):
             self.log_warning("寮活动地图上没找到「阴界之门 攻打中」横幅", screenshot=True)
             return False
-        banner = self.ocr(match=_TITLE_RE, box=self.box_of_screen(*self.MAP_BANNER_BOX))
-        if banner:
-            def click():
-                self.click_box(banner[0], after_sleep=0.5)
-        else:
-            # 横幅 OCR 命中失败时按横幅带内固定点矩形随机兜底
-            def click():
+        def click():
+            # 每次尝试（含补点）都重新定位横幅，不重放旧帧坐标；OCR 命中失败时
+            # 按横幅带内固定点矩形随机兜底
+            hit = self.ocr(match=_TITLE_RE, box=self.box_of_screen(*self.MAP_BANNER_BOX))
+            if hit:
+                self.click_box(hit[0], after_sleep=0.5)
+            else:
                 self.click_rect_random(self.MAP_BANNER_FALLBACK_RECT, after_sleep=0.5)
         if not self.click_entry_confirm(
                 click,

@@ -80,21 +80,27 @@ class SecretTask(BaseBattleTask):
             self.log_summary(t0, "秘闻小结")
 
     def secret_page(self):
-        self.into_explore()
+        if not self.into_explore():
+            self.log_warning("未进入探索地图")
+            return False
         self.info_set("步骤", "进入探索页面")
 
-        if self.wait_click_feature('Exploration_Secret', threshold=0.7,
-                                   box=self.B('bottom'),
-                                   raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_info("探索 Exploration_Secret")
-        elif self.wait_click_ocr(match=re.compile("秘闻"),
-                                 box=self.box_of_screen(0.40, 0.88, 0.49, 0.99),
-                                 raise_if_not_found=False, time_out=2, after_sleep=1):
-            self.log_info("探索 OCR 兜底点击秘闻副本")
-        # 标题「秘闻副本」(0.123,0.037,0.227,0.094)，原 x2=0.17 会截断「副本」
-        if self.wait_ocr(match=re.compile("秘闻|副本"),
-                                   time_out=6,
-                                   box=self.box_of_screen(0, 0, 0.25, 0.12)):
+        def click_secret():
+            if self.wait_click_feature('Exploration_Secret', threshold=0.7,
+                                       box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=6, after_sleep=1):
+                self.log_info("探索 Exploration_Secret")
+            elif self.wait_click_ocr(match=re.compile("秘闻"),
+                                     box=self.box_of_screen(0.40, 0.88, 0.49, 0.99),
+                                     raise_if_not_found=False, time_out=2, after_sleep=1):
+                self.log_info("探索 OCR 兜底点击秘闻副本")
+
+        # 标题「秘闻副本」(0.123,0.037,0.227,0.094)，原 x2=0.17 会截断「副本」；点击被吞补点一次
+        if self.click_entry_confirm(
+                click_secret,
+                lambda: self.ocr(match=re.compile("秘闻|副本"),
+                                 box=self.box_of_screen(0, 0, 0.25, 0.12)),
+                window=6):
             self.log_info("进入秘闻页面")
             self.click_relative(0.5,0.1)
             self._swipe(0.36, 0.22, 0.37, 0.86, 0.2)
@@ -111,9 +117,9 @@ class SecretTask(BaseBattleTask):
                 return True
             self.log_warning("秘闻列表页找不到「进入」按钮")
             return False
-        else:
-            self.log_info('找不到秘闻')
-            return False
+        self.log_warning("未确认进入秘闻页面")
+        return False
+
     def secret_battle(self):
         # 副本列表和普通详情也显示章节名，竞速层表的状态栏显示未通关或完成用时。
         if not self.wait_ocr(match=self._LAYER_STATUS_RE, box=self.box_of_screen(*self._LAYER_STATUS_BOX),
