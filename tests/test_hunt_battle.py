@@ -38,7 +38,7 @@ class HuntBattleTest(unittest.TestCase):
         self.task.switch_team_by_page_preset = Mock(return_value=True)
         self.task.Back_Home = Mock()
 
-    def play(self, frames, *, run=False):
+    def play(self, frames, *, run=False, closes=True):
         task = self.task
         frame = Frame()
         upcoming = iter(enumerate(frames))
@@ -80,8 +80,16 @@ class HuntBattleTest(unittest.TestCase):
             return [SimpleNamespace(name=text) for text in texts]
 
         def click_rect(box, **_):
-            self.assertEqual(box, task.BATTLE_EXIT_RECT)
-            self.retreat_frames.append(frame_index)
+            nonlocal frame
+            if box == task.CONTINUE_TAP_RECT:
+                self.assertTrue(frame.victory or frame.result is not None)
+                self.pressed.append("右下空白")
+                if closes:
+                    frame = Frame(hunt_detail=True, done=True)
+                    task.executor.frame = frame
+            else:
+                self.assertEqual(box, task.BATTLE_EXIT_RECT)
+                self.retreat_frames.append(frame_index)
 
         task.wait_until = wait_until
         task.ocr = ocr
@@ -101,7 +109,7 @@ class HuntBattleTest(unittest.TestCase):
                   Frame(prompt="退出本次战斗", confirm=True), Frame(result=1)]
         self.assertTrue(self.play(frames))
         self.assertEqual(self.retreat_frames, [5])
-        self.assertEqual(self.pressed, ["挑战", "确定", "本次伤害"])
+        self.assertEqual(self.pressed, ["挑战", "确定", "右下空白"])
         self.task.info_set.assert_called_once_with("本次伤害", "1")
 
     def test_custom_stops_at_exact_point_threshold(self):
@@ -117,27 +125,27 @@ class HuntBattleTest(unittest.TestCase):
         self.task.config["BattleTime"] = 210
         self.assertTrue(self.play([Frame(100_000), Frame(100_001), Frame(result=100_002)]))
         self.assertEqual(self.retreat_frames, [])
-        self.assertGreaterEqual(self.timeouts[-1], 270)
+        self.assertGreaterEqual(max(self.timeouts), 270)
         self.task.info_set.assert_called_once_with("本次伤害", "100,002")
 
     def test_immediate_result_skips_auto(self):
         self.assertTrue(self.play([Frame(result=12)]))
         self.task.change_auto.assert_not_called()
-        self.assertEqual(self.pressed, ["挑战", "本次伤害"])
+        self.assertEqual(self.pressed, ["挑战", "右下空白"])
         self.task.info_set.assert_called_once_with("本次伤害", "12")
 
     def test_natural_result_precedes_live_score_from_same_frame(self):
         self.task.config["Score Mode"] = "摸一下"
         self.assertTrue(self.play([Frame(1233), Frame(1234, result=1234, victory=True)]))
         self.assertEqual(self.retreat_frames, [])
-        self.assertEqual(self.pressed, ["挑战", "Battle_Success"])
+        self.assertEqual(self.pressed, ["挑战", "右下空白"])
 
     def test_unconfirmed_retreat_waits_for_natural_result(self):
         self.task.config["Score Mode"] = "摸一下"
         frames = [Frame(2), Frame(3), Frame(prompt="是否领取奖励", confirm=True), Frame(result=76)]
         self.assertTrue(self.play(frames))
         self.assertEqual(self.retreat_frames, [1])
-        self.assertEqual(self.pressed, ["挑战", "本次伤害"])
+        self.assertEqual(self.pressed, ["挑战", "右下空白"])
         self.task.info_set.assert_called_once_with("本次伤害", "76")
 
     def test_retreat_click_alone_cannot_complete_battle(self):
@@ -174,11 +182,19 @@ class HuntBattleTest(unittest.TestCase):
         task.log_summary = Mock()
         self.assertTrue(self.play([Frame(15_000), Frame(result=19_999)], run=True))
         self.assertEqual(self.retreat_frames, [])
-        self.assertEqual(self.pressed, ["挑战", "本次伤害"])
+        self.assertEqual(self.pressed, ["挑战", "右下空白"])
         task.info_set.assert_called_once_with("本次伤害", "19,999")
         self.assertTrue(any("未达目标" in c.args[0] for c in task.log_warning.call_args_list))
         task.hunt_page.assert_called_once()
         task.Back_Home.assert_called_once()
+
+    def test_persistent_result_does_not_start_home_navigation(self):
+        self.task.in_home_and_back = Mock()
+        self.task.hunt_page = Mock(return_value=True)
+        self.task.log_summary = Mock()
+        self.assertFalse(self.play([Frame(result=1234)], run=True, closes=False))
+        self.assertEqual(self.pressed, ["挑战"] + ["右下空白"] * 3)
+        self.task.Back_Home.assert_not_called()
 
     def test_invalid_settings_preserve_daily_attempt_and_team(self):
         task = self.task
@@ -271,10 +287,12 @@ class HuntResultFrameTest(VisionFrameTest):
         task.wait_until = lambda condition, **_: condition()
         task.sleep = Mock()
         task.click_box = Mock()
-        task.click_rect_random = Mock()
+        remaining = iter(("77", "78"))
+        task.click_rect_random = Mock(side_effect=lambda *_, **__: self.set_frame(next(remaining)))
         task.info_set = Mock()
         self.assertTrue(task._wait_hunt_result(80_000_000))
-        task.click_rect_random.assert_not_called()
+        self.assertEqual([call.args for call in task.click_rect_random.call_args_list],
+                         [(task.CONTINUE_TAP_RECT,), (task.CONTINUE_TAP_RECT,)])
         task.info_set.assert_called_once_with("本次伤害", "71,160,000")
 
 

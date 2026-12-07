@@ -185,19 +185,43 @@ class HuntTask(BaseBattleTask):
         return self._wait_hunt_result(target)
 
     def _hunt_entry_state(self):
-        if self._result_button():
+        if self._hunt_result_visible():
             return 'settled'
         if self.battle_controls_visible() or self.ocr(match="当前成绩",
                                                      box=self.box_of_screen(0.041, 0.107, 0.135, 0.158)):
             return 'battle'
         return None
 
-    def _result_button(self):
+    def _hunt_result_visible(self):
         banner = self.find_one('Battle_Success', threshold=0.8, box=self.box_of_screen(0.2, 0, 0.5, 0.43))
         if banner:
-            return banner
-        hits = self.ocr(match='本次伤害', box=self.box_of_screen(*self.RESULT_BOX))
-        return hits[0] if hits else None
+            return True
+        return bool(self.ocr(match='本次伤害', box=self.box_of_screen(*self.RESULT_BOX)))
+
+    def _completed_detail_visible(self):
+        return (self.ocr(match='已挑战', box=self.box_of_screen(*self.DETAIL_CHALLENGE_BOX))
+                and self.ocr(match='狩猎战', box=self.box_of_screen(*self.TITLE_BOX)))
+
+    def _close_hunt_result(self):
+        def page():
+            frame = self.frame
+            if self._completed_detail_visible():
+                state = 'done'
+            elif self._hunt_result_visible():
+                state = 'result'
+            else:
+                state = None
+            return state if self.frame is frame else None
+
+        for attempt in range(4):
+            state = self.wait_until(page, time_out=5, settle_time=0)
+            if state == 'done':
+                return True
+            if not state or attempt == 3:
+                break
+            self.click_rect_random(self.CONTINUE_TAP_RECT, after_sleep=0.8)
+        self.log_warning("狩猎结算后未确认回到「已挑战」详情页", screenshot=True)
+        return False
 
     def _wait_hunt_result(self, target):
         threshold = ConsecutiveThreshold(target) if target is not None else None
@@ -206,14 +230,13 @@ class HuntTask(BaseBattleTask):
 
         def observe():
             nonlocal exit_clicks, confirm_clicks, next_click
-            if self._result_button():
+            if self._hunt_result_visible():
                 return 'result', self._read_damage_points(self.RESULT_BOX, ('本次伤害',))
             if threshold is None:
                 return None
             now = time.monotonic()
             if exit_clicks:
-                if self.ocr(match='已挑战', box=self.box_of_screen(*self.DETAIL_CHALLENGE_BOX)) and self.ocr(
-                        match='狩猎战', box=self.box_of_screen(*self.TITLE_BOX)):
+                if self._completed_detail_visible():
                     own = self.ocr(match=re.compile(r'^[0-9]{1,12}$'), box=self.box_of_screen(*self.PERSONAL_DAMAGE_BOX))
                     return 'done', int(own[0].name) if len(own) == 1 else None
                 if button := self._exit_confirmation():
@@ -255,7 +278,5 @@ class HuntTask(BaseBattleTask):
                 self.log_info(f"麒麟已结算，本次伤害 {damage:,}")
         else:
             self.log_warning("麒麟已结算，未能读到本次伤害")
-        if page == 'result' and (marker := self._result_button()):
-            self.click_box(marker, after_sleep=0.5)
-        return True
+        return page == 'done' or self._close_hunt_result()
 
