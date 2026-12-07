@@ -291,7 +291,12 @@ class RaidLineupTest(unittest.TestCase):
     def test_unattackable_personal_target_preserves_the_requested_battle(self):
         task = self.task(tickets=1)
         task._enter_raid_target = mock.Mock(side_effect=['not_started', 'entered'])
-        task._settle_raid_battle = mock.Mock(return_value='done')
+
+        def settle(state, _target):
+            state.wins += 1  # 结算桩按获胜记账：1 张票打赢即收工
+            return 'done'
+
+        task._settle_raid_battle = mock.Mock(side_effect=settle)
         task._grind_rest = mock.Mock()
         self.assertTrue(task.realmraid_battle(max_attacks=1))
         targets = [call.args[1] for call in task._enter_raid_target.call_args_list]
@@ -372,7 +377,12 @@ class RaidLineupTest(unittest.TestCase):
         task._raid_cap_hit = lambda _: False
         task._wait_raid_entry = lambda: 'settled'
         task.Find_finish = lambda *_: events.append('retreat') or 2
-        task._settle_raid_battle = lambda *_: events.append('attack') or 'done'
+
+        def settle(state, _target):
+            state.wins += 1  # 结算桩按获胜记账：1 张票打完即收工
+            return events.append('attack') or 'done'
+
+        task._settle_raid_battle = settle
         task._grind_rest = lambda *_: None
         self.assertTrue(task.realmraid_battle())
         self.assertEqual(events, ['personal', 'lock', *['retreat'] * 4, 'attack'])
@@ -405,12 +415,31 @@ class RaidLineupTest(unittest.TestCase):
                 def win(state, target):
                     self.assertNotIn(target, broken)
                     broken.add(target)
+                    state.wins += 1  # 预算按耗票（胜场）结算
                     self.personal_board(task, broken)
                     return 'done'
 
                 task._settle_raid_battle = win
                 self.assertTrue(task.realmraid_battle(max_attacks=cap))
                 self.assertEqual(len(broken), 9 if cap is None else won + cap)
+
+    def test_losing_does_not_consume_the_ticket_budget(self):
+        """战败不耗券：败场不占票数预算，票不打完不收工（旧口径按场数结算会提前收工留票）。"""
+        task = self.task(tickets=2)
+        outcomes = iter([False, True, True])  # 首场战败，随后两场获胜
+
+        def settle(state, _target):
+            if next(outcomes):
+                state.wins += 1  # 获胜才耗券；战败只跳过不占预算
+            return 'done'
+
+        task._enter_raid_target = mock.Mock(return_value='entered')
+        task._settle_raid_battle = mock.Mock(side_effect=settle)
+        task._grind_rest = mock.Mock()
+        self.assertTrue(task.realmraid_battle())
+        self.assertEqual(task._enter_raid_target.call_count, 3)   # 败场之后继续打到票用完
+        self.assertEqual(task._settle_raid_battle.call_count, 3)
+        self.assertEqual(task._grind_rest.call_count, 3)
 
     def test_downgrade_applies_before_first_retreat(self):
         task = self.task(config={'Raid Level': 58})

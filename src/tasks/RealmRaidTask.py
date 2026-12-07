@@ -27,6 +27,7 @@ class RaidPresetError(RuntimeError):
 class _RaidSessionState:
     """个人突破单次会话内的盘面与循环共享状态。"""
     attack_num: int
+    wins: int = 0                                     # 已获胜场数=已耗票数：战败/退战不耗券，不占场数预算
     dead_targets: set = field(default_factory=set)    # 重试用尽后标记跳过，换盘清空
     page_losses: int = 0                              # 本盘真实战败数（含历史失败标记与退战），用于扣减退四预算
     touched: set = field(default_factory=set)         # 本会话已交手或退战过的卡，不再按失败标记重复计败或延后
@@ -61,7 +62,7 @@ class RealmRaidTask(BaseBattleTask):
 个人与寮分别保存阵容。选出本页首个可挑战对手后才应用预设，再次回到该页时沿用已选队伍。
 关闭预设或留空队伍名时使用当前阵容。指定的预设无法出战时，任务结束。
 ## 个人突破
-获胜消耗一张突破券，战败和主动退战均不耗券。最后一张票也可以用来打完本盘。
+获胜消耗一张突破券，战败和主动退战均不耗券、不占票数预算（票不打完不收工）。最后一张票也可以用来打完本盘。
 - 保级时，在最后一个可打对手处退战，已有败场从四次退战中扣除。
 - 盘面等级低于目标且读数可信时，打满九张升一级。等级读不清时按保级处理。
 - 盘面等级高于目标时，只在完整新盘开始降级。逐张进场退战，刷新后重新判级。
@@ -80,7 +81,7 @@ class RealmRaidTask(BaseBattleTask):
                 ("step", "个人阶段结束", "票不足不开面板；下一阶段转寮突破"),
             ]),
         ]),
-        ("loop", "本轮还有可打场数", [
+        ("loop", "本轮票数未用完（按获胜场数扣票）", [
             ("step", "判定盘面等级，选取未破目标", "优先选没有失败标记的对手。降级时在完整新盘逐张退战并刷新"),
             ("step", "首次选出对手后应用个人预设，检查阵容锁", "常规进攻、保级退战、降级退战共用本页队伍"),
             ("step", "执行本场挑战", "保级时在最后一个可打目标先补足退战次数。战败可重试一次，超时后按目标是否已破判断结果"),
@@ -871,7 +872,8 @@ class RealmRaidTask(BaseBattleTask):
     def _settle_raid_battle(self, state, target):
         """等待战斗结算并更新失败标记、重试计数与退四预算。
         返回 'retry'（战败需重试同一目标）或 'done'（本场结算完成）。"""
-        # 突破战斗失败不消耗挑战券：先重试同一目标，重试用尽才跳过；超时重扫破标判胜负
+        # 突破战斗失败不消耗挑战券也不占票数预算：先重试同一目标，重试用尽才跳过；
+        # 超时重扫破标判胜负（目标已破=获胜，同样计入已耗票数）
         res = self.Find_finish(self.BattleTime)
         if res == 2:
             state.page_losses += 1  # 每战败一场计入本盘败数
@@ -894,6 +896,7 @@ class RealmRaidTask(BaseBattleTask):
                 state.retry = 0
                 self.log_warning(f"第 {target} 个战斗超时，跳过")
         if res == 1:
+            state.wins += 1  # 获胜才耗券：场数预算按已耗票数结算，战败不占预算
             state.retry = 0
             state.refreshed_once = False
             # 三连胜奖励弹窗打完即查（聚宝盆无按钮、底部同位「点击屏幕继续」、
@@ -919,7 +922,8 @@ class RealmRaidTask(BaseBattleTask):
         if state is None:
             return False
 
-        while self.trigger_count <= state.attack_num:
+        # 预算按已耗票数（获胜场数）结算：战败和退战不耗券、不占预算，票不打完不收工
+        while state.wins < state.attack_num:
             self.handle_coop_invite()
             self.remember_frame()  # 缓存当前帧供异常留证
 
@@ -945,8 +949,7 @@ class RealmRaidTask(BaseBattleTask):
             if enter_status == 'entered':
                 if self._settle_raid_battle(state, target) == 'retry':
                     continue
-                self.log_info(f"挑战第 {target} 个对手，本轮第 {self.trigger_count}/{state.attack_num} 场")
-                self.trigger_count += 1
+                self.log_info(f"挑战第 {target} 个对手，本轮胜场 {state.wins}/{state.attack_num}")
                 self._grind_rest("结界突破")
             else:
                 miss_action = self._handle_unattackable_target(state, target)
