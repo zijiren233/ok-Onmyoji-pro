@@ -106,8 +106,8 @@ def _fake_task():
     class FakeAbyss(FakePrimitives, AbyssShadowsTask):
         frame = None
 
-        def ready_drum_button(self, rect=None):
-            return self.find_one('Ready_Drum', box=rect or self.PREP_READY_BOX)
+        def _read_ready_drum(self, rect=None, **_):
+            return self.find_one('Ready_Drum', box=rect or self.PREP_READY_BOX), False
 
         def _read_score(self):
             return self._read_damage_points(self.SCORE_BOX, ('当前成绩',))

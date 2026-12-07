@@ -3,9 +3,13 @@ import time
 
 import cv2
 import numpy as np
+from ok import TaskDisabledException
 
 from src.task_settings import configure_preset_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.secret_realm import is_race_layer_table, leave_race_layer_table
+from src.tasks.stop_navigation import queue_return_home
+from src.tasks.wanted_stop import wanted_return_action
 
 
 class WantedQuestsTask(BaseBattleTask):
@@ -84,6 +88,7 @@ class WantedQuestsTask(BaseBattleTask):
     def run(self):
         self._humanize_reset()
         t0 = time.time()
+        owner = self.executor.current_task
         try:
             self.in_home_and_back()
             # 秘闻队伍御魂在进入秘闻副本后于页内式神录应用（实测同版式）；
@@ -95,6 +100,9 @@ class WantedQuestsTask(BaseBattleTask):
                 self.log_warning("悬赏失败")
                 return False
             return True
+        except TaskDisabledException:
+            queue_return_home(self, owner, wanted_return_action, '悬赏封印')
+            raise
         finally:
             self.log_summary(t0, "悬赏小结")
 
@@ -232,13 +240,22 @@ class WantedQuestsTask(BaseBattleTask):
     _SECRET_CLOSE_RECT = (0.905, 0.12, 0.952, 0.20)
     _SECRET_RECORD_BOX = (0.87, 0.59, 0.99, 0.70)
 
-    def _secret_wait_next_round(self):
-        """等战后回落地：副本页（「挑战」回现）或直接回到准备页（「准备」在场）。
-        返回 'dungeon'/'ready'；超时返回 None（调用方取消剩余场次）。"""
+    def _secret_challenge_button(self, dungeon):
+        # 普通详情和竞速层表的「挑战」位置相同，只有普通详情在上方居中显示副本名。
+        frame = self.frame
+        if self.ocr(match=dungeon, box=self.box_of_screen(*self._SECRET_TITLE_BOX), frame=frame):
+            hits = self.ocr(match='挑战', box=self.box_of_screen(*self._SECRET_CHALLENGE_BOX), frame=frame)
+            if hits and self.frame is frame:
+                return hits[0]
+        return None
+
+    def _secret_wait_next_round(self, dungeon):
+        """等结算离开，区分原副本详情、准备页和竞速层表。"""
         def landed():
-            if self.ocr(match=re.compile('^挑战$'),
-                        box=self.box_of_screen(*self._SECRET_CHALLENGE_BOX)):
+            if self._secret_challenge_button(dungeon):
                 return 'dungeon'
+            if is_race_layer_table(self):
+                return 'race'
             if self.ready_drum_button():
                 return 'ready'
             return False
@@ -296,6 +313,60 @@ class WantedQuestsTask(BaseBattleTask):
 
     _UNREAD_PROGRESS = object()
 
+    @classmethod
+    def _secret_location(cls, name):
+        location = re.split(r'[（(]', name, maxsplit=1)[0].strip()
+        return [part.strip() for part in cls._LAYER_SEP_RE.split(location, maxsplit=1)]
+
+    def _personal_bounty_title(self):
+        hits = self.ocr(box=self.box_of_screen(0.46, 0.20, 0.91, 0.28)) or []
+        for hit in hits:
+            title = ''.join(hit.name.split())
+            if re.fullmatch(r'(?:悬赏目标[:：]?击败|自己击败).+', title):
+                return title.replace('：', ':')
+        return None
+
+    def _enter_secret_clue(self, y, dungeon):
+        go_box = self.box_of_screen(0.78, y - 0.05, 0.96, y + 0.05)
+        for _ in range(3):
+            go = self.wait_ocr(match='前往', box=go_box, raise_if_not_found=False, time_out=3)
+            if not go:
+                break
+            self.click_box(go[0], after_sleep=1)
+            if self.wait_ocr(match=dungeon, box=self.box_of_screen(*self._SECRET_TITLE_BOX),
+                             raise_if_not_found=False, time_out=6):
+                return True
+        return False
+
+    def _resume_secret_clue(self, pick, dungeon, bounty_title):
+        """从竞速层表重开原推荐层。返回个人剩余数量，零表示卡片已完成。"""
+        if not leave_race_layer_table(self) or not self._back_to_wanted(claim=False):
+            self.log_warning('未能从竞速层表返回当前悬赏页', screenshot=True)
+            return None
+        slot = self.CARD_ROWS[self.count]
+        claim_box = self.box_of_screen(slot[0], 0.52, slot[2], 0.63)
+        if self.ocr(match='领取', box=claim_box):
+            return 0 if self._claim_ready() else None
+        if self._card_is_sealed(slot):
+            return 0
+        if not self._open_card_detail(self.count, slot):
+            return 0 if self._card_is_sealed(slot) else None
+        if bounty_title and self._personal_bounty_title() == bounty_title:
+            remaining = self._wanted_remaining()
+            if remaining == 0:
+                return 0 if self._close_detail_or_back() else None
+            if remaining is not None:
+                rows, conclusive, _ = self._parse_clue_rows()
+                location = self._secret_location(pick['name'])
+                matches = [row for row in rows if row['type'] == '秘闻' and row['recommended']
+                           and self._secret_location(row['name']) == location and row['qty'] == pick['qty']]
+                if (conclusive and len(location) == 2 and location[1] and len(matches) == 1
+                        and self._enter_secret_clue(matches[0]['y'], dungeon)):
+                    return remaining
+        self.log_warning('无法确认当前悬赏及原推荐秘闻层，停止续打', screenshot=True)
+        self._close_detail_or_back()
+        return None
+
     def _secret_recommended_battle(self, pick, remaining=_UNREAD_PROGRESS):
         """按个人剩余目标和推荐层每场数量挑战秘闻。「挑战」旁的寿司表示每场消耗的体力。
         打完返回 True，跳过本卡返回 None，体力不足返回 'stamina'，无法继续返回 False。"""
@@ -312,25 +383,10 @@ class WantedQuestsTask(BaseBattleTask):
             return None if self._close_detail_or_back() else False
         qty = pick['qty']
         runs = -(-remaining // qty)   # ceil(remaining/qty)
-        dungeon = self._LAYER_SEP_RE.split(pick['name'].split('(')[0], 1)[0].strip()
+        dungeon = self._secret_location(pick['name'])[0]
+        bounty_title = self._personal_bounty_title() if runs > 1 else None
         self.log_info(f"秘闻推荐「{pick['name']}」：剩余 {remaining}，每场 {qty} 只，打 {runs} 场")
-        # 点该行「前往」，以副本页标题为进页判据，未进重定位再点（同碎片行口径最多 3 次）
-        entered = False
-        for _try in range(3):
-            go = self.wait_ocr(match=re.compile('^前往$'),
-                               box=self.box_of_screen(0.78, pick['y'] - 0.05, 0.96, pick['y'] + 0.05),
-                               raise_if_not_found=False, time_out=3)
-            if not go:
-                break
-            self.click_box(go[0], after_sleep=1)
-            self.log_info(f"点击「前往」进秘闻副本（{dungeon}）")
-            if self.wait_ocr(match=re.compile(re.escape(dungeon)),
-                             box=self.box_of_screen(*self._SECRET_TITLE_BOX),
-                             raise_if_not_found=False, time_out=6):
-                entered = True
-                break
-            self.log_info("点了「前往」但未进秘闻副本页，重试")
-        if not entered:
+        if not self._enter_secret_clue(pick['y'], dungeon):
             self.log_warning("前往秘闻副本失败（点「前往」无响应），跳过该卡", screenshot=True)
             if not self._close_detail_or_back():
                 return False
@@ -358,13 +414,12 @@ class WantedQuestsTask(BaseBattleTask):
                 stamina = True
                 break
             if landing == 'dungeon':
-                fight = self.wait_ocr(match=re.compile('^挑战$'),
-                                      box=self.box_of_screen(*self._SECRET_CHALLENGE_BOX),
-                                      raise_if_not_found=False, time_out=6)
+                fight = self.wait_until(lambda: self._secret_challenge_button(dungeon), time_out=6,
+                                        settle_time=0, raise_if_not_found=False)
                 if not fight:
                     self.log_warning("秘闻副本页找不到「挑战」，取消剩余场次", screenshot=True)
                     break
-                self.click_box(fight[0], after_sleep=1)
+                self.click_box(fight, after_sleep=1)
             if team_name and not self.prep_panel_swap(
                     team_name, str(self.config.get("Secret Group Name") or "").strip()):
                 # 每场都在准备页换一次式神（面板记住上次位置，重选幂等；御魂已套不重套）
@@ -380,7 +435,7 @@ class WantedQuestsTask(BaseBattleTask):
                 # 准备页死角（Back_Home 穿不透准备页）
                 self._exit_secret_page(True)
                 return False
-            state, _ = self.wait_battle_start()
+            state, _ = self.wait_battle_start(self.secret_battle_entry_state)
             if not state:
                 if self._stamina_recent():
                     self._stamina_quit("悬赏秘闻推荐")
@@ -404,13 +459,13 @@ class WantedQuestsTask(BaseBattleTask):
             self.log_info(f"第 {i}/{runs} 场开打")
             if state != 'settled':
                 self.apply_battle_controls(first_battle=self.trigger_count == 1)
-            res = self.Find_finish(self.BattleTime)
+            res = self.Find_finish(self.BattleTime, secret=True)
             if res == 2:
                 # 秘闻战斗失败=当前阵容打不过该推荐：弃卡回列表继续下一张，不重试
                 # （碎片行战斗失败仍按任务失败口径；超时落点不可控同样不在此弃卡）
                 self.log_warning("秘闻战斗失败，判定当前阵容打不过该推荐，弃卡回列表继续下一张",
                                  screenshot=True)
-                landing = self._secret_wait_next_round()
+                landing = self._secret_wait_next_round(dungeon)
                 if not self._exit_secret_page(on_prep=landing == 'ready'):
                     return False
                 return None
@@ -422,15 +477,25 @@ class WantedQuestsTask(BaseBattleTask):
                 self.log_warning("战斗超时！！")
                 return False
             self.trigger_count += 1
-            landing = self._secret_wait_next_round()
+            landing = self._secret_wait_next_round(dungeon)
+            if landing == 'race' and i < runs:
+                remaining = self._resume_secret_clue(pick, dungeon, bounty_title)
+                if remaining is None:
+                    return False
+                if remaining == 0:
+                    return True
+                runs = min(runs, i + (remaining + qty - 1) // qty)
+                landing = 'dungeon'
             if landing is None or i == runs:
                 return self._finish_secret_rounds(landing)
         # 体力不足或挑战未开始，从当前实际页面退出。
-        if not self._finish_secret_rounds(self._secret_wait_next_round()):
+        if not self._finish_secret_rounds(self._secret_wait_next_round(dungeon)):
             return False
         return 'stamina' if stamina else True
 
     def _finish_secret_rounds(self, landing):
+        if landing is None and is_race_layer_table(self):
+            landing = 'race'
         if landing is None:
             # 落点异常：先补一拍准备页返回盲点再走 X——若异常落点实为准备页（渲染
             # 死角读不出「准备」），跳过这拍会让 X 落空、Back_Home 穿不透准备页
@@ -440,27 +505,26 @@ class WantedQuestsTask(BaseBattleTask):
         return self._exit_secret_page(on_prep=landing == 'ready')
 
     def _exit_secret_page(self, on_prep=False):
-        """秘闻副本页退出回悬赏列表（实跑验证）：右上 X（实测）→
-        可能的确认弹窗（全游戏同版式，有「确定/确认」就点掉）→ 必落探索侧秘闻列表页
-        （标题复验；该页左上有主页按钮，Home_Button 模板离线实测命中 0.958）→
-        Back_Home 点主页按钮回主页 → wanted_page 重进悬赏封印。
-        on_prep=战后停在准备页：先盲点左上返回箭头（PREP_BACK_RECT，实测；
-        Back 模板在准备页实测 MISS）回副本页再走 X。
-        标题验不上（落地异常）也走同一兜底链（Back_Home 从任何页面都能恢复）。
-        返回 False=兜底也失败（调用方按失败收尾）。"""
+        """秘闻页面退出回悬赏列表。竞速层表先经左上箭头回副本列表页，确认
+        「进入」按钮后再点主页回到当前悬赏页。准备页先用返回箭头退回副本详情。"""
         if on_prep:
             self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
-        self.click_rect_random(self._SECRET_CLOSE_RECT, after_sleep=1)
-        # 退出确认弹窗多数时候不存在：短窗探测，命中点掉（弹窗消失后过渡留 0.6s）
-        self.ocr_and_click(['确定', '确认'], sleep=0.6, time_out=1.5,
-                           box=self.B('ocr_confirm_dialog'))
-        if self.wait_ocr(match=re.compile('秘闻|副本'),
-                         box=self.box_of_screen(0, 0, 0.25, 0.12),
-                         raise_if_not_found=False, time_out=4):
-            self.log_info("已退到秘闻列表页，点主页按钮回主页再进悬赏")
-        else:
-            self.log_warning("X 退出未见秘闻列表页标题（落地异常），走 Back_Home 重进兜底",
-                             screenshot=True)
+        on_race_table = is_race_layer_table(self)
+        if not on_race_table:
+            self.click_rect_random(self._SECRET_CLOSE_RECT, after_sleep=1)
+            # 退出确认弹窗多数时候不存在：短窗探测，命中点掉（弹窗消失后过渡留 0.6s）
+            self.ocr_and_click(['确定', '确认'], sleep=0.6, time_out=1.5,
+                               box=self.B('ocr_confirm_dialog'))
+            if self.wait_ocr(match=re.compile('秘闻|副本'),
+                             box=self.box_of_screen(0, 0, 0.25, 0.12),
+                             raise_if_not_found=False, time_out=4):
+                on_race_table = is_race_layer_table(self)
+            else:
+                self.log_warning("X 退出未见秘闻列表页标题（落地异常），走 Back_Home 重进兜底",
+                                 screenshot=True)
+        if on_race_table and not leave_race_layer_table(self):
+            self.log_warning('竞速层表未返回秘闻列表，停止悬赏秘闻处理', screenshot=True)
+            return False
         return self._back_to_wanted()
 
     def _claim_ready(self):
@@ -492,9 +556,9 @@ class WantedQuestsTask(BaseBattleTask):
         mask[gold] = 255
         return cv2.dilate(mask, np.ones((3, 3), np.uint8), iterations=1)
 
-    def _back_to_wanted(self):
+    def _back_to_wanted(self, *, claim=True):
         """重新从庭院打开列表，并回到正在处理的那一屏。"""
-        return self.Back_Home() and self.wanted_page() and self._restore_list_page() and self._claim_ready()
+        return self.Back_Home() and self.wanted_page() and self._restore_list_page() and (not claim or self._claim_ready())
 
     @staticmethod
     def _list_cards(frame):
@@ -590,13 +654,16 @@ class WantedQuestsTask(BaseBattleTask):
             if self.wait_ocr(match=self._DETAIL_TITLE_RE, box=title,
                              raise_if_not_found=False, time_out=wait):
                 return True
-            if self.find_one('Wanted_Sealed', threshold=0.62,
-                             box=self.box_of_screen(slot[0], 0.28, slot[2], 0.73),
-                             mask_function=self._sealed_stamp_mask):
+            if self._card_is_sealed(slot):
                 self.log_info(f"第 {index} 张已封印（点击后复核），跳过")
                 return False
         self.log_warning("详情页始终未打开（页面过渡或响应异常），跳过该卡", screenshot=True)
         return False
+
+    def _card_is_sealed(self, slot):
+        # 搜索区含整枚印章，即使「感谢好友」遮住下部仍能匹配金色笔画。
+        return self.find_one('Wanted_Sealed', threshold=0.62, box=self.box_of_screen(slot[0], 0.28, slot[2], 0.73),
+                             mask_function=self._sealed_stamp_mask)
 
     def wanted_battle(self):
         self.count = 1          # 打到第几张卡
@@ -617,11 +684,8 @@ class WantedQuestsTask(BaseBattleTask):
                 if not self._claim_ready():
                     return False
 
-            # 搜索区要容纳整枚印章。「感谢好友」遮住下部时仍可从金色笔画识别。
             slot = self.CARD_ROWS[self.count]
-            if self.find_one('Wanted_Sealed', threshold=0.62,
-                             box=self.box_of_screen(slot[0], 0.28, slot[2], 0.73),
-                             mask_function=self._sealed_stamp_mask):
+            if self._card_is_sealed(slot):
                 self.log_info(f"第 {self.count} 张已封印，跳过")
                 self.count += 1
                 continue

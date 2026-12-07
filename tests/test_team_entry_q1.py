@@ -246,7 +246,7 @@ class SoulZonesIdentityTest(unittest.TestCase):
         from unittest.mock import patch
 
         t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=1)
-        t.ready_drum_button = lambda rect=None: None
+        t._read_ready_drum = lambda rect=None, **_: (None, False)
         self.assertFalse(t._hub_matched)
         t.add_text(0.17, 0.765, '通关时间00:23')  # 66/67 结算常驻文字：桩环境假胜一轮
         t.click_rect_random = lambda *args, **kw: t.remove_text('通关时间00:23')
@@ -266,7 +266,7 @@ class SoulZonesIdentityTest(unittest.TestCase):
 
     def _room_task(self, texts_with_room=True, remove_on_second_wait=False):
         t = _make_task(SoulZonesTask, UserStatus='自动匹配')
-        t.ready_drum_button = lambda rect=None: None
+        t._read_ready_drum = lambda rect=None, **_: (None, False)
         if texts_with_room:
             t.add_text(0.122, 0.057, '协战队伍')  # 114/161/162/191 房间标题实测同位
         calls = []
@@ -321,7 +321,7 @@ class SoulZonesIdentityTest(unittest.TestCase):
             with self.subTest(landing=landing):
                 t = _make_task(SoulZonesTask, UserStatus='自动匹配', AttackNumber=1)
                 t.add_text(0.12, 0.057, '协战队伍')
-                t.ready_drum_button = lambda rect=None: None
+                t._read_ready_drum = lambda rect=None, **_: (None, False)
 
                 def transition(condition, **kw):
                     if kw['time_out'] == t.MATCH_ROOM_AUTO_START_TIMEOUT:

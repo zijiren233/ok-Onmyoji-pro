@@ -208,7 +208,7 @@ class HuntResultFrameTest(VisionFrameTest):
     def test_ready_battle_and_fast_result(self):
         from src.tasks.HuntTask import HuntTask
 
-        for frames, state, clicks in ((('75', '75', '75', '76'), 'battle', [2]),
+        for frames, state, clicks in ((('75', '75', '75', '76'), 'battle', [1]),
                                       (('75', '77'), 'settled', []), (('76',), 'battle', [])):
             with self.subTest(frames=frames):
                 task = self.task(HuntTask)

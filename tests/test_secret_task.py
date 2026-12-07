@@ -20,6 +20,7 @@ from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 
 if OK_AVAILABLE:
     from src.tasks.SecretTask import SecretTask
+    from src.tasks.secret_realm import RACE_BACK_RECT
     from tests.test_team_hub import FakeFrame, FakePrepDrum, FakePrimitives
 
 
@@ -52,7 +53,9 @@ class SecretBattleSwapTest(unittest.TestCase):
 
         task.click = _click
 
-        def fake_find_finish():
+        def fake_find_finish(battle_time, *, secret):
+            self.assertTrue(secret)
+            self.assertEqual(battle_time, task.BattleTime)
             task.battles += 1
             task.order.append('fight')
             names = [t[2] for t in task.texts]
@@ -64,7 +67,7 @@ class SecretBattleSwapTest(unittest.TestCase):
                 task.texts.append((0.38, 0.30, last_screen_text))
             return 1
 
-        task.secret_battle_find_finish = fake_find_finish
+        task.Find_finish = fake_find_finish
         task.change_auto = lambda: task.order.append('auto')
         task.click_green = lambda: task.order.append('green')
         task.Back_Home = lambda: True
@@ -176,7 +179,10 @@ class SecretBattleSwapTest(unittest.TestCase):
         self.assertEqual(task.battles, 0)
         self.assertEqual(task.order, ['panel'])
         self.assertIn(('rel', (0.035, 0.05)), task.clicks)   # PREP_BACK_RECT 盲点退回层表页
-        self.assertIn(('rel', (0.045, 0.063)), task.clicks)  # 失败收尾沿成功出口退层表页
+        kind, (x, y) = task.clicks[-1]
+        self.assertEqual(kind, 'rel')
+        self.assertTrue(RACE_BACK_RECT[0] <= x <= RACE_BACK_RECT[2])
+        self.assertTrue(RACE_BACK_RECT[1] <= y <= RACE_BACK_RECT[3])
 
     def test_ready_fail_void_treated_as_in_battle(self):
         """点准备未进战且层表页也不在（加载转场）→ 按已进战交结算识别接管（对称口径）。"""

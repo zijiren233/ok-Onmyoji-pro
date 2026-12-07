@@ -16,6 +16,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import Mock, patch
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -310,8 +311,8 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         task.order = []
         results = list(find_finish_results)
 
-        def fake_find_finish(bt):
-            task.find_finish_inputs.append(bt)
+        def fake_find_finish(bt, *, secret):
+            task.find_finish_inputs.append((bt, secret))
             task.texts = [t for t in task.texts if t[2] != '自动']
             if '补点' in task.order:
                 task.order.remove('补点')   # 新场次补点标记复位
@@ -389,7 +390,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         self.assertEqual([c for c in task.clicks if c[0] == 'box'].count(('box', '前往')), 1)
         self.assertEqual([c for c in task.clicks if c[0] == 'box'].count(('box', '挑战')), 3)
         self.assertEqual([c for c in task.clicks if c[0] == 'box'].count(('box', '准备')), 3)
-        self.assertEqual(len(task.find_finish_inputs), 3)
+        self.assertEqual(task.find_finish_inputs, [(300, True)] * 3)
         self.assertEqual(task.change_auto_calls, [1])      # 任务首场才检测自动
         self.assertEqual(len(task.click_green_calls), 2)   # 后续场点绿标
         self.assertEqual(task.trigger_count, 4)
@@ -450,7 +451,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         task.texts = [(0.862, 0.420, '前往')]   # on_click 缺省：标题永不出现
         task.trigger_count = 1
         task._wanted_remaining = lambda: 6
-        task.Find_finish = lambda bt: 1
+        task.Find_finish = self.fail
         task.change_auto = lambda: None
         task.close_page_calls = []
         task.close_target_page = lambda: task.close_page_calls.append(1) or True
@@ -492,8 +493,8 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         task = self._task()
         task._secret_wait_next_round = Mock(wraps=task._secret_wait_next_round)
 
-        def fake_find(bt):
-            task.find_finish_inputs.append(bt)
+        def fake_find(bt, *, secret):
+            task.find_finish_inputs.append((bt, secret))
             # 战后两页都不回（异常落点）：不恢复挑战也不恢复准备
             return 1
 
@@ -502,7 +503,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         self.assertIs(res, True)
         self.assertEqual(len(task.find_finish_inputs), 1)
         self.assertEqual(len(task.exit_calls), 1)
-        task._secret_wait_next_round.assert_called_once_with()
+        task._secret_wait_next_round.assert_called_once_with('烽火寄情')
         self.assertTrue(any('剩余场次取消' in w for w in task.warnings))
 
     def test_stamina_gate_quits_before_first_fight(self):
@@ -544,9 +545,9 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         task.apply_calls = []
         orig_find = task.Find_finish
 
-        def fake_find(bt):
+        def fake_find(bt, *, secret):
             task.order.append('fight')
-            return orig_find(bt)
+            return orig_find(bt, secret=secret)
 
         task.Find_finish = fake_find
 
@@ -642,8 +643,157 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         self.assertEqual(task.exit_calls, [True])       # 从准备页盲点箭头退出（on_prep）
         self.assertTrue(any('准备页未响应' in w for w in task.warnings))
 
+    def _race_after_one_fight(self, outcome):
+        task = self._task()
+        task.count = 2
+        task.frame = FakeFrame()
+        title = '悬赏目标：击败6个妖狐'
+        task.texts.append((0.6, 0.25, title))
+        task._wanted_remaining = Mock(side_effect=[6, 0 if outcome == 'complete' else 2])
+        original_finish = task.Find_finish
+
+        def finish(bt, *, secret):
+            result = original_finish(bt, secret=secret)
+            if len(task.find_finish_inputs) == 1:
+                task.texts = [(0.13, 0.06, '秘闻副本'), (0.39, 0.48, '未通关'), (0.86, 0.82, '挑战')]
+            return result
+
+        def open_detail(index, slot):
+            self.assertEqual((index, slot), (2, task.CARD_ROWS[2]))
+            current_title = '悬赏目标：击败6个骨女' if outcome == 'other_card' else title
+            task.texts = [(0.6, 0.25, current_title), (0.52, 0.42, '秘闻'), (0.65, 0.42, '烽火寄情·贰(数量:2)'),
+                          (0.89, 0.385, '推荐'), (0.86, 0.42, '前往'), (0.52, 0.63, '秘闻'),
+                          (0.65, 0.63, '烽火寄情·叁（数量：2）'), (0.86, 0.63, '前往')]
+            if outcome != 'unrecommended':
+                task.texts.append((0.89, 0.595, '推荐'))
+            return True
+
+        def back_to_wanted(*, claim):
+            self.assertFalse(claim)
+            task.texts = [(0.4, 0.57, '领取')] if outcome == 'claimable' else []
+            task.features = [(0.4, 0.57, 'Wanted_Sealed')] if outcome == 'sealed' else []
+            return True
+
+        original_click = task.on_click
+
+        def click(kind, key):
+            if key == '前往':
+                task.texts = [(0.497, 0.110, '烽火寄情'), (0.863, 0.820, '挑战')]
+            elif kind == 'rel' and any(text == '未通关' for _, _, text in task.texts):
+                self.assertAlmostEqual(key[0], 0.0355, delta=0.003)
+                task.texts = [(0.13, 0.06, '秘闻副本'), (0.93, 0.88, '进入')]
+            else:
+                original_click(kind, key)
+
+        task.Find_finish = finish
+        task.on_click = click
+        task.click_box = Mock(wraps=task.click_box)
+        task._open_card_detail = Mock(side_effect=open_detail)
+        task._back_to_wanted = Mock(side_effect=back_to_wanted)
+        task._claim_ready = Mock(return_value=True)
+        return task
+
+    def test_race_reopens_same_bounty_and_reads_moved_recommended_row(self):
+        task = self._race_after_one_fight('resume')
+        self.assertTrue(task._secret_recommended_battle(self.PICK))
+        self.assertEqual(task.find_finish_inputs, [(300, True)] * 2)
+        go = [call.args[0] for call in task.click_box.call_args_list if call.args[0].name == '前往']
+        self.assertEqual([round((hit.y + hit.height / 2) / 1080, 2) for hit in go], [0.42, 0.63])
+        task._open_card_detail.assert_called_once()
+
+    def test_race_stops_before_a_different_bounty_or_unrecommended_layer(self):
+        for outcome in ('other_card', 'unrecommended'):
+            with self.subTest(outcome=outcome):
+                task = self._race_after_one_fight(outcome)
+                self.assertFalse(task._secret_recommended_battle(self.PICK))
+                self.assertEqual(task.find_finish_inputs, [(300, True)])
+                self.assertEqual(task.clicks.count(('box', '前往')), 1)
+                self.assertEqual(task.clicks.count(('box', '挑战')), 1)
+
+    def test_race_stops_cleanly_when_current_bounty_is_done(self):
+        for outcome in ('sealed', 'claimable', 'complete'):
+            with self.subTest(outcome=outcome):
+                task = self._race_after_one_fight(outcome)
+                self.assertTrue(task._secret_recommended_battle(self.PICK))
+                self.assertEqual(task.find_finish_inputs, [(300, True)])
+                self.assertEqual(task.clicks.count(('box', '挑战')), 1)
+                self.assertEqual(task._open_card_detail.call_count, int(outcome == 'complete'))
+                self.assertEqual(task._claim_ready.call_count, int(outcome == 'claimable'))
+
+    def test_layer_table_accepts_single_first_floor_status_and_cleared_rows(self):
+        from src.tasks.secret_realm import is_race_layer_table
+
+        task = self._task()
+        task.frame = FakeFrame()
+        for statuses, expected in ((['未通关'], True), (['全部通关'], True), (['00:23', '00:54'], True),
+                                   (['00:23'], False), (['挑战'], False)):
+            with self.subTest(statuses=statuses):
+                task.texts = [(0.13, 0.06, '秘闻副本')] + [(0.38, 0.30, text) for text in statuses]
+                self.assertEqual(is_race_layer_table(task), expected)
+
 
 class SecretLandingFramesTest(VisionFrameTest):
+    def test_stop_uses_independent_capture_while_executor_holds_dungeon_details(self):
+        from src.tasks.wanted_stop import wanted_return_action
+
+        task = self.task(WantedQuestsTask)
+        for page, expected in (('315', 'settle'), ('319', 'race_back'), ('34', 'back')):
+            with self.subTest(frame=page):
+                self.set_frame(page)
+                snapshot = self.executor.frame
+                self.set_frame('318')
+                action, _ = wanted_return_action(task, snapshot)
+                self.assertEqual(action, expected)
+
+    def test_race_rank_normal_details_and_layer_table_have_distinct_actions(self):
+        from src.tasks.secret_realm import is_race_layer_table
+
+        task = self.task(WantedQuestsTask)
+        task.wait_until = lambda condition, **_: condition()
+        for page, landing in (('315', None), ('318', 'dungeon'), ('319', 'race'), ('34', None), ('34e', 'race')):
+            with self.subTest(frame=page):
+                self.set_frame(page)
+                self.assertEqual(task._secret_rank_visible(), page == '315')
+                self.assertEqual(bool(task._secret_challenge_button('红叶的羁绊')), page == '318')
+                self.assertEqual(is_race_layer_table(task), landing == 'race')
+                self.assertEqual(task._secret_wait_next_round('红叶的羁绊'), landing)
+
+    def test_race_result_closes_once_and_table_back_requires_hub_enter_button(self):
+        from src.tasks.secret_realm import leave_race_layer_table, RACE_BACK_RECT
+
+        task = self.task(WantedQuestsTask)
+        self.set_frame('315')
+        self.assertEqual(task.secret_battle_entry_state(), 'settled')
+        self.assertFalse(task._settlement_page(read_time=True, read_tip=True))
+        task.click_rect_random = Mock(side_effect=lambda *_, **__: self.set_frame('319'))
+
+        def poll(check, **_):
+            for _ in range(6):
+                self.executor.frame = self.executor.frame.copy()
+                if result := check():
+                    return result
+
+        task.wait_until = poll
+        with patch('src.tasks.mixins.battle_settlement.time') as timing:
+            timing.monotonic.side_effect = range(0, 100, 4)
+            self.assertEqual(task.Find_finish(300, secret=True), 1)
+        task.click_rect_random.assert_called_once_with(task._SECRET_RANK_TAP_RECT, after_sleep=0.65)
+        task.wait_until = lambda check, **_: check()
+        for next_page in ('319', '34'):
+            with self.subTest(frame=next_page):
+                self.set_frame('319')
+                task.click_rect_random = Mock(side_effect=lambda *_, **__: self.set_frame(next_page))
+                self.assertEqual(leave_race_layer_table(task), next_page == '34')
+                task.click_rect_random.assert_called_once_with(RACE_BACK_RECT, after_sleep=1)
+
+    def test_normal_and_cooperative_bounty_titles_identify_the_card(self):
+        task = self.task(WantedQuestsTask)
+        for page, target in (('214', '悬赏目标:击败6个妖狐'), ('215', '悬赏目标:击败3个骨女'),
+                             ('221', '自己击败唐纸伞妖'), ('298', '自己击败河童')):
+            with self.subTest(frame=page):
+                self.set_frame(page)
+                self.assertEqual(task._personal_bounty_title(), target)
+
     def test_wait_for_lit_drum_before_following_next_round(self):
         task = self.task(WantedQuestsTask)
         task.click_box = self.fail
@@ -658,7 +808,7 @@ class SecretLandingFramesTest(VisionFrameTest):
                     return state
 
         task.wait_until = replay
-        self.assertEqual(task._secret_wait_next_round(), 'ready')
+        self.assertEqual(task._secret_wait_next_round('红叶的羁绊'), 'ready')
         self.assertEqual(states, [False, 'ready'])
 
 

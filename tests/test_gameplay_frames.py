@@ -86,7 +86,7 @@ class GameplayFrameTest(VisionFrameTest):
 
                 task.wait_until = replay
                 self.assertTrue(task._matched_member_loop())
-                self.assertEqual(clicks, [3] if landing == '234' else [])
+                self.assertEqual(clicks, [2] if landing == '234' else [])
                 self.assertEqual(task.change_auto.call_count, int(landing in ('234', '76')))
                 task._wait_battle_result.assert_called_once()
 
@@ -138,7 +138,7 @@ class GameplayFrameTest(VisionFrameTest):
                 task.Find_finish = Mock(side_effect=finish)
                 run = task.Alone_battle if role == '单人' else task.leader_battle
                 self.assertTrue(run())
-                self.assertEqual(taps, [(1, 3), (2, 3)])
+                self.assertEqual(taps, [(1, 2), (2, 2)])
                 task.change_auto.assert_called_once()
                 task.click_green.assert_called_once()
                 self.assertEqual(task.Find_finish.call_count, 2)

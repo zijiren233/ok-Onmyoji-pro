@@ -18,7 +18,8 @@ class StopJobTest(unittest.TestCase):
             scene=None, method=self.capture, interaction=object(), paused=False,
             exit_event=Mock(), current_job=None, exclusive_owner=None, submit=Mock(),
             can_capture=Mock(return_value=True), is_executor_thread=lambda: True,
-            blocked_by_pause=lambda: False,
+            blocked_by_pause=lambda: False, lock=__import__('threading').RLock(),
+            _job_queue=[], onetime_tasks=[], current_task=None,
         )
         self.executor.exit_event.is_set.return_value = False
         self.task = BondlingTask(self.executor, None)
@@ -52,30 +53,51 @@ class StopJobTest(unittest.TestCase):
                 self.task.click_box.assert_not_called()
 
     def test_only_manual_stop_queues_cleanup(self):
-        from src.tasks.bondling_stop import queue_return_home
+        from src.tasks.bondling_stop import _return_action
+        from src.tasks.stop_navigation import queue_return_home
 
         self.task._enabled = True
-        queue_return_home(self.task, self.task)
+        self.executor.current_task = self.task
+        queue_return_home(self.task, self.task, _return_action, '契灵')
         self.task._enabled = False
-        queue_return_home(self.task, None)
+        self.executor.current_task = None
+        queue_return_home(self.task, None, _return_action, '契灵')
         for field in ('paused', 'exclusive_owner', 'current_job'):
             with self.subTest(field=field), patch.object(self.executor, field, True):
-                queue_return_home(self.task, self.task)
+                queue_return_home(self.task, self.task, _return_action, '契灵')
         self.executor.exit_event.is_set.return_value = True
-        queue_return_home(self.task, self.task)
+        queue_return_home(self.task, self.task, _return_action, '契灵')
+        self.executor.submit.assert_not_called()
+
+    def test_new_owner_prevents_cleanup_submission(self):
+        from src.tasks.bondling_stop import _return_action
+        from src.tasks.stop_navigation import queue_return_home
+
+        self.task._enabled = False
+        new_owner = SimpleNamespace(enabled=True)
+        self.executor.exit_event.is_set.return_value = False
+        self.executor.current_task = new_owner
+        queue_return_home(self.task, self.task, _return_action, '契灵')
+        self.executor.submit.assert_not_called()
+        self.executor.current_task = None
+        self.executor.onetime_tasks.append(new_owner)
+        queue_return_home(self.task, self.task, _return_action, '契灵')
+        self.executor.submit.assert_not_called()
+        self.executor.onetime_tasks.clear()
+        self.executor._job_queue.append(object())
+        queue_return_home(self.task, self.task, _return_action, '契灵')
         self.executor.submit.assert_not_called()
 
     def run_job(self, action):
-        from src.tasks.bondling_stop import queue_return_home
+        from src.tasks.stop_navigation import queue_return_home
 
         self.task._enabled = False
         self.now = 0
         self.executor.exit_event.wait.side_effect = lambda delay: setattr(self, 'now', self.now + delay)
-        queue_return_home(self.task, self.task)
+        queue_return_home(self.task, self.task, action, '契灵')
         fn = self.executor.submit.call_args.args[0]
         self.executor.current_job = SimpleNamespace(cancel_requested=False)
-        with patch('src.tasks.bondling_stop.time.monotonic', side_effect=lambda: self.now), \
-                patch('src.tasks.bondling_stop._return_action', side_effect=action):
+        with patch('src.tasks.stop_navigation.time.monotonic', side_effect=lambda: self.now):
             return fn()
 
     def test_temporary_capture_loss_while_resting(self):

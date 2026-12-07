@@ -253,7 +253,8 @@ class BondlingBattleEntryFrames(VisionFrameTest):
         from src.tasks.BondlingTask import BondlingTask
 
         for frames, expected in ((('313', '313', '313', '76'), 0),
-                                 (('314', '314', '313', '314', '76'), 0),
+                                 (('314', '313', '314', '76'), 0),
+                                 (('314', '314', '313', '314', '76'), 1),
                                  (('314', '314', '314', '76'), 1)):
             with self.subTest(frames=frames):
                 task = self.task(BondlingTask)

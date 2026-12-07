@@ -6,7 +6,8 @@ from ok import TaskDisabledException
 
 from src.task_settings import show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
-from src.tasks.bondling_stop import queue_return_home
+from src.tasks.bondling_stop import _return_action
+from src.tasks.stop_navigation import queue_return_home
 
 class BondlingTask(BaseBattleTask):
     """契灵探查、式盘选择与结契挑战。"""
@@ -279,7 +280,7 @@ class BondlingTask(BaseBattleTask):
         try:
             return self._run_impl()
         except TaskDisabledException:
-            queue_return_home(self, owner)
+            queue_return_home(self, owner, _return_action, '契灵')
             raise
         finally:
             self.log_summary(t0, "契灵小结", notify=bool(self.config.get("Summary Notify", True)))

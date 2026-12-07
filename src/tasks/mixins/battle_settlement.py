@@ -4,6 +4,10 @@ import time
 
 
 class BattleSettlementMixin:
+    _SECRET_RANK_TIME_BOX = (0.627, 0.597, 0.77, 0.699)
+    _SECRET_RANK_TIME_RE = re.compile(r'本次通关时间[:：]?\d{1,2}[:：][0-5]\d')
+    _SECRET_RANK_TAP_RECT = (0.46, 0.955, 0.54, 0.99)
+
     def _dismiss_continue_screens(self, max_rounds=3, probe_time_out=0.0,
                                   after_sleep=0.5, what="奖励弹窗",
                                   tip=None, tip_box=None, click_rect=None, first_click_delay=0.0):
@@ -35,30 +39,56 @@ class BattleSettlementMixin:
             return False
         return True
 
-    def _battle_clear_time_visible(self):
-        return bool(self.ocr(match=re.compile('通关时间'), box=self.box_of_screen(0.04, 0.71, 0.30, 0.92)))
+    def _battle_clear_time_visible(self, frame=None):
+        return bool(self.ocr(match=re.compile('通关时间'), box=self.box_of_screen(0.04, 0.71, 0.30, 0.92), frame=frame))
+
+    def _secret_rank_visible(self, frame=None):
+        """右侧的「本次通关时间」和时间值共同确认竞速胜利排行。"""
+        hits = self.ocr(box=self.box_of_screen(*self._SECRET_RANK_TIME_BOX), frame=frame) or []
+        text = ''.join(''.join(hit.name.split()) for hit in hits)
+        return bool(self._SECRET_RANK_TIME_RE.fullmatch(text))
+
+    def _secret_settlement(self, frame):
+        if self._secret_rank_visible(frame):
+            return 'secret_rank', self._SECRET_RANK_TAP_RECT
+        # 失败横幅漏检时，用中间的提升指引和下方的养成入口确认失败页。
+        guide = self.ocr(match=re.compile('提升自己战斗力'), box=self.box_of_screen(0.34, 0.54, 0.68, 0.62),
+                         frame=frame)
+        if guide and self.ocr(match=re.compile('提升(?:式神|阴阳师)'), box=self.box_of_screen(0.21, 0.72, 0.62, 0.80),
+                              frame=frame):
+            return 'Battle_Failure', self.CONTINUE_TAP_RECT
+        return None
+
+    def secret_battle_entry_state(self):
+        state = self.battle_entry_state()
+        if state:
+            return state
+        return 'settled' if self._secret_settlement(self.frame) else None
 
     def battle_result_visible(self):
         return bool(self._settlement_page())
 
-    def _settlement_page(self, *, read_tip=False, read_time=False):
+    def _settlement_page(self, *, read_tip=False, read_time=False, read_secret_rank=False, frame=None):
         for name in ('Battle_Success', 'Battle_Failure'):
-            if hit := self.find_one(name, threshold=0.9, box=self.B(name)):
+            if hit := self.find_one(name, threshold=0.9, box=self.B(name), frame=frame):
                 return name, hit
-        if button := self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish')):
+        if button := self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish'), frame=frame):
             return 'reward', button
-        if read_time and self._battle_clear_time_visible():
+        if read_secret_rank and (page := self._secret_settlement(frame)):
+            return page
+        if read_time and self._battle_clear_time_visible(frame):
             return 'clear_time', self.CONTINUE_TAP_RECT
         if read_tip:
-            tip = self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX))
+            tip = self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX), frame=frame)
             if tip:
                 # 庭院也有同样的继续提示。至少两个式神等级才能确认是战斗经验页。
-                levels = self.ocr(match=re.compile(r'^LV\.?\s*\d+', re.I), box=self.box_of_screen(0.26, 0.45, 0.89, 0.54))
+                levels = self.ocr(match=re.compile(r'^LV\.?\s*\d+', re.I),
+                                  box=self.box_of_screen(0.26, 0.45, 0.89, 0.54), frame=frame)
                 if len(levels) >= 2:
                     return 'experience', tip[0]
         return None
 
-    def Find_finish(self, battle_time):
+    def Find_finish(self, battle_time, *, secret=False):
         """等待并关闭本场结算。1 为胜利，2 为失败，3 为超时或结算未关闭。"""
         if self._stamina_recent():
             self.log_warning('体力不足拦截：本轮挑战未生效，跳过结算等待')
@@ -69,15 +99,16 @@ class BattleSettlementMixin:
         def observe():
             nonlocal polls
             polls += 1
-            # 战斗中每轮查模板，隔轮才做 OCR。经验页和通关时间共用这个识别预算。
+            # 每轮查模板，经验提示、普通用时和秘闻排行分摊到不同帧。
             frame = self.frame
-            page = self._settlement_page(read_tip=polls % 4 == 1, read_time=polls % 4 == 3)
+            page = self._settlement_page(read_tip=polls % 4 == 1, read_time=polls % 4 == 3,
+                                         read_secret_rank=secret and polls % 4 == 2, frame=frame)
             return page if self.frame is frame else None
 
         page = self.wait_until(observe, time_out=battle_time, settle_time=0, post_action=lambda: self.sleep(0.2))
         if page:
             lost = page[0] == 'Battle_Failure'
-            if self._close_battle_settlement(page):
+            if self._close_battle_settlement(page, secret=secret):
                 self._bump('lose' if lost else 'win')
                 return 2 if lost else 1
             self.log_warning('结算页面未关闭')
@@ -88,7 +119,7 @@ class BattleSettlementMixin:
         self._bump('timeout_fight')
         return 3
 
-    def _close_battle_settlement(self, page):
+    def _close_battle_settlement(self, page, *, secret=False):
         """横幅、经验和通关时间后留出奖励动画窗口，奖励或失败页关闭后即可交还。"""
         previous = None
         attempts = 0
@@ -110,7 +141,7 @@ class BattleSettlementMixin:
                 if frame is None or frame is last_frame:
                     return None
                 last_frame = frame
-                found = self._settlement_page(read_tip=True, read_time=True)
+                found = self._settlement_page(read_tip=True, read_time=True, read_secret_rank=secret, frame=frame)
                 if self.frame is not frame:
                     return None
                 if found:

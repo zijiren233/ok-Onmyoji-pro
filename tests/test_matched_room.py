@@ -338,7 +338,7 @@ class MatchedRoomFramesTest(VisionFrameTest):
                 self.assertEqual(task.change_auto.call_count, 1)
                 self.assertEqual(task.click_green.call_count, int(next_page in ('234', '76')))
                 self.assertEqual(taps[0][2], 'Challenge_Featrue')
-                self.assertEqual([when for round_no, when, _ in taps if round_no == 2], [3] if next_page == '234' else [])
+                self.assertEqual([when for round_no, when, _ in taps if round_no == 2], [2] if next_page == '234' else [])
                 match.assert_not_called()
 
     def test_residual_victory_cannot_count_as_two_rounds(self):

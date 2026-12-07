@@ -3,12 +3,13 @@ import time
 
 from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.secret_realm import RACE_BACK_RECT, RACE_LAYER_STATUS_BOX
 
 
 class SecretTask(BaseBattleTask):
     COUNT_DRIVEN = False
     _LOCK_BOX = (0.86, 0.93, 0.91, 1.0)
-    _LAYER_STATUS_BOX = (0.32, 0.16, 0.44, 0.89)
+    _LAYER_STATUS_BOX = RACE_LAYER_STATUS_BOX
     _LAYER_STATUS_RE = re.compile(r'未通关|^\d{1,2}[:：]\d{2}$')
     README = """## 任务说明
 进入本周竞速副本，挑战层表中标记「未通关」的楼层，最多打十场。当前页只显示通关用时，或体力不足时，返回庭院。
@@ -165,7 +166,7 @@ class SecretTask(BaseBattleTask):
                     # 准备页死角（Back_Home 穿不透准备页）
                     self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
                     return self._layer_table_fail_exit()
-            state, _ = self.wait_battle_start(self._race_battle_state)
+            state, _ = self.wait_battle_start(self.secret_battle_entry_state)
             if not state:
                 if self._stamina_recent():
                     self._stamina_quit("秘闻竞速")
@@ -180,7 +181,7 @@ class SecretTask(BaseBattleTask):
             if state != 'settled':
                 self.apply_battle_controls(first_battle=self.count == 1)
 
-            res = self.secret_battle_find_finish()
+            res = self.Find_finish(self.BattleTime, secret=True)
             if res == 2:
                 self.log_warning("战斗失败！！")
                 return self._layer_table_fail_exit()
@@ -190,82 +191,11 @@ class SecretTask(BaseBattleTask):
             self.log_info(f"第 {self.count} 个挑战")
             self.count += 1
         self.sleep(1)
-        # 34e 实测左上蓝底返回箭头 x=0.018~0.071, y=0.025~0.102（中心 0.045, 0.063）；原 x=0 点偏到屏幕最左缘
-        self.click_rect_random((0.035, 0.053, 0.055, 0.073), after_sleep=1)
-        if self.Back_Home():
-            return True
-        else:
-            return False
-
-    def _race_battle_state(self):
-        if self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish')):
-            return 'settled'
-        return self.battle_entry_state()
+        self.click_rect_random(RACE_BACK_RECT, after_sleep=1)
+        return bool(self.Back_Home())
 
     def _layer_table_fail_exit(self):
-        """失败收尾：沿成功路径同款出口把现场带回主页——层表页左上
-        箭头退秘闻列表页 → Back_Home 点主页按钮——再返回 False。Back_Home 从层表页
-        全链 MISS（无 Home_Button、Back 横幅模板不命中蓝箭头），不先退出的话下轮
-        任务只能走重启恢复。退出本身失败不影响失败结论。"""
-        self.click_rect_random((0.035, 0.053, 0.055, 0.073), after_sleep=1)
+        """从层表返回秘闻列表，再回庭院。"""
+        self.click_rect_random(RACE_BACK_RECT, after_sleep=1)
         self.Back_Home()
         return False
-
-    def secret_battle_find_finish(self):
-        """
-                等待战斗结束并处理结算画面。
-
-                Returns:
-                    1  战斗成功
-                    2  战斗失败
-                    3  超时
-                """
-        result = 1
-        rounds = 0  # 失败结算 OCR 隔轮扫门控：单次 ~72ms 是轮询主成本（仿 Find_finish rounds%2 先例）
-
-        def check():
-            nonlocal result, rounds
-            rounds += 1
-            # 单帧合并扫描两路结算标志（模板毫秒级）：旧结构两段 wait_click_feature 串行各烧 1s，
-            # 战斗常态每轮固定 ~2.2s；改单帧扫描 + post_action 0.2s 轮询后常态每轮 ~0.25s，
-            # 结算响应从最坏 ~2.2s 缩到 ~0.3s（模板/阈值/点击目标/失败路径均不变）
-            if res := self.find_one('Battle_Finish', threshold=0.7,
-                                    box=self.B('Battle_Finish')):
-                self.click(res, after_sleep=0.5)
-                if res1 := self.find_one('Battle_Finish', threshold=0.7,
-                                         box=self.B('Battle_Finish')):
-                    self.click(res1)
-                    self.sleep(0.5)
-                    self.log_info("第一次没点到")
-                    return True
-                else:
-                    self.log_info("第一次点到")
-                    return True
-            if res := self.find_one('Battle_Success', threshold=0.9,
-                                    box=self.box_of_screen(0, 0, 0.49, 0.43)):
-                self.click(res, after_sleep=0.5)
-                self.log_info("已点击胜利横幅，等待结算按钮")
-                # 胜利横幅后仍需点击 Battle_Finish 结算按钮，继续轮询等待
-                return False
-            # 失败页停留数秒，隔轮扫最坏 +0.2s 识别延迟，仍远快于旧结构 ~2.2s 的轮间隔
-            if rounds % 2 and self.ocr(match=re.compile("提升|再次|阴阳师"),
-                                       box=self.box_of_screen(0.22, 0.53, 0.79, 0.8)):
-                result = 2
-                if res := self.find_one('Battle_Failure', threshold=0.9,
-                                        box=self.B('Battle_Failure')):
-                    self.click_rect_random(res)
-                    self.log_info("已点击战斗失败画面")
-                return True
-            return False
-
-        # 未命中时 post_action 间隔 0.2 秒轮询（与基类 Find_finish 同构）
-        if self.wait_until(check, time_out=self.BattleTime, settle_time=0, raise_if_not_found=False,
-                           post_action=lambda: self.sleep(0.2)):
-            return result
-
-        self.log_warning("战斗结束超时")
-        return 3
-
-
-
-

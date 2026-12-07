@@ -22,7 +22,7 @@ class EventVisionFrameTest(VisionFrameTest):
 
     def test_raid_waits_for_stable_drum_or_direct_entry(self):
         cases = [
-            (('313', '314', '314', '313', '314', '314', '314', '211'), 'battle', [6]),
+            (('313', '314', '314', '313', '314', '314', '314', '211'), 'battle', [2, 5]),
             (('127', '313', '211'), 'battle', []),
             (('129c', '129c'), 'not_started', []),
             (('129c', '313', '211'), 'battle', []),
@@ -114,7 +114,7 @@ class EventVisionFrameTest(VisionFrameTest):
         for number in ('194', '195'):
             self.assert_ocr(task, number, task.CONTINUE_TIP_RE.pattern, task.CONTINUE_TIP_BOX)
 
-    def test_secret_entry_lock_and_failure_settlement(self):
+    def test_secret_entry_and_layer_status(self):
         task = self.task(SecretTask)
         self.assert_template(task, '48', 'Exploration_Secret', BOX['bottom'])
         self.assert_ocr(task, '34', '秘闻|副本', (0, 0, 0.25, 0.12))
@@ -124,11 +124,46 @@ class EventVisionFrameTest(VisionFrameTest):
             self.assert_ocr(task, number, task._LAYER_STATUS_RE.pattern, task._LAYER_STATUS_BOX,
                             expected=number == '34e')
         self.assert_ocr(task, '34e', '未通关', task._LAYER_STATUS_BOX, expected=False)
-        self.set_frame('65')
-        task.wait_until = lambda condition, **_: bool(condition())
-        task.click_rect_random = Mock()
-        self.assertEqual(task.secret_battle_find_finish(), 2)
-        task.click_rect_random.assert_called_once()
+
+    def test_secret_settlements_return_to_layer_table(self):
+        for number, hide_banner, expected in (('315', False, 1), ('65', False, 2), ('65', True, 2)):
+            with self.subTest(frame=number, hide_banner=hide_banner):
+                task = self.task(SecretTask)
+                self.set_frame(number)
+                if hide_banner:
+                    frame = self.executor.frame.copy()
+                    box = task.B('Battle_Failure')
+                    frame[box.y:box.y + box.height, box.x:box.x + box.width] = 0
+                    self.executor.frame = frame
+                if hide_banner or number == '315':
+                    self.assertIsNone(task._settlement_page())
+                self.assertEqual(task.secret_battle_entry_state(), 'settled')
+                now = 0
+
+                def poll(condition, **_):
+                    nonlocal now
+                    for _ in range(6):
+                        now += 1
+                        self.executor.frame = self.executor.frame.copy()
+                        if result := condition():
+                            return result
+                    return None
+
+                def dismiss(target, **_):
+                    if hide_banner:
+                        self.assertEqual(target, task.CONTINUE_TAP_RECT)
+                    elif number == '315':
+                        self.assertEqual(target, task._SECRET_RANK_TAP_RECT)
+                    else:
+                        self.assertEqual(target.name, 'Battle_Failure')
+                    self.set_frame('319')
+
+                task.wait_until = poll
+                task.click_rect_random = Mock(side_effect=dismiss)
+                with patch('src.tasks.mixins.battle_settlement.time.monotonic', side_effect=lambda: now):
+                    self.assertEqual(task.Find_finish(task.BattleTime, secret=True), expected)
+                task.click_rect_random.assert_called_once()
+                self.assertIsNone(task.secret_battle_entry_state())
 
     def test_wanted_rows_pagination_and_challenge_button(self):
         task = self.task(WantedQuestsTask)

@@ -8,7 +8,7 @@ import numpy as np
 
 
 class _ReadyDrumCheck:
-    """对连续的新帧计数。准备鼓与出战按钮区域的像素均未改变时复用上次识别。"""
+    """在限定的新帧数和时间内，等到两次可点击的亮鼓。"""
 
     def __init__(self, task, rect):
         self.task = task
@@ -16,34 +16,58 @@ class _ReadyDrumCheck:
         self.previous = None
         self.button = None
         self.regions = ()
-        self.count = 0
+        self.frames = 0
+        self.started_at = None
+        self.first_button = None
 
     def _regions(self, frame):
         for rect in (self.rect or self.task.PREP_READY_BOX, self.task.PREP_PANEL_GO_BOX):
             box = self.task.box_of_screen(*rect)
             yield frame[box.y:box.y + box.height, box.x:box.x + box.width]
 
+    def _clear_window(self):
+        self.frames = 0
+        self.first_button = None
+
     def __call__(self):
         frame = self.task.frame
         if frame is not None and self.previous is frame:
             return None
-        self.previous = frame
-        regions = tuple(self._regions(frame)) if isinstance(frame, np.ndarray) else ()
-        if self.regions and regions and all(np.array_equal(a, b) for a, b in zip(regions, self.regions, strict=True)):
-            self.task._coop_gate()
-            if self.task.frame is not frame:
-                self.button = None
-        else:
-            self.button = self.task.ready_drum_button(self.rect) if frame is not None else None
-            self.regions = tuple(area.copy() for area in regions) if self.button else ()
-        if self.button is None:
+        if frame is None or getattr(self.previous, 'shape', None) != getattr(frame, 'shape', None):
+            self._clear_window()
+            self.button = None
             self.regions = ()
-            self.count = 0
+        self.previous = frame
+        if frame is None:
             return None
-        self.count += 1
-        if self.count == 3:
-            self.count = 0
-            return self.button
+        now = time.monotonic()
+        if self.frames and (self.frames >= self.task.READY_DRUM_CONFIRM_MAX_FRAMES
+                            or now - self.started_at > self.task.READY_DRUM_CONFIRM_SECONDS):
+            self._clear_window()
+        regions = tuple(self._regions(frame)) if isinstance(frame, np.ndarray) else ()
+        # 已排除同一张缓存帧。新采集帧的鼓面和预设按钮区域均未改变时可复用识别结果。
+        if self.regions and all(np.array_equal(a, b) for a, b in zip(regions, self.regions, strict=True)):
+            self.task._coop_gate()
+            missed = False
+        else:
+            self.button, missed = self.task._read_ready_drum(self.rect, previous_button=self.first_button)
+            self.regions = tuple(area.copy() for area in regions) if self.button is not None else ()
+
+        if self.task.frame is not frame:
+            self.regions = ()
+            self.button = None
+            self._clear_window()
+        elif self.button is not None:
+            if self.frames:
+                self._clear_window()
+                return self.button
+            self.first_button = self.button
+            self.started_at = now
+            self.frames = 1
+        elif missed and self.frames:
+            self.frames += 1
+        else:
+            self._clear_window()
         return None
 
 
@@ -54,35 +78,41 @@ class BattleEntryMixin:
     BATTLE_EXIT_PROMPT_BOX = (0.29, 0.33, 0.73, 0.54)
     BATTLE_EXIT_PROMPT_RE = re.compile(r'(?:退出|离开|结束)(?:当前|本[次场]|此次)?(?:战斗|挑战)')
     BATTLE_POLL_INTERVAL = 0.22
+    READY_DRUM_CONFIRM_MAX_FRAMES = 5
+    READY_DRUM_CONFIRM_SECONDS = 1.2
 
     def ready_drum_button(self, rect=None):
         """只返回当前帧中可点击的亮色「准备」鼓。锁阵过场的暗鼓也能读出同样的字。"""
+        button, _ = self._read_ready_drum(rect)
+        return button
+
+    def _read_ready_drum(self, rect=None, *, previous_button=None):
+        """返回当前帧的鼓按钮，或标记鼓面仍亮但 OCR 与模板均漏检的帧。"""
         frame = self.frame
         if frame is None:
-            return None
+            return None, False
         box = self.box_of_screen(*(rect or self.PREP_READY_BOX))
         area = frame[box.y:box.y + box.height, box.x:box.x + box.width]
         # 暗色过场中连一个浅金色像素都没有时，文字和模板均无需识别。
         if not self._light_drum_pixels(area).any():
-            return None
+            return None, False
         hits = self.ocr(box=box, frame=frame)
         button = next((hit for hit in hits if hit.name.strip() == '准备'), None)
         if button is None:
             if any('准备' in hit.name for hit in hits):  # 已准备、自动准备
-                return None
+                return None, False
             button = self.find_one('Ready_Drum', threshold=0.85, box=box, frame=frame) or self.find_one(
                 'Ready_Ocr', threshold=0.7, box=box, frame=frame)
-        if button is None:
-            return None
-        face = frame[button.y:button.y + button.height, button.x:button.x + button.width]
-        if face.size:
-            # 字样周围的鼓皮呈浅金色，暗鼓即使笔画清晰也没有这片亮色底。
-            # 队伍预设面板只盖住左半屏，右侧亮鼓仍完整可见。先等「出战」面板关闭。
-            if (self._light_drum_pixels(face).mean() >= 0.55
-                    and not self.ocr(match='出战', box=self.box_of_screen(*self.PREP_PANEL_GO_BOX), frame=frame)
-                    and self.frame is frame):
-                return button
-        return None
+        face_box = button or previous_button
+        if face_box is None:
+            return None, False
+        face = frame[face_box.y:face_box.y + face_box.height, face_box.x:face_box.x + face_box.width]
+        # 暗鼓也能读出「准备」。预设面板只盖住左屏，右侧亮鼓在「出战」关闭前也不能点。
+        if (not face.size or self._light_drum_pixels(face).mean() < 0.55
+                or self.ocr(match='出战', box=self.box_of_screen(*self.PREP_PANEL_GO_BOX), frame=frame)
+                or self.frame is not frame):
+            return None, False
+        return button, button is None
 
     @staticmethod
     def _light_drum_pixels(area):
@@ -90,7 +120,7 @@ class BattleEntryMixin:
         return (red >= 180) & (green >= 140) & (red >= green) & (green > blue)
 
     def new_ready_drum_check(self, rect=None):
-        """每个等待窗口独立计数，连续三张新帧均为亮鼓才返回当帧的按钮。"""
+        """每个等待窗口独立确认，普通漏检不投票且会计入五帧、1.2 秒窗口。"""
         return _ReadyDrumCheck(self, rect)
 
     def wait_battle_start(self, observe=None, *, timeout=8, rect=None, on_unknown=None, return_on_ready=False):

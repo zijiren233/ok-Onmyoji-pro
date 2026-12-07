@@ -1,6 +1,7 @@
 """准备鼓的亮度、连续新帧和补点时序。"""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from tests._support import requires_ok
@@ -20,8 +21,13 @@ class ReadyDrumSequenceTest(unittest.TestCase):
         task.sleep = Mock()
         task.log_info = Mock()
         task.log_warning = Mock()
-        task.ready_drum_button = lambda rect=None: '准备' if task.frame[0] == '亮' else None
-        task.battle_entry_state = lambda: task.frame[0] if task.frame and task.frame[0] in ('battle', 'settled') else None
+
+        def read_ready_drum(rect=None, *, previous_button=None):
+            state = task.frame[0]
+            return ('准备' if state == '亮' else None), (state == '漏检' and previous_button is not None)
+
+        task._read_ready_drum = read_ready_drum
+        task.battle_entry_state = lambda: task.frame[0] if task.frame in (['battle'], ['settled']) else None
         sequence = iter(frames)
 
         def wait(check, *, post_action, **_):
@@ -35,34 +41,67 @@ class ReadyDrumSequenceTest(unittest.TestCase):
         task.wait_until = wait
         return task
 
-    def test_only_three_distinct_consecutive_bright_frames_allow_a_click(self):
+    def test_two_bright_frames_within_the_confirmation_window_allow_a_click(self):
         bright = ['亮']
         for frames, expected in (
-                ([['暗'], ['暗'], ['暗']], False),
-                ([bright, bright, bright], False),
-                ([['亮'], ['亮'], ['暗'], ['亮'], ['亮']], False),
-                ([['亮'], ['亮'], None, ['亮'], ['亮']], False),
-                ([['亮'], ['亮'], ['战斗']], False),
-                ([['暗'], ['亮'], ['亮'], ['亮']], True)):
+                ([['暗'], ['暗']], False),
+                ([bright, bright], False),
+                ([['亮'], ['亮']], True),
+                ([['亮'], ['暗'], ['亮']], False),
+                ([['亮'], ['暗'], ['暗'], ['亮']], False),
+                ([['亮'], ['暗'], ['亮'], ['亮']], True),
+                ([['亮'], ['亮'], ['暗'], ['亮']], True),
+                ([['亮'], ['漏检'], ['亮']], True),
+                ([['亮'], ['漏检'], ['漏检'], ['亮']], True),
+                ([['亮'], ['预设'], ['亮']], False),
+                ([['亮'], None, ['亮']], False),
+                ([['亮'], ['战斗']], False)):
             with self.subTest(frames=frames):
                 task = self.task(frames)
                 self.assertEqual(task.wait_battle_start(), (None, expected))
                 self.assertEqual(task.click_box.call_count, int(expected))
 
-    def test_each_click_needs_its_own_three_confirmations(self):
-        frames = [['亮'] for _ in range(6)] + [['battle']]
+    def test_each_click_needs_its_own_two_confirmations(self):
+        frames = [['亮'] for _ in range(4)] + [['battle']]
         task = self.task(frames)
         self.assertEqual(task.wait_battle_start(), ('battle', True))
         self.assertEqual(task.click_box.call_count, 2)
-        self.assertEqual([c.args[0] for c in task.sleep.call_args_list], [0.22, 0.22, 0.5] * 2)
+        self.assertEqual([c.args[0] for c in task.sleep.call_args_list], [0.22, 0.5] * 2)
+
+    def test_confirmation_expires_after_elapsed_time(self):
+        from src.tasks.mixins import battle_entry
+
+        for elapsed, expected in ((1.2, True), (1.201, False)):
+            with self.subTest(elapsed=elapsed):
+                task = self.task([['亮'], ['亮']])
+                with patch.object(battle_entry.time, 'monotonic', side_effect=(0.0, elapsed)):
+                    self.assertEqual(task.wait_battle_start(), (None, expected))
+                self.assertEqual(task.click_box.call_count, int(expected))
+
+    def test_expired_vote_cannot_complete_a_fresh_confirmation(self):
+        from src.tasks.mixins import battle_entry
+
+        task = self.task([['亮'], ['亮'], ['亮']])
+        with patch.object(battle_entry.time, 'monotonic', side_effect=(0.0, 1.3, 1.4)):
+            self.assertEqual(task.wait_battle_start(), (None, True))
+        task.click_box.assert_called_once_with('准备', after_sleep=0)
+
+    def test_fifth_frame_can_confirm_and_sixth_frame_starts_a_new_window(self):
+        for misses, click_frame in ((3, 5), (4, 7)):
+            with self.subTest(misses=misses):
+                frames = [['亮'], *(['漏检'] for _ in range(misses)), ['亮'], ['亮']]
+                task = self.task(frames)
+                task.click_box.side_effect = lambda *_, **__: self.assertIs(task.frame, frames[click_frame - 1])
+                self.assertEqual(task.wait_battle_start(), (None, True))
+                task.click_box.assert_called_once_with('准备', after_sleep=0)
 
     def test_terminal_frame_skips_drum_and_unknown_page_checks(self):
         for terminal in ('battle', 'settled'):
-            task = self.task([['亮'], ['亮'], [terminal]])
-            task.ready_drum_button = Mock(wraps=task.ready_drum_button)
+            task = self.task([['亮'], [terminal]])
+            task._read_ready_drum = Mock(wraps=task._read_ready_drum)
             other = Mock(side_effect=AssertionError('已识别当前页面'))
             self.assertEqual(task.wait_battle_start(on_unknown=other), (terminal, False))
-            self.assertEqual(task.ready_drum_button.call_count, 2)
+            self.assertEqual(task._read_ready_drum.call_count, 1)
             task.click_box.assert_not_called()
 
     def test_unknown_pages_before_and_after_click(self):
@@ -84,21 +123,82 @@ class ReadyDrumSequenceTest(unittest.TestCase):
 
 
 class ReadyDrumFrameTest(VisionFrameTest):
+    def test_a_missed_or_misread_drum_keeps_the_first_bright_frame(self):
+        from src.tasks.BaseBattleTask import BaseBattleTask
+
+        task = self.task(BaseBattleTask)
+        for hits in ([], [SimpleNamespace(name='准各')]):
+            with self.subTest(hits=hits):
+                self.set_frame('316')
+                check = task.new_ready_drum_check()
+                self.assertFalse(check())
+                self.executor.frame = self.executor.frame.copy()
+                ready_box = task.box_of_screen(*task.PREP_READY_BOX)
+                self.executor.frame[ready_box.y, ready_box.x] ^= 1
+                with patch.object(task, 'ocr', side_effect=lambda **kw: [] if kw.get('match') else hits), \
+                        patch.object(task, 'find_one', return_value=None):
+                    self.assertFalse(check())
+                self.assertIsNone(check.button)
+                self.set_frame('317')
+                self.assertTrue(check())
+
+    def test_dark_frame_clears_a_pending_vote(self):
+        from src.tasks.BaseBattleTask import BaseBattleTask
+
+        task = self.task(BaseBattleTask)
+        check = task.new_ready_drum_check()
+        self.set_frame('316')
+        self.assertFalse(check())
+        self.set_frame('313')
+        self.assertFalse(check())
+        self.set_frame('317')
+        self.assertFalse(check())
+
+    def test_preset_panel_clears_a_pending_vote(self):
+        from src.tasks.BaseBattleTask import BaseBattleTask
+
+        task = self.task(BaseBattleTask)
+        check = task.new_ready_drum_check()
+        self.set_frame('316')
+        self.assertFalse(check())
+        self.set_frame('220')
+        self.assertFalse(check())
+        self.set_frame('317')
+        self.assertFalse(check())
+
     def test_unchanged_drum_regions_in_new_captures_reuse_recognition(self):
         from src.tasks.BaseBattleTask import BaseBattleTask
 
         task = self.task(BaseBattleTask)
         self.set_frame('314')
         check = task.new_ready_drum_check()
-        with patch.object(task, 'ready_drum_button', wraps=task.ready_drum_button) as read:
-            for i in range(3):
+        with patch.object(task, '_read_ready_drum', wraps=task._read_ready_drum) as read:
+            for i in range(2):
                 self.executor.frame = self.executor.frame.copy()
                 self.executor.frame[10, 10] ^= 255
-                self.assertEqual(bool(check()), i == 2)
+                self.assertEqual(bool(check()), i == 1)
             self.assertEqual(read.call_count, 1)
             self.set_frame('220')
             self.assertFalse(check())
             self.assertEqual(read.call_count, 2)
+
+    def test_coop_gate_frame_change_discards_the_pending_vote(self):
+        from src.tasks.BaseBattleTask import BaseBattleTask
+
+        task = self.task(BaseBattleTask)
+        self.set_frame('314')
+        check = task.new_ready_drum_check()
+        self.assertFalse(check())
+        self.executor.frame = self.executor.frame.copy()
+        task._coop_gate = lambda: self.set_frame('313')
+        self.assertFalse(check())
+
+        task._coop_gate = lambda: None
+        self.set_frame('314')
+        self.assertFalse(check())
+        self.set_frame('314')
+        self.executor.frame = self.executor.frame.copy()
+        self.assertTrue(check())
 
     def test_battle_controls_in_game_and_menu_frames(self):
         from src.tasks.BaseBattleTask import BaseBattleTask
@@ -134,7 +234,8 @@ class ReadyDrumFrameTest(VisionFrameTest):
         from src.tasks.BaseBattleTask import BaseBattleTask
 
         task = self.task(BaseBattleTask)
-        for number, expected in (('313', False), ('314', True), ('219', True), ('75', True),
+        for number, expected in (('313', False), ('314', True), ('316', True), ('317', True),
+                                 ('219', True), ('75', True),
                                  ('202', True), ('234', True), ('76', False), ('211', False),
                                  ('33', False), ('274', False)):
             with self.subTest(number=number):
@@ -149,7 +250,7 @@ class ReadyDrumFrameTest(VisionFrameTest):
         from src.tasks.BaseBattleTask import BaseBattleTask
 
         task = self.task(BaseBattleTask)
-        for number in ('313', '314'):
+        for number in ('313', '314', '316', '317'):
             self.set_frame(number)
             source = self.executor.frame
             for width, height in ((1280, 720), (1600, 900), (1920, 1080), (2560, 1440)):
@@ -157,7 +258,7 @@ class ReadyDrumFrameTest(VisionFrameTest):
                     self.executor.frame = cv2.resize(source, (width, height))
                     self.executor.method = SimpleNamespace(width=width, height=height)
                     self.assertTrue(task.ocr(match='准备', box=task.box_of_screen(*task.PREP_READY_BOX)))
-                    self.assertEqual(bool(task.ready_drum_button()), number == '314')
+                    self.assertEqual(bool(task.ready_drum_button()), number != '313')
 
     def test_already_ready_text_does_not_fall_back_to_a_partial_template(self):
         from types import SimpleNamespace
@@ -173,9 +274,9 @@ class ReadyDrumFrameTest(VisionFrameTest):
 
         task = self.task(BaseBattleTask)
         check = task.new_ready_drum_check()
-        for number, expected in (('314', False), ('219', False), ('220', False), ('256', False),
+        for number, expected in (('314', False), ('219', True), ('220', False), ('256', False),
                                  ('257', False), ('258', False), ('34d', False),
-                                 ('314', False), ('219', False), ('34c', True)):
+                                 ('314', False), ('219', True), ('34c', False)):
             with self.subTest(number=number):
                 self.set_frame(number)
                 self.assertEqual(bool(check()), expected)

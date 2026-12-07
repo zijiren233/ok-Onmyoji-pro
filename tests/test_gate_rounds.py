@@ -37,11 +37,11 @@ class GateReadyLoopTest(unittest.TestCase):
         task.infos = []
         task.log_info = lambda msg, **kw: task.infos.append(msg)
         task.change_auto = lambda: task.order.append('auto')
-        task.ready_drum_button = lambda rect: next(iter(task.ocr(match='准备', box=rect)), None)
+        task._read_ready_drum = lambda rect, **_: (next(iter(task.ocr(match='准备', box=rect)), None), False)
         return task
 
-    def _wait_three_drum_frames(self, task, condition):
-        for _ in range(3):
+    def _wait_drum_confirmations(self, task, condition):
+        for _ in range(2):
             task.frame = FakeFrame()
             self.assertIsNone(condition())
         task.frame = FakeFrame()
@@ -54,7 +54,7 @@ class GateReadyLoopTest(unittest.TestCase):
 
         def wait_until(condition, **_):
             if task.texts == [DRUM]:
-                return self._wait_three_drum_frames(task, condition)
+                return self._wait_drum_confirmations(task, condition)
             if task.texts == [(0.455, 0.04, '第1轮')]:
                 for current in frames:
                     task.texts = [(0.455, 0.04, current)]
@@ -137,7 +137,7 @@ class GateReadyLoopTest(unittest.TestCase):
                         task.texts = [TITLE]
                 def wait_until(condition, **_):
                     if task.texts == [DRUM]:
-                        return self._wait_three_drum_frames(task, condition)
+                        return self._wait_drum_confirmations(task, condition)
                     self.assertIsNone(condition())
                     self.assertIsNone(condition())
                     task.texts = [SETTLE]
@@ -159,7 +159,7 @@ class GateReadyLoopTest(unittest.TestCase):
                     self.assertIsNone(condition())
                     task.texts = first_page.copy()
                     if DRUM in first_page:
-                        return self._wait_three_drum_frames(task, condition)
+                        return self._wait_drum_confirmations(task, condition)
                     return condition()
 
                 task.wait_until = wait_until
@@ -177,7 +177,7 @@ class GateReadyLoopTest(unittest.TestCase):
 
     def test_drum_followed_by_settlement_skips_auto(self):
         task = self._task([DRUM])
-        task.wait_until = lambda condition, **_: self._wait_three_drum_frames(task, condition)
+        task.wait_until = lambda condition, **_: self._wait_drum_confirmations(task, condition)
         task.on_click = lambda kind, key: setattr(task, 'texts', [SETTLE] if key == '准备' else [TITLE])
         self.assertTrue(task._ready_loop(36))
         self.assertEqual(task.clicks, [('box', '准备'), ('rel', CONTINUE_CENTER)])
