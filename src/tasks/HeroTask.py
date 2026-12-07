@@ -1,6 +1,6 @@
 import re
 
-from src.task_settings import configure_preset_settings
+from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
 
 
@@ -82,6 +82,13 @@ class HeroTask(BuffBattleTask):
             },
         })
         configure_preset_settings(self.config_type)
+        # 显示顺序：选哪个英杰 → 场数/时限 → 战斗/加成参数 → 拟人留证 → 换队预设
+        order_settings(self.default_config,
+                       "Hero",
+                       "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
+                       "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
+                       "Buff Enable",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
         self.israikou = True
 
     # 小结名走 SUMMARY_TITLE（run() 统一由 BuffBattleTask 提供）

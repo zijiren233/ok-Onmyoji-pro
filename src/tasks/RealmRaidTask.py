@@ -6,7 +6,7 @@ from datetime import datetime
 
 import numpy as np
 
-from src.task_settings import configure_preset_settings, show_when
+from src.task_settings import configure_preset_settings, order_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 # 寮突破限次时段（左闭右开，单位：小时）：5:00~21:00 按剩余次数限制，21:00~次日 5:00 不限次数
@@ -143,18 +143,24 @@ class RealmRaidTask(BaseBattleTask):
                          "留空跳过换队，按当前阵容战斗）",
         })
         self.config_type.update({
-            "RealmRaid": {"sub_configs": {True: ["Raid Level", "Ryou First"]}},
+            "RealmRaid": {"sub_configs": {True: ["Tickets", "Raid Level", "Ryou First"]}},
             "RyouToppa": {"sub_configs": {True: ["Ryou First"]}},
             "Raid Level": {"min": 0, "max": 60},
             "Tickets": {"min": 0, "max": 30},
         })
         configure_preset_settings(self.config_type)
-        show_when(self.config_type, "Tickets", "RealmRaid", condition=lambda cfg: cfg.get("RealmRaid"))
         for key in self.RAID_COMBAT_SETTINGS:
             show_when(self.config_type, key, "RealmRaid", "RyouToppa",
                       condition=lambda cfg: cfg.get("RealmRaid") or cfg.get("RyouToppa"))
         # 突破由票数与每日次数上限驱动，次数/时限不适用
         self._drop_config_keys("AttackNumber", "Time Limit")
+        # 显示顺序：两个开关在最上（票门槛/等级目标/寮优先缩进在「个人突破」下），
+        # 其后才是战斗参数、拟人留证与换队预设（顺序详见 order_settings）
+        order_settings(self.default_config,
+                       "RealmRaid", "Tickets", "Raid Level", "Ryou First", "RyouToppa",
+                       "BattleTime", "Green Enable",
+                       "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
         # 突破页会遇到协助悬赏邀请弹窗：处理方式走全局配置（src/config.py「协作邀请」组）
 
     def run(self):

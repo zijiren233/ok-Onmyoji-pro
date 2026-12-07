@@ -1,7 +1,7 @@
 import re
 import time
 
-from src.task_settings import configure_preset_settings
+from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.battle_readings import ConsecutiveThreshold, read_battle_score
 
@@ -82,6 +82,11 @@ class HuntTask(BaseBattleTask):
         # 狩猎战一场打完即收工，次数与时限都不适用；多人玩法永不触发伪装人类
         self._drop_config_keys("AttackNumber", "Time Limit",
                                "Humanize Enable", "Humanize Min", "Humanize Max")
+        # 显示顺序：成绩模式（目标分缩进其下）→ 战斗参数 → 留证 → 换队预设
+        order_settings(self.default_config,
+                       "Score Mode", "Hunt Target Score",
+                       "BattleTime", "Green Enable", "Evidence Shots",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
         # 绿标固定点表：仅作量测记录/矩形中心参考保留，点击一律走下方 green_rects
         self.green = {
             1: (0.04, 0.59),

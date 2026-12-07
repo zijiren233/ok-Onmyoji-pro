@@ -2,6 +2,7 @@ import random
 import re
 import time
 
+from src.task_settings import order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 
@@ -61,6 +62,12 @@ class UberBossTask(BaseBattleTask):
         })
         # 超鬼王由票数存量与星级驱动：次数、时限、绿标都不适用；面板换队未接入，队伍名/分组名先不上界面
         self._drop_config_keys("AttackNumber", "Time Limit", "Team Name", "Group Name", "Green Enable")
+        # 显示顺序：星级上限 → 各星持票数 → 战斗参数 → 拟人留证
+        order_settings(self.default_config,
+                       "Level", "Ap Tickets",
+                       "BattleTime",
+                       "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
+                       "翻页上限", "Preset Enable")
         self.ap = 0
         self.one = 0
         self.two = 0

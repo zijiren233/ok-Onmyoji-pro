@@ -1,4 +1,5 @@
 """从组队大厅匹配年兽队伍并完成挑战。"""
+from src.task_settings import order_settings
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 from src.tasks.mixins.matched_room import MatchedRoomBattleMixin
 from src.tasks.mixins.team_hub import TeamHubNavigator
@@ -53,6 +54,11 @@ class NianBeastTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, B
         self.config_type.update({
             "Match Wait": {"min": 30, "max": 600},
         })
+        # 显示顺序：匹配等待/场数/时限 → 战斗/加成参数 → 留证 → 预设御魂
+        order_settings(self.default_config,
+                       "Match Wait", "AttackNumber", "Time Limit",
+                       "BattleTime", "Green Enable", "Evidence Shots", "Buff Enable",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     # ---------- 任务入口 ----------
 

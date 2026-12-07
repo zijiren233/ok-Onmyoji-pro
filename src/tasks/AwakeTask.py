@@ -1,5 +1,6 @@
 import re
 
+from src.task_settings import order_settings, show_when
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 from src.tasks.mixins.team_hub import TeamHubNavigator
 
@@ -112,14 +113,25 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                 "options": ["拾层", "壹层"],
             },
         })
-        for role in ("队长", "单人"):
-            self.config_type["UserStatus"]["sub_configs"][role].extend(["Awake", "Awake Zones"])
+        # 属性/层数是「打什么」的核心选择：独立成行置顶，不再缩进在身份选项下；
+        # 队员跟随房主的塔，不选层（仅队长/单人可见）
+        for key in ("Awake", "Awake Zones"):
+            show_when(self.config_type, key, "UserStatus",
+                      condition=lambda cfg: cfg.get("UserStatus") != "队员")
         # 觉醒大厅无匹配按钮（实测底行只有 刷新/创建队伍），基类共享描述里的
         # 「自动匹配」注记在本任务界面上不适用，覆写为本任务口径
         self.config_description.update({
             "UserStatus": "身份：队长=大厅建队邀请好友；队员=进探索等待队长邀请；单人=独自挑战"
                           "（觉醒大厅无匹配入口，无「自动匹配」选项）",
         })
+        # 显示顺序：属性/层数 → 场数/时限 → 战斗/加成参数 → 身份邀请（拟人缩进在「单人」下）→ 换队预设
+        order_settings(self.default_config,
+                       "Awake", "Awake Zones",
+                       "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
+                       "Evidence Shots", "Buff Enable",
+                       "UserStatus", "Friend 1", "Friend 2", "FindMode",
+                       "Humanize Enable", "Humanize Min", "Humanize Max",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     def awake_page(self):
         # buff 主页化：任务开头在庭院开加成（此时未进探索，HomeBuffMixin 自适应走

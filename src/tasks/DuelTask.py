@@ -1,7 +1,7 @@
 import re
 import time
 
-from src.task_settings import configure_preset_settings
+from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 DUEL_RANKS = ["一段", "二段", "三段", "四段", "五段", "六段", "七段", "八段", "九段", "名仕"]
@@ -63,6 +63,12 @@ class DuelTask(BaseBattleTask):
             },
         })
         configure_preset_settings(self.config_type)
+        # 显示顺序：目标段位（一段时挑战次数缩进其下）→ 时限/战斗参数 → 拟人留证 → 预设御魂
+        order_settings(self.default_config,
+                       "Duel", "AttackNumber",
+                       "Time Limit", "BattleTime", "Green Enable",
+                       "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
         self.config_description.update({
             "Duel": "目标段位：选「一段」时按挑战次数挂机，其它段位会一直打到该段位后收尾",
             "AttackNumber": "「斗技」选「一段」时生效：按挑战次数挂机，打满该次数即收尾，适合每周刷斗技积分换蓝票的玩家",

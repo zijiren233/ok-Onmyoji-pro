@@ -2,6 +2,7 @@
 import datetime
 import re
 
+from src.task_settings import order_settings
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 from src.tasks.mixins.matched_room import MatchedRoomBattleMixin
 from src.tasks.mixins.team_hub import TeamHubNavigator
@@ -70,6 +71,13 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
             "Team Name": "式神录中的预设队伍名称。留空时沿用当前御魂。",
             "Group Name": "在此分组查找预设队伍。留空时使用当前分组。",
         })
+        # 显示顺序：场数/时限 → 战斗/加成参数 → 大厅轮换 → 身份与邀请 → 预设御魂
+        order_settings(self.default_config,
+                       "AttackNumber", "Time Limit",
+                       "BattleTime", "Green Enable", "Evidence Shots", "Buff Enable",
+                       "Auto Rotation",
+                       "UserStatus", "Friend 1", "Friend 2", "FindMode",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     # ---------- 任务入口 ----------
 

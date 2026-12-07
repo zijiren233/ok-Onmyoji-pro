@@ -1,7 +1,7 @@
 import re
 import time
 
-from src.task_settings import configure_preset_settings
+from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.battle_readings import ConsecutiveThreshold
 
@@ -104,6 +104,11 @@ class GateTask(BaseBattleTask):
         # 每日一次连战，次数与时限记账都不适用；多人玩法永不触发伪装人类
         self._drop_config_keys("AttackNumber", "Time Limit",
                                "Humanize Enable", "Humanize Min", "Humanize Max")
+        # 显示顺序：从进度开打/目标轮数 → 战斗参数 → 留证 → 换队预设
+        order_settings(self.default_config,
+                       "Start From Progress", "Target Round",
+                       "BattleTime", "Green Enable", "Evidence Shots",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     def run(self):
         self._humanize_reset()

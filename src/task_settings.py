@@ -8,6 +8,20 @@ def show_when(config_type, key, *watched_keys, condition):
     config_type[key] = {**config_type.get(key, {}), "show_when": (watched_keys, condition)}
 
 
+def order_settings(default_config, *keys):
+    """按人类阅读顺序重排任务设置项（任务 __init__ 末尾调用）。
+
+    基类链先插入通用键、任务体后插自己的键，任务专属参数因此总是排在通用参数之后；
+    本助手把 keys 中的键按给定顺序整体前移（核心选择在最上，开关跟着它的条件项），
+    未列出的键保持原相对顺序排在后面。keys 里不存在的键直接跳过：同一基类的排序
+    会在不同子类实例上执行，子类可能已按自身语义裁掉部分通用键（如次数/时限）。
+    注意：只影响显示顺序，配置值与校验不受影响（框架加载时按 default 顺序重建字典）。"""
+    tail = [key for key in default_config if key not in set(keys)]
+    reordered = {key: default_config[key] for key in (*keys, *tail) if key in default_config}
+    default_config.clear()
+    default_config.update(reordered)
+
+
 def configure_preset_settings(config_type):
     """通用预设：开启后填写队名，指定队伍后可按分组和翻页上限搜索。"""
     config_type["Preset Enable"] = {"sub_configs": {True: ["Team Name", "Group Name", "翻页上限"]}}

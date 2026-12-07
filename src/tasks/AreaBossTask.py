@@ -1,7 +1,7 @@
 import re
 import time
 
-from src.task_settings import configure_preset_settings
+from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 
 
@@ -74,6 +74,12 @@ class AreaBossTask(BaseBattleTask):
             },
         })
         configure_preset_settings(self.config_type)
+        # 显示顺序：打哪类鬼王 → 场数/时限 → 战斗/拟人参数 → 换队预设
+        order_settings(self.default_config,
+                       "Area Boss",
+                       "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
+                       "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     def run(self):
         self._humanize_reset()

@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from ok import TaskDisabledException
 
-from src.task_settings import show_when
+from src.task_settings import order_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.bondling_stop import _return_action
 from src.tasks.stop_navigation import queue_return_home
@@ -231,9 +231,12 @@ class BondlingTask(BaseBattleTask):
             "Bondling Mode": {
                 "type": "drop_down",
                 "options": ["只刷探查", "低级盘子", "中级盘子", "高级盘子"],
+                # 换队开关仅盘子捕捉模式可用，留在子项里跟随模式显隐；
+                # 放在子项末尾，让「队伍名/分组名」子行紧跟其后成组
                 "sub_configs": {
-                    mode: ["Summon Mode", "Minimal Mode", "Priority Bond", "Spell Link", "Preset Enable", buy]
+                    mode: ["Summon Mode", "Minimal Mode", "Priority Bond", "Spell Link", buy]
                           + (["Continuous Catch"] if mode != "高级盘子" else [])
+                          + ["Preset Enable"]
                     for mode, buy in self.BUY_PLATE_KEY.items()
                 },
             },
@@ -273,6 +276,18 @@ class BondlingTask(BaseBattleTask):
                       condition=lambda config, key=team: bool(str(config.get(key) or "").strip()))
         show_when(self.config_type, "翻页上限", "Bondling Mode", "Summon Mode", "Preset Enable", "Team Name",
                   "Explore Preset Enable", "Explore Team Name", condition=can_search_preset)
+        # 显示顺序：打哪个契灵 → 战斗/拟人参数 → 模式细节块 → 两段换队 → 共享翻页上限 → 小结推送
+        order_settings(self.default_config,
+                       "Bondling Class",
+                       "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
+                       "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
+                       "Bondling Mode", "Summon Mode", "Buy Summon Stone",
+                       "Minimal Mode", "Priority Bond", "Spell Link",
+                       "Buy Low Plate", "Continuous Catch", "Buy Mid Plate", "Buy High Plate",
+                       "Preset Enable", "Team Name", "Group Name",
+                       "Explore Preset Enable", "Explore Team Name", "Explore Group Name",
+                       "翻页上限",
+                       "Summary Notify")
 
     # ---------- 编排 ----------
 

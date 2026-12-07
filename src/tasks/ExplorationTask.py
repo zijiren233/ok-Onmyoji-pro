@@ -2,6 +2,7 @@ import re
 import random
 import time
 
+from src.task_settings import order_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
 from src.tasks.mixins.invite import FriendInviterMixin
 
@@ -76,6 +77,12 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         self._configure_team_roles(["队长", "队员", "单人"])
         if "Preset Enable" not in self.default_config:
             self.config_type["翻页上限"]["hidden"] = True
+        # 显示顺序：场数/时限 → 战斗/加成参数 → 大厅轮换 → 身份邀请（拟人缩进在「单人」下）
+        order_settings(self.default_config,
+                       "AttackNumber", "Time Limit", "BattleTime", "Green Enable", "翻页上限",
+                       "Evidence Shots", "Buff Enable", "Auto Rotation",
+                       "UserStatus", "Friend 1", "FindMode",
+                       "Humanize Enable", "Humanize Min", "Humanize Max")
         # 探索队伍由游戏内「自动轮换」管理，点怪进战也没有准备界面，「预设换队」不成立（不声明相关配置）
         # 探索图里会遇到协助悬赏邀请弹窗：处理方式走全局配置（src/config.py「协作邀请」组）
 

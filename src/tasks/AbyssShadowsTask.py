@@ -3,7 +3,7 @@ import time
 
 from ok import TaskDisabledException
 
-from src.task_settings import configure_preset_settings, show_when
+from src.task_settings import configure_preset_settings, order_settings, show_when
 from src.tasks import abyss_guide, abyss_order
 from src.tasks.abyss_ledger import AbyssLedger
 from src.tasks.abyss_vision import bar_max_hp, hp_fill_ratio, region_label_selected, report_card_hp, seal_binary
@@ -210,9 +210,6 @@ class AbyssShadowsTask(BaseBattleTask):
     LOW_HP_TACTICS = ['延后补打', '摸一下']  # 首项是旧配置值，界面显示「补打」。
     TARGET_OPTIONS = ('按卡位', '区内优先高血量', '跨区优先高血量')
     DEFAULT_CROSS_REGION_HP = 80
-    CONFIG_ORDER = ("Open Enable", "Difficulty", "Score Mode", "Refight Cap", "Low HP Skip", "Low HP Tactic",
-                    "Challenge Order", "Region Order",
-                    "Target Selection", "After Round", "Preset Enable")
     ASSEMBLY_WAIT = 240                             # 集结期兜底上限（官方 3 分钟 + 余量）
     STALL_GIVEUP = 3                                # 同一只怪连续未读到正分的场数上限
     # 活动结束时正在进行的挑战也会结算，只需预留进场和首轮出手时间。
@@ -337,10 +334,17 @@ class AbyssShadowsTask(BaseBattleTask):
             "单场等待时间（秒）。任务另留 30 秒处理结算。")
         self._drop_config_keys("AttackNumber", "Time Limit",
                                "Humanize Enable", "Humanize Min", "Humanize Max")
-        rank = {key: i for i, key in enumerate(self.CONFIG_ORDER)}
-        ordered = sorted(self.default_config.items(), key=lambda kv: rank.get(kv[0], len(rank)))
-        self.default_config.clear()
-        self.default_config.update(ordered)
+        # 显示顺序（收口到 order_settings，替代旧的 CONFIG_ORDER 尾部拼接排序）：
+        # 开关与成绩模式 → 模式细节参数 → 换队预设 → 战斗等待参数（少调，沉底）
+        order_settings(self.default_config,
+                       "Open Enable", "Difficulty", "Score Mode",
+                       "Elite Tier", "General Tier", "Boss Tier", "Tier Difficulty",
+                       "Elite Score", "General Score", "Boss Score",
+                       "Refight Cap", "Low HP Skip", "Low HP Tactic",
+                       "Challenge Order", "Region Order",
+                       "Target Selection", "Cross Region HP", "After Round", "Help Low HP First",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限",
+                       "BattleTime", "Green Enable", "Evidence Shots")
 
     # ---- 成绩目标解析 ----
     @classmethod

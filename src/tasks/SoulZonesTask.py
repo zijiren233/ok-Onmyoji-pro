@@ -1,6 +1,6 @@
 import re
 
-from src.task_settings import show_when
+from src.task_settings import order_settings, show_when
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 from src.tasks.mixins.team_hub import TeamHubNavigator
 
@@ -86,9 +86,12 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
                 "sub_configs": {zone: [key] for zone, key in self.ZONE_TEAMS.items()},
             },
         })
+        # 副本层数是「打什么」的核心选择：独立成行，不再缩进在身份选项下；
+        # 队员跟随房主进所选层，不选层（仅队长/自动匹配/单人可见）；单人专用队伍行
+        # 仍同时受「单人」与所选层双门控
+        show_when(self.config_type, "Soul Zones", "UserStatus",
+                  condition=lambda cfg: cfg.get("UserStatus") != "队员")
         roles = self.config_type["UserStatus"]["sub_configs"]
-        for role in ("队长", "自动匹配", "单人"):
-            roles.setdefault(role, []).append("Soul Zones")
         roles["单人"].extend(self.ZONE_TEAMS.values())
         self.config_type["Preset Enable"]["sub_configs"][True].extend(self.ZONE_TEAMS.values())
 
@@ -100,6 +103,15 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
         for key in ("Group Name", "翻页上限"):
             show_when(self.config_type, key, "Team Name", *zone_settings,
                       condition=lambda config: uses_zone_team(config) or bool(str(config.get("Team Name") or "").strip()))
+        # 显示顺序：场数/时限 → 战斗/加成参数 → 层数（专用队伍行缩进其下）→ 身份邀请
+        # （拟人缩进在「单人」下）→ 换队预设（含非单人模式的各层专用队伍行）
+        order_settings(self.default_config,
+                       "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
+                       "Evidence Shots", "Buff Enable",
+                       "Soul Zones", "Moans Team", "Judgement Team", "Nothingness Team",
+                       "UserStatus", "Friend 1", "Friend 2", "FindMode",
+                       "Humanize Enable", "Humanize Min", "Humanize Max",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     # ---------- 差异钩子 ----------
 

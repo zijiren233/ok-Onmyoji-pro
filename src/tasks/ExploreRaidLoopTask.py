@@ -1,7 +1,7 @@
 import re
 import time
 
-from src.task_settings import configure_active_hours
+from src.task_settings import configure_active_hours, order_settings
 from src.tasks.ExplorationTask import ExplorationTask
 from src.tasks.RealmRaidTask import RaidPresetError, RealmRaidTask
 
@@ -87,6 +87,16 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
             "Summary Notify": "循环结束时把运行小结（用时/战绩/休息/超时）推送一条到通知渠道（1 推送 0 只记日志）；"
                               "循环因连续失败中止时无论此项如何都会推送",
         })
+        # 显示顺序：战斗参数 → 突破开关（票门槛等缩进在「个人突破」下）→ 探索段参数 →
+        # 循环时长/休息窗 → 拟人留证 → 换队预设 → 每日活跃/小结推送（继承键打散重排）
+        order_settings(self.default_config,
+                       "BattleTime", "Green Enable",
+                       "RealmRaid", "Tickets", "Raid Level", "Ryou First", "RyouToppa",
+                       "Buff Enable", "Auto Rotation",
+                       "Loop Minutes", "Rest Window",
+                       "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
+                       "Preset Enable", "Team Name", "Group Name", "翻页上限",
+                       "Daily Active Hours", "Long Rest Minutes", "Summary Notify")
 
     # ---------- 编排 ----------
 
