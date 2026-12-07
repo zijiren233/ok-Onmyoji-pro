@@ -14,6 +14,7 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
     TEAM_SESSION = True
     TEAM_ROLES = ("队长", "自动匹配")
     TEAM_WAIT_TIMEOUT = 60
+    LOCK_BOX = None  # 石距房间左下角是「发言」。
 
     ROTATION_BTN_BOX = (0.78, 0.80, 0.97, 0.94)
     ROTATION_KNOB_PATCH = (0.806, 0.854, 0.832, 0.892)
@@ -165,10 +166,8 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
         return True
 
     def _prepare_and_start_battle(self):
-        """队长点击房间的「挑战」。从第二场起重新锁定阵容。"""
+        """队长点击房间的「挑战」。"""
         self._round_entered = False
-        if self.count >= 2:
-            self._lock_team()
         if self.wait_click_feature('Challenge_Featrue', threshold=0.7,
                                    box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
                                    raise_if_not_found=False, time_out=6, after_sleep=1):

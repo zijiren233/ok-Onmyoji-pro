@@ -8,6 +8,7 @@ class TrueOrochiTask(BaseTeamDungeonTask):
 
     COUNT_DRIVEN = False  # 只按挑战场数结束，不提供任务总时限。
     SUMMARY_TITLE = "真蛇小结"
+    LOCK_BOX = None  # 保留游戏内的阵容锁设置。
 
     ENTRY_ICON_BOX = (0.01, 0.13, 0.11, 0.34)
     ENTRY_OCR_BOX = (0.00, 0.13, 0.14, 0.36)
@@ -146,9 +147,6 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         return True
 
     # ---------- 开战链（挑战 → 准备 → 自动准备） ----------
-
-    def _lock_team(self, lock: bool = True):
-        """保留游戏内的阵容锁设置。"""
 
     def _click_room_challenge(self):
         """从协战房间发起本场挑战。"""

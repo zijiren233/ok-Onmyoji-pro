@@ -93,7 +93,7 @@ class BondlingModeTest(unittest.TestCase):
                 task.config.update({'Bondling Mode': '只刷探查', 'AttackNumber': 1,
                                     'Explore Preset Enable': True, 'Explore Team Name': '探查队'})
                 actions = []
-                task.Lock_team.side_effect = lambda *args: actions.append('lock')
+                task.Lock_team.side_effect = lambda *args, **kwargs: actions.append('lock') or True
                 task.switch_team_by_page_panel = Mock(side_effect=lambda *a, **kw: actions.append('preset') or True)
                 task.wait_click_ocr.side_effect = lambda **kw: actions.append('search') or True
                 task._wait_battle_entry.side_effect = [screen, 'battle']
@@ -101,6 +101,37 @@ class BondlingModeTest(unittest.TestCase):
                 self.assertEqual(actions, ['lock', 'preset'] + (['search'] if screen == 'search' else []))
                 self.assertEqual(task.Find_finish.call_count, int(screen != 'error'))
                 self.assertEqual(task.change_auto.call_count, int(screen in ('search', 'battle')))
+
+    def test_refill_and_capture_recheck_the_lock_on_page_changes(self):
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task("探查")
+        task.config["AttackNumber"] = 5
+        task._click_ball_slot = Mock(side_effect=['empty', 'catch', 'catch', 'empty'])
+        task._run_catch = BondlingTask._run_catch.__get__(task)
+        task._wait_stone_screen = Mock(side_effect=['catch', 'catch', 'search', 'catch', 'search'])
+        task._ensure_catch_ui = task._target_matches = task._confirm_low_plates = Mock(return_value=True)
+        task._catch_battle_wait = Mock(return_value=True)
+        checks = []
+
+        def lock(box, *, confirm):
+            self.assertEqual((box, confirm), (task.LOCK_BOX, 2))
+            checks.append(task.count)
+            return True
+
+        task.Lock_team.side_effect = lock
+        self.assertTrue(task._run_impl())
+        self.assertEqual(task.Find_finish.call_count, 2)
+        self.assertEqual(task._catch_battle_wait.call_count, 3)
+        self.assertEqual(checks, [1, 2, 4, 5])
+
+    def test_search_retries_an_unconfirmed_lock(self):
+        task = self.task("探查")
+        task.config.update({"Bondling Mode": "只刷探查", "AttackNumber": 3})
+        task.Lock_team.side_effect = [False, True]
+        self.assertTrue(task._run_impl())
+        self.assertEqual(task.Find_finish.call_count, 3)
+        self.assertEqual(task.Lock_team.call_count, 2)
 
     def test_catch_preconditions_stop_before_challenge(self):
         from src.tasks.BondlingTask import BondlingTask

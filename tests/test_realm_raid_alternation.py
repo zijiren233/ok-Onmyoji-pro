@@ -70,7 +70,7 @@ def _fake(config=None, page_visible=True, tickets=20, ryou_attempts=6,
     task.frame = FakeFrame()
     task._raid_page_teams = {}
     task._apply_raid_team = mock.Mock(return_value=True)
-    task.Lock_team = mock.Mock()
+    task.Lock_team = mock.Mock(return_value=True)
     task._ryou_lock_state = mock.Mock(return_value=('locked', None))
     task._ryou_failed_today = lambda: set()
     task._failed_marks = lambda *_: set()
@@ -198,21 +198,68 @@ class RaidLineupTest(unittest.TestCase):
         slots = product((.28, .48, .67), (.30, .56, .82))
         task.features = [(x, y, 'Real_Raid_Finish') for i, (y, x) in enumerate(slots, 1) if i in broken]
 
-    def test_later_personal_fight_can_show_a_drum_and_next_fight_relocks(self):
+    def test_personal_retries_unconfirmed_lock_then_reuses_it(self):
         task = self.task()
         task.trigger_count = 3
         task.features = [(0.8, 0.6, 'RealmRaid_Attack')]
         task._raid_cap_hit = mock.Mock(return_value=False)
         task.click_green = mock.Mock()
         task.change_auto = mock.Mock()
-        task._wait_raid_entry = mock.Mock(side_effect=[('battle', True), ('settled', False), (None, False)])
+        task.Lock_team.side_effect = [False, True]
+        task._wait_raid_entry = mock.Mock(side_effect=['battle', 'settled', None])
         state = _RaidSessionState(attack_num=5, team_ready=True)
         for target in (3, 4, 5):
             self.assertEqual(task._enter_raid_target(state, target, 0.6, 0.7), 'entered')
-        self.assertFalse(state.relock_once)
-        task.Lock_team.assert_called_once()
+        self.assertEqual(task.Lock_team.call_args_list, [mock.call((0.50, 0.70, 0.70, 0.90), confirm=2)] * 2)
+        task._apply_raid_team.assert_called_once()
         task.click_green.assert_called_once()
         task.change_auto.assert_not_called()
+
+    def test_changing_the_personal_preset_requires_lock_confirmation(self):
+        task = self.task(config={'Team Name': ''})
+        del task._apply_raid_team
+        task._prepare_personal_lineup()
+        task.config['Team Name'] = '突破'
+        task.texts = [(0.66, 0.42, '突破'), (0.74, 0.73, '出战')]
+
+        def close_panel(kind, name):
+            if (kind, name) == ('ocr', '出战'):
+                task.texts.clear()
+
+        task.on_click = close_panel
+        task._prepare_personal_lineup()
+        task._prepare_personal_lineup()
+        self.assertEqual(task.clicks, [('box', '突破'), ('ocr', '出战')])
+        self.assertEqual(task.Lock_team.call_count, 2)
+
+    def test_guild_reentry_requires_lock_confirmation(self):
+        task = self.task()
+        del task.RealmRaid_page
+        task.into_explore = mock.Mock()
+        task.features = [(0.8, 0.6, 'RealmRaid_Attack')]
+        task._wait_raid_entry = mock.Mock(return_value='not_started')
+        task._raid_cap_hit = mock.Mock(side_effect=[False, True])
+        task._ryou_card_name = lambda _: '对手'
+        with mock.patch('src.tasks.RealmRaidTask._in_ryou_limited_window', return_value=False):
+            self.assertTrue(task.ryoutoppa_battle())
+        self.assertEqual(task.homes, [1])
+        task.into_explore.assert_called_once()
+        self.assertEqual(task._ryou_lock_state.call_count, 2)
+        task._apply_raid_team.assert_called_once()
+
+    def test_returning_from_empty_guild_rechecks_personal_lock(self):
+        task = _fake(ryou_attempts=0, pause_rounds=1, real_pages=('ryou',))
+        personal_phase = task.realmraid_battle
+
+        def personal(max_attacks=None):
+            task._prepare_personal_lineup()
+            return personal_phase(max_attacks)
+
+        task.realmraid_battle = personal
+        with mock.patch('src.tasks.RealmRaidTask._in_ryou_limited_window', return_value=True):
+            self.assertTrue(task._raid_alternation())
+        self.assertEqual(task.Lock_team.call_count, 2)
+        task._ryou_lock_state.assert_not_called()
 
     def test_personal_attack_panel_remaining_does_not_count_as_a_fight(self):
         for tickets, result in ((0, 'no_tickets'), (2, 'not_started')):
@@ -220,7 +267,7 @@ class RaidLineupTest(unittest.TestCase):
                 task = self.task(tickets=tickets)
                 task.features = [(0.8, 0.6, 'RealmRaid_Attack')]
                 task._raid_cap_hit = mock.Mock(return_value=False)
-                task._wait_raid_entry = mock.Mock(return_value=('not_started', False))
+                task._wait_raid_entry = mock.Mock(return_value='not_started')
                 state = _RaidSessionState(attack_num=5, empty_streak=2)
                 self.assertEqual(task._enter_raid_target(state, 3, 0.6, 0.7), result)
                 self.assertEqual((state.touched, state.empty_streak, state.page_losses), (set(), 2, 0))
@@ -234,7 +281,7 @@ class RaidLineupTest(unittest.TestCase):
                                  (0.5, 0.5, 'Battle_Failure')]
                 task.texts = [(0.5, 0.40, '确认退出战斗吗？'), (0.58, 0.61, '确定')]
                 task._raid_cap_hit = mock.Mock(return_value=False)
-                task._wait_raid_entry = mock.Mock(return_value=(page, False))
+                task._wait_raid_entry = mock.Mock(return_value=page)
                 task.Find_finish = mock.Mock(return_value=1)
                 self.assertEqual(task._raid_retreat_once(0.6, 0.7), page == 'battle')
                 self.assertEqual(('feature', 'Battle_Back') in task.clicks, page == 'battle')
@@ -258,10 +305,10 @@ class RaidLineupTest(unittest.TestCase):
         task = self.task(config={'Preset Enable': False})
         task.features = [(0.8, 0.6, 'RealmRaid_Attack')]
         task._raid_cap_hit = mock.Mock(return_value=False)
-        task._wait_raid_entry = mock.Mock(side_effect=[('settled', False), (None, False), ('battle', True),
-                                                      ('battle', False)])
+        task._wait_raid_entry = mock.Mock(side_effect=['settled', None, 'battle', 'battle'])
         task._raid_page_visible = mock.Mock(side_effect=[True] * 4 + [False])
-        task._lock_ryou_lineup = mock.Mock()
+        task._ryou_lock_state.side_effect = [(None, None), ('unlocked', '锁'), ('locked', '锁')]
+        task.click = mock.Mock()
         task._grind_rest = mock.Mock()
         task._ryou_card_name = lambda _: '对手'
         task.click_green = mock.Mock()
@@ -272,7 +319,10 @@ class RaidLineupTest(unittest.TestCase):
         self.assertEqual(task.Find_finish.call_count, 4)
         task.change_auto.assert_called_once()
         task.click_green.assert_called_once()
-        task._lock_ryou_lineup.assert_called_once()
+        task.click.assert_called_once_with('锁', after_sleep=0.8)
+        self.assertEqual(task._ryou_lock_state.call_args_list,
+                         [mock.call(), mock.call(), mock.call(time_out=3, wait_for_lock=True)])
+        task.Lock_team.assert_not_called()
 
     def test_guild_attack_panel_remaining_skips_without_recording_a_defeat(self):
         for limited, left, should_reenter, result in ((False, None, True, False), (True, 3, True, False),
@@ -281,7 +331,7 @@ class RaidLineupTest(unittest.TestCase):
                 task = self.task(config={'Preset Enable': False})
                 task.features = [(0.8, 0.6, 'RealmRaid_Attack')]
                 task._raid_cap_hit = mock.Mock(return_value=False)
-                task._wait_raid_entry = mock.Mock(return_value=('not_started', False))
+                task._wait_raid_entry = mock.Mock(return_value='not_started')
                 task._wait_ryou_attempts = mock.Mock(side_effect=[1, left] if limited else [])
                 task._raid_page_visible = mock.Mock(side_effect=[True, False])
                 task._ryou_card_name = lambda _: '对手'
@@ -315,12 +365,14 @@ class RaidLineupTest(unittest.TestCase):
     def test_personal_retires_and_attacks_with_selected_team(self):
         task = self.task(tickets=1)
         self.personal_board(task, range(1, 9))
+        task.features.append((0.8, 0.6, 'RealmRaid_Attack'))
         events = []
         task._apply_raid_team.side_effect = lambda spec, page: events.append(page) or True
-        task.Lock_team.side_effect = lambda *_: events.append('lock')
-        task._raid_retreat_once = lambda *_: events.append('retreat') or True
-        task._enter_raid_target = lambda *_: events.append('attack') or 'entered'
-        task._settle_raid_battle = lambda *_: 'done'
+        task.Lock_team.side_effect = lambda *_, **kw: events.append('lock') or True
+        task._raid_cap_hit = lambda _: False
+        task._wait_raid_entry = lambda: 'settled'
+        task.Find_finish = lambda *_: events.append('retreat') or 2
+        task._settle_raid_battle = lambda *_: events.append('attack') or 'done'
         task._grind_rest = lambda *_: None
         self.assertTrue(task.realmraid_battle())
         self.assertEqual(events, ['personal', 'lock', *['retreat'] * 4, 'attack'])
@@ -336,6 +388,7 @@ class RaidLineupTest(unittest.TestCase):
             self.assertTrue(task.ryoutoppa_battle())
         self.assertEqual(events[-5:], ['ryou', 'card', 'attack', 'card', 'attack'])
         self.assertEqual(task._apply_raid_team.call_count, 2)
+        task._ryou_lock_state.assert_called_once_with()
 
     def test_climbing_can_clear_a_board_with_exactly_enough_tickets(self):
         for won, cap in [(8, None), (0, None), (0, 3)]:
@@ -362,10 +415,13 @@ class RaidLineupTest(unittest.TestCase):
     def test_downgrade_applies_before_first_retreat(self):
         task = self.task(config={'Raid Level': 58})
         task._board_level_majority = mock.Mock(side_effect=[59, 58])
+        task.features = [(0.8, 0.6, 'RealmRaid_Attack')]
         events = []
         task._apply_raid_team.side_effect = lambda *_: events.append('team') or True
-        task.Lock_team.side_effect = lambda *_: events.append('lock')
-        task._raid_retreat_once = lambda *_: events.append('retreat') or True
+        task.Lock_team.side_effect = lambda *_, **kw: events.append('lock') or True
+        task._raid_cap_hit = lambda _: False
+        task._wait_raid_entry = lambda: 'settled'
+        task.Find_finish = lambda *_: events.append('retreat') or 2
         task._try_refresh_board = lambda *_a, **_kw: events.append('refresh') or True
         self.assertIsNotNone(task._init_raid_session(1))
         self.assertEqual(events, ['team', 'lock', *['retreat'] * 9, 'refresh'])

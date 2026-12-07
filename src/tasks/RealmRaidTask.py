@@ -36,9 +36,7 @@ class _RaidSessionState:
     retreated: bool = False                           # 本盘或本轮是否已执行过退四
     empty_streak: int = 0                             # 连续无可挑战目标的次数
     refreshed_once: bool = False                      # 卡盘时是否已尝试过刷新
-    lineup_checked: bool = False                      # 本阶段已在个人盘面检查阵容锁
     team_ready: bool = False                          # 首战已检查自动战斗
-    relock_once: bool = False                         # 从准备页开战后，回棋盘时检查阵容锁
     saw_broken: bool = False                          # 本盘是否已见过破标，用于识别「有破标→无破标」的换新盘过渡
     dg_block: bool = False                            # 本盘已完成判级或暂无法降级，换新盘后重置
 
@@ -212,6 +210,8 @@ class RealmRaidTask(BaseBattleTask):
             nonlocal on_page
             if direct and self._raid_page_visible():
                 self.log_info(f"已在突破页，直接切到{self._TAB_NAMES[page]}页签")
+                if page != on_page:
+                    self.invalidate_lineup_lock()
                 self.click_relative(*self._TAB_POINTS[page])
                 self.sleep(0.6)
                 if page != 'ryou':
@@ -307,6 +307,7 @@ class RealmRaidTask(BaseBattleTask):
         if not self.wait_ocr(match=re.compile(r'刷新'), box=self.box_of_screen(0.70, 0.76, 0.92, 0.95),
                              raise_if_not_found=False, time_out=1.5):
             self.log_info("突破页未见「刷新」按钮，不在个人页签，点击「个人」页签")
+            self.invalidate_lineup_lock()
             self.click_relative(0.955, 0.43, after_sleep=1)
         text = self.wait_ocr(match=re.compile(r'^\d{1,2}\s*/\s*30$'), threshold=0.8,
                              box=self.box_of_screen(0.89, 0.02, 0.95, 0.1), time_out=6,
@@ -342,6 +343,7 @@ class RealmRaidTask(BaseBattleTask):
         return False
 
     def RealmRaid_page(self):
+        self.invalidate_lineup_lock()
         self.into_explore()
 
         if self.wait_click_feature('Exploration_RealmRaid', threshold=0.7,
@@ -412,20 +414,20 @@ class RealmRaidTask(BaseBattleTask):
             self._coop_gate_suspend = saved_gate
 
     def _wait_raid_entry(self):
-        """进攻后等待战斗或结算。准备鼓稳定亮起时点鼓，并记录下一场前需要补锁。"""
+        """进攻后等待战斗或结算，超时后区分仍在卡片面板和未知画面。"""
         def observe():
             if self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX)):
                 return 'settled'
             return self.battle_entry_state()
 
-        entry, clicked = self.wait_battle_start(observe)
+        entry, _ = self.wait_battle_start(observe)
         if entry is None:
             # 过场短暂残留进攻按钮，给开战完整的等待窗口后才判定仍在卡片面板。
             box = self.box_of_screen(0.22, 0.18, 0.99, 0.98)
             if (self.find_one('RealmRaid_Attack', threshold=0.7, box=box)
                     or self.ocr(match=re.compile('^进攻$'), box=box)):
-                return 'not_started', clicked
-        return entry, clicked
+                return 'not_started'
+        return entry
 
     def _raid_retreat_once(self, x, y):
         """进入指定卡片后立即退战（点卡 → 进攻 → 战斗返回 → 确定 → 失败结算），不消耗突破券。
@@ -436,6 +438,7 @@ class RealmRaidTask(BaseBattleTask):
         try:
             if not self._raid_page_visible():
                 return False
+            self._prepare_personal_lineup()
             self.click_relative(x, y, after_sleep=1)
             if not self.wait_click_feature('RealmRaid_Attack', threshold=0.7,
                                            box=self.box_of_screen(0.22, 0.42, 0.99, 0.98),
@@ -449,7 +452,7 @@ class RealmRaidTask(BaseBattleTask):
             # 点「进攻」后立即检测每日上限提示，命中则置标记并提前结束，避免白等返回键与空转降级
             if self._raid_cap_hit('退战'):
                 return False
-            entry, _ = self._wait_raid_entry()
+            entry = self._wait_raid_entry()
             if entry == 'settled':
                 return self.Find_finish(self.BattleTime) == 2
             if entry != 'battle':
@@ -531,7 +534,6 @@ class RealmRaidTask(BaseBattleTask):
                 retreats = 0
                 # 只从完整新盘进入降级，刷新成功后也是新盘。
                 for card, rect in self._PERSONAL_GROUP_ROWS.items():
-                    self._prepare_personal_lineup(state)
                     x, y = self._rect_random_point(rect)
                     for _try in range(2):
                         if self._raid_retreat_once(x, y):
@@ -627,11 +629,9 @@ class RealmRaidTask(BaseBattleTask):
         self.sleep(random.uniform(1.0, 1.5))
         return True
 
-    def _prepare_personal_lineup(self, state):
-        if not state.lineup_checked:
-            self._apply_pending_raid_team('personal')
-            self.Lock_team((0.50, 0.70, 0.70, 0.90))
-            state.lineup_checked = True
+    def _prepare_personal_lineup(self):
+        self._apply_pending_raid_team('personal')
+        self.ensure_lineup_locked((0.50, 0.70, 0.70, 0.90), scope='personal')
 
     def _run_personal_level_check(self, state):
         """对完整新盘执行一次结界等级判定与降级，返回 False 表示命中每日上限。"""
@@ -793,13 +793,10 @@ class RealmRaidTask(BaseBattleTask):
         return True
 
     def _enter_raid_target(self, state, target, x, y):
-        """点击目标卡片并进攻，处理补锁、每日上限检测及首战准备/自动检查。
+        """点击目标卡片并进攻，处理每日上限和首战的自动战斗设置。
         返回 'entered' | 'capped' | 'no_tickets' | 'not_started'。"""
+        self._prepare_personal_lineup()
         if self._raid_page_visible():
-            if state.relock_once:
-                self.log_info("锁住阵容")
-                self.Lock_team((0.50, 0.70, 0.70, 0.90))
-                state.relock_once = False
             self.sleep(0.5)
             self.click_relative(x, y, after_sleep=0.5)
             self.log_info(f"click: {x}, {y}")
@@ -822,7 +819,7 @@ class RealmRaidTask(BaseBattleTask):
         if self._raid_cap_hit('个人阶段'):
             return 'capped'
 
-        entry, state.relock_once = self._wait_raid_entry()
+        entry = self._wait_raid_entry()
         if entry == 'not_started':
             self.click_relative(*self._TAB_POINTS['personal'], after_sleep=0.5)
             if self._personal_tickets() == 0:
@@ -916,7 +913,6 @@ class RealmRaidTask(BaseBattleTask):
             if action == 'continue':
                 continue
 
-            self._prepare_personal_lineup(state)
             x, y = self._rect_random_point(self._PERSONAL_GROUP_ROWS[target])
             if not self._run_retreat_four(state, target, x, y, broken_now):
                 return False
@@ -956,14 +952,16 @@ class RealmRaidTask(BaseBattleTask):
         out[keep] = 255
         return out
 
-    def _ryou_lock_state(self, time_out=2.0):
+    def _ryou_lock_state(self, time_out=2.0, *, wait_for_lock=False):
         """识别寮页阵容锁状态，返回 ('locked' | 'unlocked' | None, 命中框)。
         使用已锁/未锁成对模板配合菱形掩码匹配（阈值 0.8）；两者均未命中时返回 (None, None)。"""
         def scan():
             hits = self.find_feature(['RealmRaid_Ryou_Lock', 'RealmRaid_Ryou_Not_Lock'], threshold=0.8,
                                      box=self.box_of_screen(*self._RYOU_LOCK_BOX),
                                      mask_function=self._ryou_lock_mask)
-            return max(hits, key=lambda b: b.confidence) if hits else None
+            hit = max(hits, key=lambda b: b.confidence, default=None)
+            if hit and (not wait_for_lock or hit.name == 'RealmRaid_Ryou_Lock'):
+                return hit
 
         hit = self.wait_until(scan, time_out=time_out, settle_time=0, raise_if_not_found=False)
         if hit is None:
@@ -1072,26 +1070,25 @@ class RealmRaidTask(BaseBattleTask):
         except Exception as e:
             self.log_warning(f"写入寮突破失败名单失败: {e}")
 
-    def _prepare_ryou_lineup(self):
-        self._apply_pending_raid_team('ryou')
-        self._lock_ryou_lineup()
-
     def _lock_ryou_lineup(self):
         state, box = self._ryou_lock_state()
-        if state == 'unlocked':
-            self.click(box, after_sleep=0.8)
-            if self._ryou_lock_state(time_out=3)[0] != 'locked':
-                self.log_warning("未确认寮阵容上锁，进入准备页时再开战")
-        elif state != 'locked':
+        if state == 'locked':
+            return True
+        if state != 'unlocked':
             self.log_info("未识别到寮阵容锁，进入准备页时再开战")
             self.snapshot("寮页-锁图标未识别")
+            return False
+        self.click(box, after_sleep=0.8)
+        if self._ryou_lock_state(time_out=3, wait_for_lock=True)[0] == 'locked':
+            return True
+        self.log_warning("未确认寮阵容上锁，进入准备页时再开战")
+        return False
 
     def ryoutoppa_battle(self):
         self.ryou_certainly_done = False  # 战斗结束（对手全部打完）时置 True；次数耗尽/挑战失败保持 False 以便下轮再查恢复
         if self._daily_capped('突破'):
             return True
         self.count = 1
-        # 重置本阶段战斗计数，确保首战检测与补锁时机独立于个人阶段
         self.trigger_count = 1
         # 8 张寮卡按 2 列 × 4 行排列
         group_rows = {
@@ -1104,9 +1101,7 @@ class RealmRaidTask(BaseBattleTask):
             7: (0.40, 0.775, 0.56, 0.895),
             8: (0.67, 0.775, 0.83, 0.895),
         }
-        relock = False
         auto_checked = False
-        prepare_lineup = self.config["Preset Enable"]
 
         # 寮突破策略：按破标归位 8 卡，跳过带失败标记或当日失败名单的寮；
         # 打赢继续打同一张，打输/超时重试一次（重试不受标记与名单限制），再输则本轮跳过并记入今日失败名单；
@@ -1169,12 +1164,8 @@ class RealmRaidTask(BaseBattleTask):
                     self.log_warning(f"没有可挑战的寮突破对手（已破 {lens} 张，其余今天都打输过）")
                     self.snapshot("寮页-无可挑战对手")
                     return False
-            if prepare_lineup:
-                self._prepare_ryou_lineup()
-                prepare_lineup = False
-            elif relock:
-                self._lock_ryou_lineup()
-                relock = False
+            self._apply_pending_raid_team('ryou')
+            self.ensure_lineup_locked(self._RYOU_LOCK_BOX, scope='ryou', check=self._lock_ryou_lineup)
             x, y = self._rect_random_point(group_rows[target])
             self.sleep(1)
             self.click_relative(x, y, after_sleep=0.5)
@@ -1201,7 +1192,7 @@ class RealmRaidTask(BaseBattleTask):
             # 点「进攻」后先检测每日上限提示（不限时段），命中即干净收尾
             if self._raid_cap_hit('寮阶段'):
                 return True
-            entry, relock = self._wait_raid_entry()
+            entry = self._wait_raid_entry()
             if entry == 'not_started':
                 if _in_ryou_limited_window():
                     left = self._wait_ryou_attempts()

@@ -69,6 +69,7 @@ class GameplayFrameTest(VisionFrameTest):
                 task.Back_Home = Mock()
                 task._wait_battle_result = Mock(return_value=True)
                 task._rejoin_matched_room = Mock(side_effect=AssertionError('仍在本场内'))
+                task.click = Mock(side_effect=lambda box: self.set_frame('161'))  # 房间阵容锁切换
                 task.click_box = Mock(side_effect=lambda *a, **kw: self.set_frame('76'))
                 clicks = []
 
@@ -86,6 +87,7 @@ class GameplayFrameTest(VisionFrameTest):
 
                 task.wait_until = replay
                 self.assertTrue(task._matched_member_loop())
+                self.assertEqual(task.click.call_count, int(initial == '55'))
                 self.assertEqual(clicks, [2] if landing == '234' else [])
                 self.assertEqual(task.change_auto.call_count, int(landing in ('234', '76')))
                 task._wait_battle_result.assert_called_once()

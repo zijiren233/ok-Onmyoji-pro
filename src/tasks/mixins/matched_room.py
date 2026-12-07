@@ -9,7 +9,6 @@ class MatchedRoomBattleMixin:
     def _matched_room_battle(self, match):
         """用 match 进入房间，开战前散房就重新匹配。结算成功才累计场次。"""
         self.count = 1
-        self._lock_team()
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("匹配连战")
@@ -28,6 +27,8 @@ class MatchedRoomBattleMixin:
                     self.log_warning("今日次数已用完，匹配收工", notify=True)
                     break
                 return False
+            if page in ('room', 'rejoin'):
+                self._lock_team()
             if not self._matched_round(page):
                 if self._stamina_recent():
                     self._stamina_quit("匹配连战")
@@ -52,7 +53,8 @@ class MatchedRoomBattleMixin:
         return self._exit_matched_room()
 
     def _rejoin_matched_room(self, match):
-        """成功结算后从庭院重新匹配。"""
+        """重新匹配后按新房间的实际锁态开战。"""
+        self.invalidate_lineup_lock()
         if self.count > 1:
             self.log_info("战斗结束后已不在房间，回主页重新匹配")
             self.in_home_and_back()

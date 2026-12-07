@@ -123,13 +123,7 @@ class SecretTask(BaseBattleTask):
             return False
         team_name = self._preset_swap_team()
         self.count = 1
-        if team_name:
-            # 配了队伍先解锁：锁定=自动准备直进，准备页不出现就没机会换式神；
-            # 御魂已在任务开始由式神录套用，首场在准备页换式神（Lock_team 解锁无状态确认，
-            # best-effort——图标识别不到会告警按原状继续）
-            self.Lock_team(self._LOCK_BOX, lock=False)
-        else:
-            self.Lock_team(self._LOCK_BOX)
+        self.invalidate_lineup_lock()
         while self.count <= 10:
             if self._stamina_recent():
                 # 体力不足：退出本层循环走既有 Back_Home 收尾（秘闻失败路径原本不回主页，
@@ -148,16 +142,16 @@ class SecretTask(BaseBattleTask):
                     return False
                 self.log_info("当前页的竞速楼层已通关")
                 break
-            if self.count == 2:
-                # 仅第二场补锁一次：首场已在准备页换好式神，锁=自动准备直进
-                # （未配队伍时为原有行为）
-                self.log_info("第二场重新锁定阵容")
-                self.Lock_team(self._LOCK_BOX, confirm=2 if team_name else 0)
+            swap_team = bool(team_name and self.count == 1)
+            if swap_team:
+                self.Lock_team(self._LOCK_BOX, lock=False)
+            else:
+                self.ensure_lineup_locked(self._LOCK_BOX)
 
             self.click_rect_random((0.87, 0.77, 0.94, 0.89))
             self.log_info("进入战斗")
 
-            if team_name and self.count == 1:
+            if swap_team:
                 # 解锁态首场落在准备页：预设面板换式神（只换式神不换御魂，出战无提示
                 # 直接关闭）再点准备开战；任一步失败即败（两段式换装的式神段）
                 if not self.prep_panel_swap(team_name, str(self.config.get("Group Name") or "").strip()):

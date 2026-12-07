@@ -419,6 +419,7 @@ class BondlingTask(BaseBattleTask):
             return True
         if not recover:
             return False
+        self.invalidate_lineup_lock()
         if self.Back_Home() and self.Bondling_page():
             if self._goto_area():
                 return True
@@ -497,7 +498,7 @@ class BondlingTask(BaseBattleTask):
                 continue
             team = str(self.config.get("Explore Team Name") or "").strip()
             group = str(self.config.get("Explore Group Name") or "").strip()
-            self.Lock_team(self.LOCK_BOX)
+            self.ensure_lineup_locked(self.LOCK_BOX, scope='探查')
             screen = 'search'
             if (self.config.get("Explore Preset Enable") and team
                     and self._explore_team_ready != (group, team)):
@@ -1094,6 +1095,7 @@ class BondlingTask(BaseBattleTask):
                 return 'done'
             screen = self._wait_stone_screen('catch', 'search')
             if screen == 'search':
+                self.invalidate_lineup_lock()
                 return 'next'
             if screen != 'catch' or not self._target_matches():
                 self.log_warning("未确认目标契灵详情，结束结契", screenshot=True)
@@ -1111,7 +1113,7 @@ class BondlingTask(BaseBattleTask):
             if not self._ensure_catch_ui() or not self._target_matches():
                 self.log_warning("挑战前未确认目标契灵详情", screenshot=True)
                 return 'error'
-            self.Lock_team(self.LOCK_BOX)
+            self.ensure_lineup_locked(self.LOCK_BOX, scope='结契')
             if not self.wait_click_ocr(match=re.compile('^(挑战|开战)$'), box=self.box_of_screen(*self.FIRE_BOX),
                                        raise_if_not_found=False, time_out=3, after_sleep=0.4):
                 self.snapshot("契灵-找不到挑战按钮")

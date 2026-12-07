@@ -19,6 +19,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
     """
     # 页面「队伍预设」面板尚未接入时告警用的页面名
     PRESET_PAGE_NAME = "觉醒"
+    SOLO_LOCK_BOX = (0.53, 0.90, 0.59, 0.97)
 
     # 运行小结标题
     SUMMARY_TITLE = "觉醒小结"
@@ -34,7 +35,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
     # ── 任务说明与流程图：GUI「流程」页签渲染 ──
     README = """## 任务说明
 觉醒之塔（火/风/水/雷四属性，壹层/拾层可选）：队长组队、队员跟随、单人三种模式。
-第二场起自动重新上锁（否则会停在准备界面等人工开战）。
+确认阵容锁定后可连续挑战。点过准备后，下次开战前重新检查阵容锁。
 ## 要点
 - 加成在任务开头于**庭院**开启（加成面板主页化），进探索后不再重复开。
 - 队长模式等全员到位 30 秒，等不齐记缺席照常开战（空位开局游戏侧容忍）。
@@ -57,7 +58,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                  "（不公开默认已勾，复核一遍）→ 邀请好友"),
                 ("loop", "战斗循环（挑战次数 / 挑战时限）", [
                     ("step", "等全部队友到位（AND，各等 30s）", "等不齐 → 记缺席 → 照常开战"),
-                    ("step", "扫「协战|队伍」确认准备页 → 第二场起重新上锁 → 点开战"),
+                    ("step", "在协战房间锁定阵容 → 点击挑战"),
                     ("step", "首场检测自动，后续 click_green"),
                     ("step", "Find_finish 等结算", "失败/超时 → return False"),
                     ("step", "首场后：默认队伍确认弹窗（「默认」→「确定」）"),
@@ -70,7 +71,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                 ("step", "开启预设时：选层页「队伍预设」面板按队伍名选队出战",
                  "换队失败 → return False；未开启预设直接走原流程"),
                 ("loop", "战斗循环（挑战次数 / 挑战时限）", [
-                    ("step", "第二场起重新上锁 → 点「挑战」→ 首场检测自动"),
+                    ("step", "在选层页锁定阵容 → 点「挑战」→ 首场检测自动"),
                     ("step", "Find_finish 等结算", "失败/超时 → return False"),
                     ("step", "首场后：队长邀请弹窗处理"),
                 ]),

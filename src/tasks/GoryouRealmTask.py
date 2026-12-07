@@ -25,7 +25,7 @@ class GoryouRealmTask(BuffBattleTask):
             ]),
         ]),
         ("loop", "战斗循环（挑战次数 / 挑战时限）", [
-            ("step", "进入战斗", "预设首场已由「出战」直接进战斗；其余场次点「挑战」，第二场起先重新锁定阵容"),
+            ("step", "进入战斗", "预设首场由「出战」开战，其余场次使用锁定阵容点「挑战」"),
             ("step", "首场检测自动战斗，后续标绿标集火"),
             ("step", "等待战斗结算", "失败/超时 → 结束任务"),
             ("step", "场间短休（时间制）"),
@@ -143,23 +143,18 @@ class GoryouRealmTask(BuffBattleTask):
                 self.log_warning("御灵页「队伍预设」换队失败，结束任务")
                 return False
             first_by_panel = True
-        else:
-            self.Lock_team((0.53, 0.9, 0.63, 1.0))
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 return self._stamina_quit("御灵")
-            if self.count >= 2:
-                # 第二场起点「挑战」前重新上锁，避免停在准备界面等人工开战
-                self.log_info("第二场起重新锁定阵容")
-                self.Lock_team((0.53, 0.9, 0.63, 1.0))
             if first_by_panel and self.count == 1:
                 self.log_info("预设出战已直接进入战斗")
-            elif self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.79, 0.75, 0.93, 0.98),
-                                     raise_if_not_found=False, time_out=6, after_sleep=1):
-                self.log_info("进入战斗")
             else:
-                self.log_warning("未找到御灵挑战按钮，结束本轮")
-                return False
+                self.ensure_lineup_locked((0.53, 0.9, 0.63, 1.0))
+                if not self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.79, 0.75, 0.93, 0.98),
+                                           raise_if_not_found=False, time_out=6, after_sleep=1):
+                    self.log_warning("未找到御灵挑战按钮，结束本轮")
+                    return False
+                self.log_info("进入战斗")
             self.prepare_battle(first_battle=self.count == 1)
             res = self.Find_finish(self.BattleTime)
             if res == 2:

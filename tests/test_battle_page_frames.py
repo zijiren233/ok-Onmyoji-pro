@@ -4,6 +4,24 @@ from tests._vision_frames import VisionFrameTest
 
 
 class BattlePageFrameTest(VisionFrameTest):
+    def test_lineup_lock_is_reused_only_after_a_visible_confirmation(self):
+        from src.tasks.BaseBattleTask import BaseBattleTask
+
+        for unlocked, locked, box in (('63', '11', (0.56, 0.86, 0.76, 0.99)),
+                                      ('125', '124', (0.53, 0.9, 0.63, 1.0))):
+            with self.subTest(unlocked=unlocked):
+                task = self.task(BaseBattleTask)
+                self.set_frame(unlocked)
+                task.wait_until = lambda check, **_: check()
+                task.click = Mock()
+                self.assertFalse(task.ensure_lineup_locked(box))
+                task.click.side_effect = lambda *_: self.set_frame(locked)
+                task.click.reset_mock()
+                self.assertTrue(task.ensure_lineup_locked(box))
+                task.click.assert_called_once()
+                task.find_one = Mock(side_effect=AssertionError('已确认的阵容不应再次识别'))
+                self.assertTrue(task.ensure_lineup_locked(box))
+
     def test_bondling_areas_and_selected_plate(self):
         from src.tasks.BondlingTask import BondlingTask
 

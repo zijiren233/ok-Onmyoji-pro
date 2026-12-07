@@ -44,8 +44,12 @@ class EventVisionFrameTest(VisionFrameTest):
                     return None
 
                 task.wait_until = poll
-                self.assertEqual(task._wait_raid_entry(), (expected, bool(click_frames)))
+                task.Lock_team = Mock(return_value=True)
+                task._prepare_personal_lineup()
+                self.assertEqual(task._wait_raid_entry(), expected)
                 self.assertEqual(clicks, click_frames)
+                task._prepare_personal_lineup()
+                self.assertEqual(task.Lock_team.call_count, 2 if click_frames else 1)
 
     def test_raid_skips_lineup_on_zero_tickets_and_completed_guild(self):
         task = self.task(RealmRaidTask)
@@ -80,7 +84,8 @@ class EventVisionFrameTest(VisionFrameTest):
                 task._raid_page_visible = lambda: True
                 task.click_relative = Mock()
                 task._raid_cap_hit = lambda _: False
-                task._wait_raid_entry = lambda: ('battle', False)
+                task._wait_raid_entry = lambda: 'battle'
+                task.Lock_team = Mock(return_value=True)
                 task.wait_click_feature = Mock(return_value=True)
                 task.wait_until = lambda condition, **_: condition()
                 task.click_box = Mock()
@@ -113,6 +118,14 @@ class EventVisionFrameTest(VisionFrameTest):
             self.assertEqual(task._ryou_attempts(), 6)
         for number in ('194', '195'):
             self.assert_ocr(task, number, task.CONTINUE_TIP_RE.pattern, task.CONTINUE_TIP_BOX)
+
+    def test_guild_lock_templates_on_guild_and_personal_boards(self):
+        task = self.task(RealmRaidTask)
+        task.wait_until = lambda scan, **_: scan()
+        for number, expected in [('42', 'locked'), ('127', 'locked'), ('41', None), ('41b', None)]:
+            with self.subTest(number=number):
+                self.set_frame(number)
+                self.assertEqual(task._ryou_lock_state(wait_for_lock=True)[0], expected)
 
     def test_secret_entry_and_layer_status(self):
         task = self.task(SecretTask)

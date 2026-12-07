@@ -39,7 +39,7 @@ class HeroTask(BuffBattleTask):
         ]),
         ("title", "battle 战斗循环"),
         ("loop", "挑战循环（挑战次数 / 挑战时限）", [
-            ("step", "首场：预设开=面板出战替代「挑战」；预设关=点「挑战」", "第二场起点「挑战」前重新上锁"),
+            ("step", "配置预设时首场从预设面板出战", "首次点「挑战」前确认阵容锁"),
             ("step", "首场检测自动，后续 click_green"),
             ("step", "Find_finish 等结算", "失败/超时 → return False"),
             ("step", "_grind_rest 短休（时间制）"),
@@ -190,15 +190,9 @@ class HeroTask(BuffBattleTask):
         self.count = 1
         self._no_challenge = 0  # 入口清零连败计数，避免实例复用残留
 
-        self.Lock_team((0.56, 0.86, 0.76, 0.99))
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 return self._stamina_quit("英杰试炼")
-            if self.count >= 2:
-                # 第二场起点「挑战」前重新上锁，避免停在准备界面等人工开战
-                self.log_info("第二场起重新锁定阵容")
-                self.Lock_team((0.56, 0.86, 0.76, 0.99))
-
             if self.count == 1 and (team_name := self._preset_swap_team()):
                 # 首场用详情页「队伍预设」面板换队出战（同时替换御魂和队伍，出战直接开战）；
                 # 应用失败按失败收尾，绝不按当前阵容硬打（未开开关/未填名=不换队直接打）
@@ -206,19 +200,17 @@ class HeroTask(BuffBattleTask):
                 if not self.switch_team_by_page_preset(team_name, group_name=group_name):
                     self.log_warning(f"英杰试炼「队伍预设」面板换队失败（找不到「{team_name}」或面板未响应），结束任务")
                     return False
-                self._no_challenge = 0
-                self.log_info("进入战斗")
-            elif self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.87, 0.79, 0.97, 0.95),
-                                time_out=6,raise_if_not_found=False):
-                self._no_challenge = 0   # 成功点中即清零：实例跨轮复用，残留计数会让下一轮 OCR 抖动误判连败
-                self.log_info("进入战斗")
             else:
-                # 连续找不到「挑战」（当日次数用尽/入口异常）时按上限退出，避免空转
-                self._no_challenge += 1
-                if self._no_challenge >= 3:
-                    self.log_warning("连续 3 次找不到「挑战」按钮，结束英杰试炼")
-                    return False
-                continue
+                self.ensure_lineup_locked((0.56, 0.86, 0.76, 0.99))
+                if not self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.87, 0.79, 0.97, 0.95),
+                                           time_out=6, raise_if_not_found=False):
+                    self._no_challenge += 1
+                    if self._no_challenge >= 3:
+                        self.log_warning("连续 3 次找不到「挑战」按钮，结束英杰试炼")
+                        return False
+                    continue
+            self._no_challenge = 0
+            self.log_info("进入战斗")
 
             self.prepare_battle(first_battle=self.count == 1)
             res = self.Find_finish(self.BattleTime)

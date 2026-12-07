@@ -33,15 +33,11 @@ class _RoomPrimitives(FakePrimitives):
         super().__init__()
         self.back_confirm_calls = 0
         self.in_home_calls = 0
-        self.lock_calls = 0
         self.change_auto_calls = 0
 
     def change_auto(self, **kw):
         self.change_auto_calls += 1
         return True
-
-    def _lock_team(self, lock=True):
-        self.lock_calls += 1
 
     def _exit_with_back_confirm(self, box):
         self.back_confirm_calls += 1
@@ -176,17 +172,55 @@ class MatchedRoomBattleTest(unittest.TestCase):
         """房间存活时按 AttackNumber 打满轮次（进房先上锁），最后统一退房回主页一次。"""
         t = self._room_task(in_room=True)
         rounds = []
+        t.features.append((0.033, 0.92, 'Lock'))
+        t.Lock_team = Mock(wraps=t.Lock_team)
         # 真身 _matched_round 不自带递增（轮次推进由主循环负责），桩同样只记录
         t._matched_round = lambda page: rounds.append(t.count) or True
         self.assertTrue(t._matched_room_battle(match=lambda: True))
         self.assertEqual(rounds, [1, 2])
         self.assertEqual(t.in_home_calls, 1)
-        self.assertEqual(t.lock_calls, 1)
+        t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=True, confirm=2)
+
+    def test_first_match_checks_the_new_room_and_retries_an_unknown_lock(self):
+        t = self._room_task(in_room=False)
+        t.config['AttackNumber'] = 3
+        t.Lock_team = Mock(wraps=t.Lock_team)
+
+        def match():
+            t.Lock_team.assert_not_called()
+            t.add_text(0.122, 0.057, "协战队伍")
+            return True
+
+        def fight(page):
+            if t.count == 1:
+                t.features.append((0.033, 0.92, 'Lock'))
+            return True
+
+        t._matched_round = fight
+        self.assertTrue(t._matched_room_battle(match))
+        self.assertEqual(t.Lock_team.call_count, 2)
+
+    def test_first_match_can_land_directly_in_battle_without_a_room_lock(self):
+        t = self._room_task(in_room=False)
+        t.config['AttackNumber'] = 1
+        t.Lock_team = Mock()
+        t.frame = FakeFrame()
+        t._wait_battle_result = Mock(return_value=True)
+
+        def match():
+            t.add_text(0.54, 0.97, '妖术')
+            return True
+
+        self.assertTrue(t._matched_room_battle(match))
+        t.Lock_team.assert_not_called()
+        t._wait_battle_result.assert_called_once()
 
     def test_room_dissolved_rematches(self):
         """打完一场房间即散：回主页重新匹配继续下一场（散房不再收工）。"""
         t = self._room_task(in_room=True)
         t.config["AttackNumber"] = 0  # 不限次数
+        t.features.append((0.033, 0.92, 'Lock'))
+        t.Lock_team = Mock(wraps=t.Lock_team)
         rounds = []
         matches = []
 
@@ -201,6 +235,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
             if len(matches) >= 2:
                 return False   # 第二次重配开始失败，收场（避免桩无限循环）
             t.add_text(0.122, 0.057, "协战队伍")  # 重配进房
+            t.features = [(0.033, 0.92, 'Lock')]
             return True
 
         t._matched_round = fake_round
@@ -208,6 +243,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertEqual(rounds, [1, 2])          # 散房重配后打了第二场
         self.assertEqual(len(matches), 2)         # 重配一次（重配失败才收场）
         self.assertEqual(t.in_home_calls, 2)      # 两次重配尝试前各回主页一次
+        self.assertEqual(t.Lock_team.call_count, 2)
 
     def test_badge_veto_consume_returns_pass(self):
         """匹配被入场幂等否决（角标置位标记）：消费复位后按完成收工恒 PASS
@@ -297,6 +333,49 @@ class MatchedRoomBattleTest(unittest.TestCase):
 
 
 class MatchedRoomFramesTest(VisionFrameTest):
+    def test_same_room_reuses_the_lock_and_rematching_confirms_a_new_room(self):
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        task = self.task(SoulZonesTask)
+        task.count = 1
+        task.auto_match = Mock(return_value=True)
+        task._still_in_room = Mock(wraps=task._still_in_room)
+        task.click = Mock(side_effect=lambda box: self.set_frame('161'))
+        task.wait_until = lambda check, **_: check()
+        self.set_frame('55')
+        self.assertTrue(task._lock_team())
+        self.assertTrue(task._lock_team())
+        task.click.assert_called_once()
+        task._still_in_room.assert_called_once()
+        self.assertTrue(task._rejoin_matched_room())
+        self.set_frame('55')
+        self.assertTrue(task._lock_team())
+        self.assertEqual(task.click.call_count, 2)
+        self.assertEqual(task._still_in_room.call_count, 2)
+
+    def test_alone_and_room_controls_are_checked_in_their_own_boxes(self):
+        from src.tasks.AwakeTask import AwakeTask
+        from src.tasks.SekijiTask import SekijiTask
+
+        task = self.task(AwakeTask)
+        task.wait_click_ocr = Mock(return_value=True)
+        task.click = Mock()
+        task.Lock_team = Mock(wraps=task.Lock_team)
+        self.set_frame('25c')
+        self.assertTrue(task._enter_solo_battle())
+        self.assertTrue(task._enter_solo_battle())
+        task.Lock_team.assert_called_once_with(task.SOLO_LOCK_BOX, confirm=2)
+        self.set_frame('162')
+        self.assertTrue(task._lock_team())
+        self.assertTrue(task._lock_team())
+        self.assertEqual(task.Lock_team.call_count, 2)
+        task.click.assert_not_called()
+        self.set_frame('193')
+        stone = self.task(SekijiTask)
+        stone.Lock_team = Mock()
+        stone._lock_team()
+        stone.Lock_team.assert_not_called()
+
     def test_followup_from_room_through_loading_to_next_fight(self):
         from src.tasks.SekijiTask import SekijiTask
 

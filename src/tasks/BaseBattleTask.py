@@ -185,6 +185,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             raise ValueError("go_box 为空时必须提供 open_re 与 open_box（面板开启判据）")
         if not team_name:
             return False
+        self.invalidate_lineup_lock()
 
         def panel_open():
             if go_box is None:
@@ -460,11 +461,23 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         self.sleep(rest)
         self.humanize_done()
 
+    def ensure_lineup_locked(self, box, *, scope='', check=None):
+        """同一玩法续场沿用已确认的锁态。专属锁图标可传入自己的确认方法。"""
+        key = (scope, tuple(box))
+        if self._confirmed_lineup == key:
+            return True
+        self.invalidate_lineup_lock()
+        locked = check() if check is not None else self.Lock_team(box, confirm=2)
+        if locked:
+            self._confirmed_lineup = key
+        return locked
+
     def Lock_team(self, confirm_box: tuple, lock: bool = True, confirm: float = 0):
         """切换战斗准备界面的阵容锁：锁定=点挑战直接开打；解锁=出现准备界面（可换预设）。
         所有调用方只在需要改变当前状态时传入 lock，识别不到图标时按原状继续。
         confirm>0：点击后等锁图标真翻到目标态再返回，超时未翻转补点（防截图滞后把
         同一次锁定连点两次翻转回去——爬塔实测定位）；0=旧语义点了即返回。"""
+        self.invalidate_lineup_lock()
         LOCK_NAMES = ["Soul_Lock", "Lock", "Areaboss_Lock", "RealmRaid_Lock","Secret_Lock","Challenge_Lock"]
         NOT_LOCK_NAMES = ["Soul_Not_Lock", "Not_Lock", "Areaboss_Not_Lock", "RealmRaid_Not_Lock","Secret_Not_Lock","Challenge_Not_Lock"]
         box = self.box_of_screen(*confirm_box)
@@ -481,7 +494,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                     self.log_info("保持解锁阵容")
                     return False
                 self.click(res)
-                self.log_info("已锁定阵容")
+                self.log_info("点击阵容锁")
                 if confirm <= 0:
                     return True
                 if self.wait_until(lambda: self.find_one(LOCK_NAMES, threshold=0.8, box=box),

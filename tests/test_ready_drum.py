@@ -122,6 +122,20 @@ class ReadyDrumSequenceTest(unittest.TestCase):
         self.assertEqual(task.wait_battle_start(return_on_ready=True), ('ready', True))
         task.click_box.assert_called_once_with('准备', after_sleep=0.5)
 
+    def test_confirmed_lock_survives_auto_entry_but_not_a_manual_ready_click(self):
+        box = (0.5, 0.7, 0.7, 0.9)
+        for frames, scans in (([['暗'], ['battle']], 1), ([['亮'], ['亮'], ['battle']], 2)):
+            with self.subTest(frames=frames):
+                task = self.task(frames)
+                task.Lock_team = Mock(return_value=True)
+                self.assertTrue(task.ensure_lineup_locked(box))
+                self.assertEqual(task.wait_battle_start()[0], 'battle')
+                self.assertTrue(task.ensure_lineup_locked(box))
+                self.assertEqual(task.Lock_team.call_count, scans)
+                task._humanize_reset()
+                self.assertTrue(task.ensure_lineup_locked(box))
+                self.assertEqual(task.Lock_team.call_count, scans + 1)
+
     def test_popup_replaces_ready_frame_before_click(self):
         task = self.task([['亮'], ['亮'], ['battle']])
         task._coop_gate.side_effect = lambda: setattr(task, 'frame', ['battle'])

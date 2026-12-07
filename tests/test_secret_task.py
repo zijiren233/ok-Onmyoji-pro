@@ -12,6 +12,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import Mock, call
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -131,6 +132,30 @@ class SecretBattleSwapTest(unittest.TestCase):
         self.assertEqual(ocr_clicks.count(('ocr', '出战')), 0)
         box_clicks = [c for c in task.clicks if c[0] == 'box']
         self.assertEqual(box_clicks.count(('box', '准备')), 0)
+
+    def test_confirmed_race_lock_is_reused_and_missing_lock_is_retried(self):
+        for team in ('', '竞速队'):
+            for missed in (True, False):
+                with self.subTest(team=team, missed=missed):
+                    task = self._task(team=team, battles=4)
+                    lock = task.Lock_team
+                    lock_rounds = []
+
+                    def check(box, **kwargs):
+                        if kwargs.get('lock', True):
+                            lock_rounds.append(task.count)
+                            if missed and len(lock_rounds) == 1:
+                                return False
+                        return lock(box, **kwargs)
+
+                    task.Lock_team = Mock(side_effect=check)
+                    self.assertTrue(task.secret_battle())
+                    self.assertEqual(task.battles, 4)
+                    first = 2 if team else 1
+                    self.assertEqual(lock_rounds, [first, first + 1] if missed else [first])
+                    calls = [call(task._LOCK_BOX, lock=False)] if team else []
+                    self.assertEqual(task.Lock_team.call_args_list, calls + [call(task._LOCK_BOX, confirm=2)]
+                                     * len(lock_rounds))
 
     def test_prep_swap_fail_fails_task(self):
         """首场面板换队失败 → 失败即败（准备页已到、未开战）。"""

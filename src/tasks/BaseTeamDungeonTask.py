@@ -12,10 +12,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     经 BuffBattleTask 混入的 HomeBuffMixin 提供；基类内既有开加成调用点保持原位不动。
 
     差异通过类属性与钩子方法参数化：
-    - LOCK_BOX：准备页阵容锁识别区域（相对坐标元组）
+    - LOCK_BOX / SOLO_LOCK_BOX：组队房间和单人选层页的阵容锁区域
     - INVITE_CONFIRM_BOXES：邀请好友确认框区域（第 1/2 位队友各一个）
     - TEAM_SLOT_BOXES / TEAM_WAIT_TIMEOUT：队长模式队友就位检测区域与单个等待上限
-    - ALONE_INITIAL_LOCK：单人模式开始前是否先锁定阵容
     - EXIT_CONFIRM_BOX / LEADER_EXIT_HOME_AND_BACK：队长模式结束确认框与回主页方式
     - MEMBER_FAIL_BACK_HOME / MEMBER_CONFIRM_TIMEOUT：队员模式差异
     - dungeon_page：进入副本导航；_dungeon_team_name：按副本选择预设队伍名
@@ -29,7 +28,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     """
 
     # 子类按副本覆盖的差异参数
-    LOCK_BOX: tuple[float, float, float, float] = (0.01, 0.88, 0.05, 0.95)
+    LOCK_BOX: tuple[float, float, float, float] | None = (0.01, 0.88, 0.05, 0.95)
+    SOLO_LOCK_BOX: tuple[float, float, float, float] | None = None
     # 协战房间「+」空位逐位点击点（第 1 位 c≈(0.504,0.354)、第 2 位 c≈(0.831,0.350)，
     # 共用一点会把第 2 次邀请点在队友 1 头像上）
     INVITE_SLOT_POINTS: tuple[tuple[float, float], ...] = ((0.50, 0.35), (0.83, 0.35))
@@ -45,7 +45,6 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     MEMBER_READY_WAIT = 300
     LEADER_READY_WAIT = 8
     AUTO_READY_FEATURE = None
-    ALONE_INITIAL_LOCK: bool = True
     # 队长模式结束确认弹窗的「确定」按钮区（复核放宽：按钮行 y 0.55-0.66、x 0.53-0.66）
     EXIT_CONFIRM_BOX: tuple[float, float, float, float] = (0.53, 0.55, 0.66, 0.66)
     LEADER_EXIT_HOME_AND_BACK: bool = True
@@ -205,9 +204,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         self.click_relative(0.84, 0.87, after_sleep=1)  # 组队
 
     def _prepare_and_start_battle(self):
-        """在协战房间点击挑战。续场先按原设置锁定阵容。"""
-        if self.count >= 2:
-            self._lock_team()
+        """在协战房间点击挑战。"""
         if self.wait_click_feature('Challenge_Featrue', threshold=0.7, box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
                                    raise_if_not_found=False, time_out=6, after_sleep=0.5):
             self.log_info("已点击房间挑战")
@@ -230,10 +227,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         return True
 
     def _enter_solo_battle(self):
-        """单人从选层页挑战。续场重新锁定阵容，由准备流程确认实际落点。"""
-        if self.count >= 2:
-            # 第二场起重新上锁，否则停在准备界面等人工开战
-            self._lock_team()
+        """单人从选层页锁定阵容并挑战。"""
+        if self.SOLO_LOCK_BOX:
+            self.ensure_lineup_locked(self.SOLO_LOCK_BOX, scope='solo')
         if self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.88, 0.8, 0.98, 0.96),
                                raise_if_not_found=False, time_out=6):
             self.log_info("进入挑战")
@@ -296,8 +292,16 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         return state
 
     def _lock_team(self, lock: bool = True):
-        """锁定（或解锁）准备页阵容锁。"""
-        self.Lock_team(self.LOCK_BOX, lock=lock)
+        """同一房间续场时沿用已确认的阵容锁。"""
+        if not self.LOCK_BOX:
+            return
+
+        def check_room():
+            return self._still_in_room() and self.Lock_team(self.LOCK_BOX, lock=lock, confirm=2)
+
+        if lock:
+            return self.ensure_lineup_locked(self.LOCK_BOX, scope='room', check=check_room)
+        return check_room()
 
     def _wait_battle_result(self):
         """关闭本场结算，胜利画面和奖励页都消失后才计数。"""
@@ -391,7 +395,6 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     def leader_battle(self):
         """队长模式循环：等全部队友到位才开战，直至次数/时限用完。"""
         targets = self._invite_targets()
-        self._lock_team()
         self.count = 1
 
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
@@ -402,6 +405,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             # 下轮循环会重新等（可能在等待窗口内迟到），空位开局游戏侧容忍
             if not self._wait_teammates_ready(targets):
                 self.log_warning("部分队友未到位，照常开战（记缺席）")
+            self._lock_team()
             self._prepare_and_start_battle()
 
             if not self._prepare_dungeon_round() or not self._wait_battle_result():
@@ -437,8 +441,6 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
     def Alone_battle(self):
         """单人模式循环：点挑战 → 战斗 → 结算，直至次数/时限用完。"""
-        if self.ALONE_INITIAL_LOCK:
-            self._lock_team()
         self.count = 1
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
@@ -457,11 +459,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     def Member_battle(self):
         """队员模式循环：跟随队长进战与结算，直至次数/时限用完。"""
         self.count = 1
-        self._lock_team()
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("队员跟随")
                 break
+            self._lock_team()
             state = self._prepare_dungeon_round()
             if state == 'disbanded':
                 self.log_info("队伍已散，队员收工")

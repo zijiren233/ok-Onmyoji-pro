@@ -83,11 +83,16 @@ class BattleEntryMixin:
     READY_DRUM_CONFIRM_MAX_FRAMES = 5
     READY_DRUM_CONFIRM_SECONDS = 1.2
     _auto_check_pending = False
+    _confirmed_lineup = None
+
+    def invalidate_lineup_lock(self):
+        self._confirmed_lineup = None
 
     def _humanize_reset(self):
         super()._humanize_reset()
         self._entry_control = None
         self._auto_check_pending = True
+        self.invalidate_lineup_lock()
 
     def ready_drum_button(self, rect=None):
         """只返回当前帧中可点击的亮色「准备」鼓。锁阵过场的暗鼓也能读出同样的字。"""
@@ -150,6 +155,7 @@ class BattleEntryMixin:
                     return stuck
                 if not self._click_on_frame(frame, self.click_box, button, after_sleep=0.5 if return_on_ready else 0):
                     return None
+                self.invalidate_lineup_lock()
                 clicks += 1
                 if return_on_ready:
                     return 'ready'

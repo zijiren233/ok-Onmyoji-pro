@@ -39,7 +39,6 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
 
     # 八岐大蛇与基类（觉醒流程）默认参数的差异项
     PRESET_PAGE_NAME = "御魂（八岐大蛇）"
-    LOCK_BOX = (0.02, 0.87, 0.27, 0.96)
     INVITE_CONFIRM_BOXES = (
         (0.39, 0.07, 0.62, 0.28),
         (0.72, 0.1, 0.94, 0.29),
@@ -49,7 +48,6 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
         (0.72, 0.07, 0.94, 0.29),
     )
     TEAM_WAIT_TIMEOUT = 60
-    ALONE_INITIAL_LOCK = False
     EXIT_CONFIRM_BOX = (0.32, 0.52, 0.68, 0.67)
     LEADER_EXIT_HOME_AND_BACK = False
     MEMBER_FAIL_BACK_HOME = True
@@ -295,6 +293,8 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
             self.snapshot('智能匹配后未进入房间')
             return False
         if state == 'room':
+            self._lock_team()
+
             def departed():
                 if self._stamina_recent() or self._time_up():
                     return 'limit'
@@ -350,6 +350,7 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
 
     def _rejoin_matched_room(self):
         """结算落在其他页面时先回庭院，再匹配所选御魂层。"""
+        self.invalidate_lineup_lock()
         if self.count > 1 and not self._find_home_features():
             self.log_info("战斗结束后已不在房间，回主页重新匹配")
             self.Back_Home()
