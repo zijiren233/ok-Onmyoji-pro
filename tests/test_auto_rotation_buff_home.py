@@ -349,6 +349,7 @@ class BuffEarlyOpenTest(unittest.TestCase):
         t.open_buff = lambda *a, **k: self.fail("hero_page 不应再开加成")
         t.into_explore = lambda: True
         t.wait_click_feature = lambda *a, **k: True
+        t.ocr = lambda *a, **kw: [FakeOcrBox("英杰试炼")]   # 到达判据：页面标题
         t.wait_ocr = lambda *a, **k: [FakeOcrBox("源氏")]
         t.sleep = lambda *a: None
         self.assertTrue(t.hero_page())

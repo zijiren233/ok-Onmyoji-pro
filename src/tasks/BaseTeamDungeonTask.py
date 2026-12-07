@@ -353,7 +353,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
     def leader_page(self):
         """从副本页面创建不公开协战队伍（点创建后以「协战队伍」标题确认进房，
-        与组队大厅 create_team 同口径）。"""
+        与组队大厅 create_team 同口径）。现状：觉醒/石距/御魂子类经大厅建队
+        （dungeon_page 置 _hub_room_ready）或覆写本方法（真蛇），这条场景链
+        当前无实际调用方，作为共享骨架保留。"""
         if self.ocr_and_click(['组队'], box=self.box_of_screen(0.74, 0.82, 0.83, 0.92)):
             self.log_info('点击组队')
         self.sleep(0.5)

@@ -148,7 +148,13 @@ class TrueOrochiTask(BaseTeamDungeonTask):
             return False
         self.log_info("已选择「不公开/仅邀请」")
         self.click_relative(*self.CREATE_CLICK, after_sleep=1)
-        return True
+        # 点创建后以「协战队伍」标题确认进房（与基类/组队大厅同口径），
+        # 未进房时失败归因落在建队环节而非下游邀请
+        if self._room_title_visible(time_out=8):
+            return True
+        self.snapshot("真蛇-建队后未进入协战房间")
+        self.log_warning("点创建后未确认进入协战房间")
+        return False
 
     # ---------- 开战链（挑战 → 准备 → 自动准备） ----------
 

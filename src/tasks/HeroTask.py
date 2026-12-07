@@ -109,24 +109,33 @@ class HeroTask(BuffBattleTask):
         # buff 主页化：加成已在任务开头于主页（庭院）提前开启（_open_buff_early），探索途中
         # 不再开；加成只在主页操作（buff 主页化最终形态），调用点时序变化也不做探索途中补开
         # 探索底栏默认收起，「英杰」不在画面内（48 号收起态实测 Exploration_Hero 分 0.3007、
-        # 49 号展开态 0.9925）：先试展开态匹配，收起则点 »（Exploration_Expand）展开再匹配；
-        # 仍未命中则明确失败，不再盲跑后续识别
-        if not self.wait_click_feature('Exploration_Hero', threshold=0.7,
+        # 49 号展开态 0.9925）：先试展开态匹配，收起则点 »（Exploration_Expand）展开再匹配
+        def click_hero():
+            if self.wait_click_feature('Exploration_Hero', threshold=0.7,
                                        box=self.B('bottom'),
                                        raise_if_not_found=False, time_out=1.5, after_sleep=0.8):
+                self.log_info("点击英杰试炼")
+                return
             if not self.wait_click_feature('Exploration_Expand', threshold=0.8,
                                            box=self.box_of_screen(0.54, 0.91, 0.61, 0.99),
                                            raise_if_not_found=False, time_out=1.5, after_sleep=0.8):
                 self.click_rect_random((0.562, 0.93, 0.60, 0.99), after_sleep=0.8)
-            if not self.wait_click_feature('Exploration_Hero', threshold=0.7,
-                                           box=self.B('bottom'),
-                                           raise_if_not_found=False, time_out=3, after_sleep=1):
+            if self.wait_click_feature('Exploration_Hero', threshold=0.7,
+                                       box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=3, after_sleep=1):
+                self.log_info("点击英杰试炼")
+            else:
                 self.log_warning("展开底栏后仍未找到英杰试炼入口")
-                return False
-            self.log_info("点击英杰试炼")
-        if self.wait_ocr(match=re.compile("英杰|试炼"), box=self.box_of_screen(0, 0, 0.23, 0.2),
-                         time_out=6,raise_if_not_found=False):
+
+        # 以「英杰试炼」标题确认到达（与御灵同款页面家族锚；点击被吞补点一次）
+        if self.click_entry_confirm(
+                click_hero,
+                lambda: self.ocr(match=re.compile("英杰|试炼"), box=self.box_of_screen(0, 0, 0.23, 0.2)),
+                window=6):
             self.log_info("进入英杰试炼")
+        else:
+            self.log_warning("未确认进入英杰试炼页面")
+            return False
         res = self.wait_ocr(box=self.box_of_screen(0.02, 0.85, 0.11, 0.99),
                             time_out=6, raise_if_not_found=False)
         if not res:

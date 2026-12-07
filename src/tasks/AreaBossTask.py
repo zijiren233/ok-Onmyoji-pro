@@ -183,7 +183,8 @@ class AreaBossTask(BaseBattleTask):
                 if challenge := self.wait_ocr(match=re.compile('挑战'),
                                               box=self.box_of_screen(0.85, 0.71, 0.95, 0.82),
                                               raise_if_not_found=False, time_out=2):
-                    self.Lock_team((0.86, 0.88, 1, 1))
+                    # 换队当场可能重置锁态：补锁等翻转确认（confirm=2 防双击回翻）
+                    self.Lock_team((0.86, 0.88, 1, 1), confirm=2)
                     self.click_box(challenge[0], after_sleep=0.5)
                     self.log_info("换队后检测到「挑战」按钮，已锁定并点击开战")
                     if self._boss_daily_cap_toast():

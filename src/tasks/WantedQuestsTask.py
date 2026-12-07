@@ -435,8 +435,10 @@ class WantedQuestsTask(BaseBattleTask):
                 # 准备页死角（Back_Home 穿不透准备页）
                 self._exit_secret_page(True)
                 return False
-            # 预设面板刚出战收起：页面早已落定，单帧亮鼓即点（换队后重载口径不在此处）
-            state, _ = self.wait_battle_start(self.secret_battle_entry_state, quick_drum=True)
+            # 仅换队那一场面板刚出战收起、页面早已落定：单帧亮鼓即点；
+            # 未换队的场次准备页全新加载，保持两次亮鼓确认
+            state, _ = self.wait_battle_start(self.secret_battle_entry_state,
+                                              quick_drum=bool(team_name))
             if not state:
                 if self._stamina_recent():
                     self._stamina_quit("悬赏秘闻推荐")
@@ -802,10 +804,10 @@ class WantedQuestsTask(BaseBattleTask):
                 if not self.switch_team_by_page_preset(team_name, group_name=group_name):
                     self.log_warning("碎片副本页「队伍预设」面板换队失败（找不到队伍或面板未响应），结束任务")
                     return False
-            # 锁定阵容，下一场可直接开战。换队后必须复检（换队可能重置锁态）；
+            # 锁定阵容，下一场可直接开战。换队当场可能重置锁态：补锁等翻转确认；
             # 未换队的续卡自动确认成功后沿用已锁阵容，不再每卡重检
             if team_name:
-                self.Lock_team((0.82, 0.66, 0.96, 0.8))
+                self.Lock_team((0.82, 0.66, 0.96, 0.8), confirm=2)
             else:
                 self.lock_lineup_while_auto_pending((0.82, 0.66, 0.96, 0.8))
             self.sleep(1)

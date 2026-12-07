@@ -358,8 +358,9 @@ class RealmRaidTask(BaseBattleTask):
             else:
                 self.log_warning("找不到探索底栏突破入口")
 
-        # 以突破页多重旁证确认到达（点击被吞补点一次）
-        if self.click_entry_confirm(click_raid, self._raid_page_visible, window=6):
+        # 以突破页多重旁证确认到达（点击被吞补点一次）；单帧判据不内嵌阻塞等待，
+        # 确认窗的节奏由 click_entry_confirm 轮询控制
+        if self.click_entry_confirm(click_raid, lambda: self._raid_page_visible(0), window=6):
             self.info_set("步骤", "进入结界突破")
             self.log_info("进入突破页面")
             return True
@@ -1013,12 +1014,16 @@ class RealmRaidTask(BaseBattleTask):
                 return remaining
         return None
 
-    def _ryou_reenter(self):
-        """卡片面板滞留时通过回主页再重进寮页来关闭面板。"""
+    def _ryou_reenter(self) -> bool:
+        """卡片面板滞留时通过回主页再重进寮页来关闭面板。确认已在寮页签返回 True；
+        重进或页签切换失败返回 False，调用方须结束寮阶段（个人页 3x3 盘面不能
+        按寮页 2x4 归位解读）。"""
         self.log_info("回主页后重新进入寮突破页（关掉卡片面板）")
         self.Back_Home()
         if not self.RealmRaid_page():
-            return
+            self.snapshot("寮页重进失败")
+            self.log_warning("回主页重进突破页失败，结束寮阶段")
+            return False
         # 「刷新」按钮仅个人页可见：页签点击落空滞留个人页时补点一次，防止寮流程用
         # 2x4 归位误读个人页 3x3 盘面（21 点后不限次窗口无「击败次数」HUD 可依赖，
         # 故以个人页独有锚的消失为准）
@@ -1027,12 +1032,13 @@ class RealmRaidTask(BaseBattleTask):
                                  raise_if_not_found=False, time_out=1.5):
                 if attempt:
                     self.log_info("补点页签后已离开个人页")
-                return
+                return True
             self.log_warning("仍在个人页签（「刷新」按钮可见），补点「阴阳寮」页签")
             self.click_relative(0.95, 0.6)  # 右侧「阴阳寮」页签
             self.sleep(0.5)
         self.snapshot("寮页签切换未确认")
-        self.log_warning("未能确认切到寮页签")
+        self.log_warning("未能确认切到寮页签，结束寮阶段")
+        return False
 
     # ---------- 失败标记识别与寮突破失败名单 ----------
     # 寮突破结合当日失败名单（<配置目录>/ryou_failed.json，按 0 点换日，与游戏每日刷新一致）与画面失败标记跳过打输过的目标；
@@ -1237,7 +1243,8 @@ class RealmRaidTask(BaseBattleTask):
                 self.log_warning(f"第 {target} 个目标未能开战，换下一张")
                 self.snapshot(f"寮页-第{target}个未开战")
                 skipped.add(target)
-                self._ryou_reenter()
+                if not self._ryou_reenter():
+                    return False   # 滞留个人页时不能按寮页盘面继续读卡
                 continue
             if entry == 'battle':
                 self.apply_battle_controls(first_battle=not auto_checked)

@@ -189,7 +189,8 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
                 # 罩在「觉醒材料」上，永远兜不住「御魂」）
                 self.log_info("已点击「御魂」入口")
             else:
-                self.log_warning('找不到探索底栏「御魂」入口', screenshot=True)
+                # 补点会重走闭包，此处只记日志不重复留证；失败留证统一在下方出口
+                self.log_warning('找不到探索底栏「御魂」入口')
 
         # 29 号截图：御魂标题在左上 (0.11-0.17, 0-0.1)；以标题确认到达（点击被吞补点一次），
         # 未确认页面前不盲点八岐大蛇坐标

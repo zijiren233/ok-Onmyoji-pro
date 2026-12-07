@@ -166,18 +166,26 @@ class RyouReenterTabVerifyTest(unittest.TestCase):
         task = _fake(RealmRaidTask)
         task.Back_Home = lambda: None
         task.RealmRaid_page = lambda: True
-        task._ryou_reenter()
+        self.assertTrue(task._ryou_reenter())
         self.assertEqual(task.clicks, [])
 
-    def test_stuck_on_personal_reclicks_tab_then_gives_up_with_evidence(self):
+    def test_stuck_on_personal_reclicks_tab_then_reports_failure(self):
         task = _fake(RealmRaidTask)
         task.Back_Home = lambda: None
         task.RealmRaid_page = lambda: True
         task.texts = [(0.8, 0.85, '刷新 4:59')]
-        task._ryou_reenter()
+        self.assertFalse(task._ryou_reenter())   # 滞留个人页：调用方须结束寮阶段
         tab_clicks = [c for c in task.clicks if c[0] == 'rel' and c[1] == (0.95, 0.6)]
         self.assertEqual(len(tab_clicks), 2)
         self.assertIn("寮页签切换未确认", task.snapshots)
+
+    def test_reenter_navigation_failure_reports_false(self):
+        task = _fake(RealmRaidTask)
+        task.Back_Home = lambda: None
+        task.RealmRaid_page = lambda: False
+        self.assertFalse(task._ryou_reenter())
+        self.assertEqual(task.clicks, [])
+        self.assertIn("寮页重进失败", task.snapshots)
 
 
 @_requires_ok

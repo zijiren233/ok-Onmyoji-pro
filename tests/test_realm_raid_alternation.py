@@ -59,7 +59,7 @@ def _fake(config=None, page_visible=True, tickets=20, ryou_attempts=6,
         return True
 
     task.RealmRaid_page = lambda: task.navigations.append('raid') or True
-    task._raid_page_visible = lambda: task.page_visible
+    task._raid_page_visible = lambda *a, **k: task.page_visible
     task._personal_tickets = lambda: task.tickets_now
     task._ryou_attempts = lambda: task.ryou_left
     task._daily_capped = lambda name: False

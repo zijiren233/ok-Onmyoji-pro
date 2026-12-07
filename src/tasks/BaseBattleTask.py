@@ -487,7 +487,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         """自动战斗确认成功（_auto_check_pending 清除）后续场沿用已确认的锁定阵容，
         不再逐场重检；自动未确认或状态不确定时逐场复检并锁定。任意一场确认成功即
         生效，不限首场。锁态若真被游戏重置，挑战会落回准备页由等待流程处理，
-        不影响完成条件。预设换队后的补锁不经本方法（换队后必须复检，见各调用方）。"""
+        不影响完成条件。换队当场可能重置锁态，换队后的补锁由调用方直调 Lock_team
+        不经本方法；换队发生在 run 入口（循环外一次性）的玩法，首轮复检依赖
+        _humanize_reset 后 _auto_check_pending 必为 True 的时序，仍经本方法。"""
         if self._auto_check_pending:
             return self.Lock_team(confirm_box, lock=True, confirm=confirm)
         return True

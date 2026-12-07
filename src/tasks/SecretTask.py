@@ -166,8 +166,10 @@ class SecretTask(BaseBattleTask):
                     # 准备页死角（Back_Home 穿不透准备页）
                     self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
                     return self._layer_table_fail_exit()
-            # 预设面板刚出战收起：页面早已落定，单帧亮鼓即点（换队后重载口径不在此处）
-            state, _ = self.wait_battle_start(self.secret_battle_entry_state, quick_drum=True)
+            # 仅换队那一场面板刚出战收起、页面早已落定：单帧亮鼓即点；
+            # 其余场次（层表点击/锁定直开）不经准备页或全新加载，保持两次亮鼓确认
+            state, _ = self.wait_battle_start(self.secret_battle_entry_state,
+                                              quick_drum=swap_team)
             if not state:
                 if self._stamina_recent():
                     self._stamina_quit("秘闻竞速")
