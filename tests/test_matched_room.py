@@ -23,7 +23,7 @@ if OK_AVAILABLE:
     from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
     from src.tasks.NianBeastTask import NianBeastTask
     from src.tasks.TrueOrochiTask import TrueOrochiTask
-    from tests.test_team_hub import FakePrimitives
+    from tests.test_team_hub import FakeFrame, FakePrimitives
 
 
 class _RoomPrimitives(FakePrimitives):
@@ -92,6 +92,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
     def test_round_member_follow_ready_only(self):
         """挑战钮缺位=成员跟随：准备页「准备」点中即置位链路标记，切自动后交结算。"""
         t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
         t.features.append((0.91, 0.65, "Trueorochi_Auto_Ready"))
         drum = object()
         t.new_ready_drum_check = Mock(return_value=lambda: drum)
@@ -108,6 +109,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
     def test_round_leader_clicks_challenge(self):
         """队长点房间「挑战」后直接开战，跳过准备鼓。"""
         t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
         t.features.append((0.93, 0.83, "Challenge_Featrue"))  # ROOM_CHALLENGE_BOX 内
         t.on_click = lambda *_: t.add_text(0.54, 0.97, '妖术')
         t.new_ready_drum_check = Mock(return_value=lambda: None)

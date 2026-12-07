@@ -82,6 +82,26 @@ class BattleEntryMixin:
     AUTO_SWITCH_RETRY_DELAY = 0.7
     READY_DRUM_CONFIRM_MAX_FRAMES = 5
     READY_DRUM_CONFIRM_SECONDS = 1.2
+    _auto_check_pending = False
+
+    def _humanize_reset(self):
+        super()._humanize_reset()
+        self._entry_control = None
+        self._auto_check_pending = True
+
+    def _click_on_frame(self, frame, click, target, *, after_sleep):
+        """先处理协作弹窗。画面仍是识别时的那一帧才派发点击。"""
+        self._coop_gate()
+        if self.frame is not frame:
+            return False
+        # click_box 和 click_relative 内部还会进入 click，同一次输入只需处理一次弹窗。
+        saved = getattr(self, '_coop_gate_suspend', False)
+        self._coop_gate_suspend = True
+        try:
+            click(target, after_sleep=after_sleep)
+        finally:
+            self._coop_gate_suspend = saved
+        return True
 
     def ready_drum_button(self, rect=None):
         """只返回当前帧中可点击的亮色「准备」鼓。锁阵过场的暗鼓也能读出同样的字。"""
@@ -138,11 +158,13 @@ class BattleEntryMixin:
             poll_delay = self.BATTLE_POLL_INTERVAL
             if state := observe():
                 return state
+            frame = self.frame
             if button := check_drum():
                 if clicks == 3:
                     return stuck
+                if not self._click_on_frame(frame, self.click_box, button, after_sleep=0.5 if return_on_ready else 0):
+                    return None
                 clicks += 1
-                self.click_box(button, after_sleep=0.5 if return_on_ready else 0)
                 if return_on_ready:
                     return 'ready'
                 poll_delay = 0.5
@@ -158,21 +180,22 @@ class BattleEntryMixin:
         return state, bool(clicks)
 
     def prepare_battle(self, *, first_battle, observe=None):
-        """点击挑战后的常规准备流程。首场确认自动，后续只处理配置的绿标。"""
+        """点击挑战后等待准备或开战，只在战斗中设置自动和绿标。"""
         state, _ = self.wait_battle_start(observe)
         if state == 'battle':
             self.apply_battle_controls(first_battle=first_battle)
         return state
 
     def apply_battle_controls(self, *, first_battle):
-        """首场确认自动并按配置点绿标，续场只处理绿标。"""
-        if first_battle:
+        """首场确认自动，首场已结算或未读清时留到下一场确认。"""
+        if first_battle or self._auto_check_pending:
             return self.change_auto()
         return self.click_green()
 
-    def _read_battle_controls(self):
+    def _read_battle_controls(self, frame):
         """左下模式按钮优先，只有读不到时才查右下式神技能栏。"""
-        frame = self.frame
+        if frame is None:
+            return []
         hits = self.ocr(match=re.compile(r'^(?:自动|手动)$'), box=self.box_of_screen(*self.BATTLE_MODE_BOX), frame=frame)
         if hits:
             if any(hit.name != hits[0].name for hit in hits[1:]):
@@ -200,7 +223,7 @@ class BattleEntryMixin:
 
     def battle_controls_visible(self):
         frame = self.frame
-        controls = self._read_battle_controls()
+        controls = self._read_battle_controls(frame)
         if controls and isinstance(frame, np.ndarray) and self.frame is frame:
             self._entry_control = ref(frame), time.monotonic(), controls
         return bool(controls)
@@ -240,7 +263,7 @@ class BattleEntryMixin:
             if controls is None:
                 if self.battle_result_visible():
                     return 'settled'
-                controls = self._read_battle_controls()
+                controls = self._read_battle_controls(frame)
             if not controls or self.frame is not frame:
                 saw_manual = False
                 return None
@@ -252,7 +275,8 @@ class BattleEntryMixin:
                 if button.name != '自动' and len(controls) < 2:
                     return None
                 if target := self.GreenNum:
-                    self.click_rect_random(self.green_rects[target], after_sleep=1)
+                    if not self._click_on_frame(frame, self.click_rect_random, self.green_rects[target], after_sleep=1):
+                        return None
                 return 'auto'
 
             if not switch_manual or attempts >= 2 or time.monotonic() < retry_after:
@@ -263,11 +287,11 @@ class BattleEntryMixin:
             saw_manual = False
             # 仅在将要切换时核对技能栏，自动阵容已展开时等待模式按钮文字稳定。
             skills = self.ocr(match=self.BATTLE_SKILL_RE, box=self.box_of_screen(*self.BATTLE_SKILL_BOX), frame=frame)
-            if len(skills) < 2 and self.frame is frame:
-                self.click(button, after_sleep=0)
-                attempts += 1
-                retry_after = time.monotonic() + self.AUTO_SWITCH_RETRY_DELAY
-                self.log_info("已点击手动，等待自动战斗生效" if attempts == 1 else "仍为手动，已补点一次")
+            if len(skills) >= 2 or not self._click_on_frame(frame, self.click, button, after_sleep=0):
+                return None
+            attempts += 1
+            retry_after = time.monotonic() + self.AUTO_SWITCH_RETRY_DELAY
+            self.log_info("已点击手动，等待自动战斗生效" if attempts == 1 else "仍为手动，已补点一次")
             return None
 
         if (cached := self._take_entry_control()) and (state := check(cached)):
@@ -280,7 +304,9 @@ class BattleEntryMixin:
 
     def change_auto(self):
         """确认自动或已结算。手动切换后重新确认，绿标只点一次。"""
-        return bool(self._wait_auto_control(switch_manual=True, timeout=5))
+        state = self._wait_auto_control(switch_manual=True, timeout=5)
+        self._auto_check_pending = state != 'auto'
+        return bool(state)
 
     def click_green(self):
         """仅在自动战斗界面点击配置的绿标，战斗结束时直接返回。"""

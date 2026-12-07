@@ -18,6 +18,7 @@ class ReadyDrumSequenceTest(unittest.TestCase):
 
         task = object.__new__(Replay)
         task.click_box = Mock()
+        task._coop_gate = Mock()
         task.sleep = Mock()
         task.log_info = Mock()
         task.log_warning = Mock()
@@ -121,8 +122,46 @@ class ReadyDrumSequenceTest(unittest.TestCase):
         self.assertEqual(task.wait_battle_start(return_on_ready=True), ('ready', True))
         task.click_box.assert_called_once_with('准备', after_sleep=0.5)
 
+    def test_popup_replaces_ready_frame_before_click(self):
+        task = self.task([['亮'], ['亮'], ['battle']])
+        task._coop_gate.side_effect = lambda: setattr(task, 'frame', ['battle'])
+        self.assertEqual(task.wait_battle_start(return_on_ready=True), ('battle', False))
+        task.click_box.assert_not_called()
+
 
 class ReadyDrumFrameTest(VisionFrameTest):
+    @requires_local_frames('321', '322')
+    def test_conflicting_mode_and_skills_wait_for_a_consistent_frame(self):
+        import cv2
+        from src.tasks.BondlingTask import BondlingTask
+
+        task = self.task(BondlingTask)
+        self.set_frame('321')
+        auto = task.frame
+        mode = task.box_of_screen(*task.BATTLE_MODE_BOX)
+        mode_area = (slice(mode.y, mode.y + mode.height), slice(mode.x, mode.x + mode.width))
+        self.set_frame('322')
+        conflict = auto.copy()
+        conflict[mode_area] = task.frame[mode_area]
+        task.click = Mock()
+        task.config['Green Enable'] = 1
+        for width in (1280, 1920):
+            with self.subTest(width=width):
+                height = width * 9 // 16
+                self.executor.method = SimpleNamespace(width=width, height=height)
+                final = cv2.resize(auto, (width, height))
+                def poll(check, **_):
+                    for _ in range(3):
+                        self.executor.frame = cv2.resize(conflict, (width, height))
+                        self.assertIsNone(check())
+                    self.executor.frame = final
+                    return check()
+                task.wait_until = poll
+                task.click_rect_random = Mock(side_effect=lambda *a, **kw: self.assertIs(task.frame, final))
+                self.assertTrue(task.change_auto())
+                task.click.assert_not_called()
+                task.click_rect_random.assert_called_once()
+
     @requires_local_frames('321a', '321', '322')
     def test_bondling_auto_and_manual_toggle_on_distinct_frames(self):
         from src.tasks.BondlingTask import BondlingTask
@@ -133,7 +172,7 @@ class ReadyDrumFrameTest(VisionFrameTest):
                 task = self.task(BondlingTask)
                 clicks = []
                 self.set_frame(frames[0])
-                self.assertEqual(task._read_battle_controls()[0].name, '手动' if frames[0] == '322' else '自动')
+                self.assertEqual(task._read_battle_controls(task.frame)[0].name, '手动' if frames[0] == '322' else '自动')
                 def replay(check, **_):
                     for page in frames:
                         self.set_frame(page)

@@ -71,6 +71,7 @@ class ChangeAutoVictoryTest(unittest.TestCase):
                 task.on_click('click', a[0])
 
         task.click = _click
+        task._coop_gate = mock.Mock()
         return task
 
     def test_victory_during_window_skips_detection(self):
@@ -211,6 +212,59 @@ class ChangeAutoVictoryTest(unittest.TestCase):
                     self.assertEqual(task.prepare_battle(first_battle=first), state)
                     self.assertEqual(task.change_auto.called, first and state == 'battle')
                     self.assertEqual(task.click_green.called, not first and state == 'battle')
+
+    def test_next_battle_retries_auto_until_a_mode_is_confirmed(self):
+        for entry, reads in (('settled', []), ('battle', ['settled']), ('battle', [None])):
+            with self.subTest(entry=entry, reads=reads):
+                task = self._task([], [])
+                task._humanize_reset()
+                task.wait_battle_start = mock.Mock(return_value=(entry, False))
+                task._wait_auto_control = mock.Mock(side_effect=[*reads, 'auto', 'auto'])
+                task.prepare_battle(first_battle=True)
+                self.assertTrue(task.apply_battle_controls(first_battle=False))
+                self.assertFalse(task.apply_battle_controls(first_battle=False))  # 已确认且未配置绿标
+                task._humanize_reset()
+                self.assertTrue(task.apply_battle_controls(first_battle=False))
+                self.assertEqual(task._wait_auto_control.call_count, 2 + len(reads))
+
+    def test_popup_handling_before_cached_green_discards_the_click(self):
+        import numpy as np
+
+        task = self._task([], [(0.049, 0.919, '自动')])
+        task.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        task.config['Green Enable'] = 1
+        task.green_rects = {1: (0.08, 0.71, 0.12, 0.79)}
+        self.assertTrue(task.battle_controls_visible())
+        def close_popup():
+            task.frame = task.frame.copy()
+            task.features = [(0.3, 0.3, 'Battle_Success')]
+        task._coop_gate = close_popup
+        # 真实点击入口在派发之前会处理弹窗。底层点击仍由 FakePrimitives 记录。
+        def dispatch(*args, **kwargs):
+            if not getattr(task, '_coop_gate_suspend', False):
+                task._coop_gate()
+            FakePrimitives.click_relative(task, *args, **kwargs)
+        task.click_relative = dispatch
+        self.assertTrue(task.change_auto())
+        self.assertEqual(task.clicks, [])
+
+    def test_popup_before_manual_switch_does_not_consume_an_attempt(self):
+        task = self._task([], [(0.05, 0.92, '手动')])
+        def poll(check, **_):
+            for index in range(4):
+                task.frame = object()
+                self.assertIsNone(check())
+                self.assertEqual(len(task.clicks), int(index == 3))
+            task.frame = object()
+            task.texts = [(0.05, 0.92, '自动')]
+            return check()
+        def interrupt_once():
+            task.frame = object()
+            task._coop_gate.side_effect = None
+        task._coop_gate.side_effect = interrupt_once
+        task.wait_until = poll
+        self.assertTrue(task.change_auto())
+        self.assertEqual(task.clicks, [('click', '手动')])
 
 
 @_requires_ok
