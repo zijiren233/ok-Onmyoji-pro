@@ -175,7 +175,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                                   open_re=None, open_box=None,
                                   confirm_box=(0.38, 0.52, 0.72, 0.72),
                                   entry_text="队伍预设", go_text="出战", max_pages=4,
-                                  scrollbar=None):
+                                  scrollbar=None, confirm_dialogs=True):
         """按队伍名选择预设，面板收起后返回成功。
 
         点击卡片直接出战的面板使用 open_re 和 open_box 判断开合。
@@ -282,14 +282,17 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 close_panel()
                 return False
             # 点「出战」后可能弹出御魂不一致/覆盖预设确认弹窗，限定按钮行区域点「确定」（最多两层）。
+            # 只有页面级「队伍预设」（同时换御魂+队伍）会弹；准备页「预设」只换出战式神，
+            # 点出战无提示直接关闭，prep_panel_swap 传 confirm_dialogs=False 跳过探测。
             # 无弹窗的常态（预设本就一致）不该等满超时：首探 1.2s 已覆盖弹窗渲染，
             # 迟到弹窗由下方「面板没有收起」重试分支兜底
-            for _dlg in range(2):
-                if not self.wait_click_ocr(match=re.compile('^确定$'), box=self.box_of_screen(*confirm_box),
-                                           raise_if_not_found=False,
-                                           time_out=1.2 if _dlg == 0 else 1, after_sleep=0.8):
-                    break
-                self.log_info("预设出战确认弹窗：已点「确定」")
+            if confirm_dialogs:
+                for _dlg in range(2):
+                    if not self.wait_click_ocr(match=re.compile('^确定$'), box=self.box_of_screen(*confirm_box),
+                                               raise_if_not_found=False,
+                                               time_out=1.2 if _dlg == 0 else 1, after_sleep=0.8):
+                        break
+                    self.log_info("预设出战确认弹窗：已点「确定」")
             if self.wait_until(lambda: not panel_open(), time_out=3, settle_time=0,
                                raise_if_not_found=False):
                 self.log_info(f"已在页面「{entry_text}」里选中「{team_name}」并出战")
@@ -590,13 +593,14 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         """准备页左下「预设」面板按队伍名换出战式神（点出战无提示直接关闭；只换式神
         不换御魂，御魂走式神录 A 类）。复用 switch_team_by_page_panel（与突破/狩猎战
         共用面板，队名按完整名称匹配，兼容编号前缀如「5魂土」）；可选 group_name 先
-        定位分组再找队伍，留空在当前分组直接找。失败即败由调用方收尾。"""
+        定位分组再找队伍，留空在当前分组直接找。失败即败由调用方收尾。
+        确认弹窗探测关闭：准备页面板从不弹确认框，探测是纯空等。"""
         return self.switch_team_by_page_panel(
             team_name, group_name,
             entry_box=self.PREP_PANEL_ENTRY_BOX, entry_point=self.PREP_PANEL_ENTRY_POINT,
             group_box=self.PREP_PANEL_GROUP_BOX, name_box=self.PREP_PANEL_NAME_BOX,
             go_box=self.PREP_PANEL_GO_BOX, entry_text="预设",
-            scrollbar=self.PREP_PANEL_SCROLLBAR)
+            scrollbar=self.PREP_PANEL_SCROLLBAR, confirm_dialogs=False)
 
     def _buff_state(self, match):
         """根据加成行内「剩余时间牌」颜色判断开关状态（黄牌=已开启，红牌=未开启）。
