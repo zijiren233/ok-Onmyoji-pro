@@ -28,7 +28,21 @@ if OK_AVAILABLE:
     from src.tasks.BaseBattleTask import BaseBattleTask
     from src.tasks.GameEventsBattleTask import GameEventsBattleTask
     from src.tasks.WantedQuestsTask import WantedQuestsTask
+    from src.tasks.mixins import navigation
     from tests.test_team_hub import FakeFrame, FakePrepDrum, FakePrimitives
+
+
+class _EntryClock:
+    """脚本时钟：每次 time() 返回当前值并 +step，替代 click_entry_confirm 真实确认窗等待。"""
+
+    def __init__(self, step=0.2, start=1000.0):
+        self.now = start
+        self.step = step
+
+    def time(self):
+        t = self.now
+        self.now += self.step
+        return t
 
 
 def _rows_214_texts():
@@ -853,6 +867,7 @@ class EmptyNameSkipSemanticsTest(unittest.TestCase):
             with self.subTest(applied=applied, home=home):
                 task = self._task(True, "魂土队")
                 task.features = [(0.5, 0.9, 'Home_Shikigami_Chronicles')]
+                task.texts = [(0.28, 0.13, '预设')]   # 已在式神录页（入口 pre_check 直达）
                 task._preset_tab_apply_souls = Mock(return_value=applied)
                 task._home_visible = Mock(return_value=home)
                 task.click_rect_random = Mock()
@@ -888,6 +903,67 @@ class EmptyNameSkipSemanticsTest(unittest.TestCase):
         self.assertIsNone(task._secret_preset_team())
         task.config["Secret Team Name"] = "秘闻队"
         self.assertEqual(task._secret_preset_team(), "秘闻队")
+
+
+@_requires_ok
+class ShikigamiEntryConfirmTest(unittest.TestCase):
+    """主页底栏进式神录：以「预设」页签确认到达——已在页不点、生效直达、
+    模板失灵走 OCR 兜底、始终进不去按失败收尾（补点上限 2 次）。"""
+
+    def _task(self):
+        class FakeBattle(FakePrimitives, BaseBattleTask):
+            frame = None
+
+        task = FakeBattle()
+        task.config = {"Preset Enable": True, "Team Name": "魂土队"}
+        task.features = [(0.5, 0.9, 'Home_Shikigami_Chronicles')]
+        task._preset_tab_apply_souls = Mock(return_value=True)
+        task._home_visible = Mock(return_value=True)
+        task.in_home_and_back = Mock(return_value=True)
+        task.click_rect_random = Mock()
+        return task
+
+    def test_already_on_page_skips_click(self):
+        task = self._task()
+        task.texts = [(0.28, 0.13, '预设')]
+        self.assertTrue(task._shikigami_apply_souls('魂土队'))
+        self.assertEqual(task.clicks, [])
+
+    def test_effective_click_confirms_once(self):
+        task = self._task()
+
+        def on_click(kind, key):
+            if kind == 'feature':
+                task.texts = [(0.28, 0.13, '预设')]   # 底栏点击生效 → 式神录页签条出现
+
+        task.on_click = on_click
+        with patch.object(navigation, 'time', _EntryClock()):
+            self.assertTrue(task._shikigami_apply_souls('魂土队'))
+        self.assertEqual(task.clicks, [('feature', 'Home_Shikigami_Chronicles')])
+
+    def test_swallowed_click_retries_via_ocr_fallback(self):
+        task = self._task()
+        task.texts = [(0.5, 0.9, '式神')]   # 底栏图标模板失灵，OCR 兜底可找到入口
+
+        def on_click(kind, key):
+            if kind == 'feature':
+                task.features = []           # 首点被吞且图标短暂不可见（转场动画）
+            elif key == '式神':
+                task.texts = [(0.28, 0.13, '预设')]
+
+        task.on_click = on_click
+        with patch.object(navigation, 'time', _EntryClock()), \
+                 patch.object(navigation, 'random', Mock(uniform=lambda a, b: 0.01)):
+            self.assertTrue(task._shikigami_apply_souls('魂土队'))
+        self.assertEqual([k for k, _ in task.clicks], ['feature', 'ocr'])
+
+    def test_entry_never_opens_fails_cleanly(self):
+        task = self._task()
+        with patch.object(navigation, 'time', _EntryClock(step=0.5)), \
+                 patch.object(navigation, 'random', Mock(uniform=lambda a, b: 0.01)):
+            self.assertFalse(task._shikigami_apply_souls('魂土队'))
+        # 补点上限：底栏模板点击 ×2（模板持续命中，OCR 兜底不触发）
+        self.assertEqual([k for k, _ in task.clicks], ['feature', 'feature'])
 
 
 @_requires_ok

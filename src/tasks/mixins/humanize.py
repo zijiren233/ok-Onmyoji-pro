@@ -399,9 +399,19 @@ class HumanizeMixin:
 
     def _idle_shikigami(self):
         """进入式神录短暂停留后返回主页，返回 entered 或 entry_not_found。"""
-        if not self.wait_click_feature('Home_Shikigami_Chronicles', threshold=0.7,
+        def click_shikigami():
+            # 底栏模板优先、OCR 兜底；补点时闭包内重新定位入口，防点击被吞后误在庭院发呆
+            if self.wait_click_feature('Home_Shikigami_Chronicles', threshold=0.7,
                                        box=self.B('bottom'), raise_if_not_found=False,
-                                       time_out=4, after_sleep=1.2):
+                                       time_out=1.5, after_sleep=0.8):
+                return
+            self.ocr_and_click(['式神'], 1, box=self.B('Home_Shikigami_Chronicles'))
+
+        # 以「预设」页签确认到达（与应用御魂入口同一锚，庭院同框无该文本）；摸鱼场景
+        # 窗口收窄到 3 秒，进不去按 entry_not_found 降级，不告警不阻塞
+        if not self.click_entry_confirm(click_shikigami,
+                                        lambda: self.ocr(match='预设', box=self.B('Home_Shikigami_Presets')),
+                                        window=3):
             return 'entry_not_found'
         self.sleep(random.uniform(1.5, 3.5))
         self.wait_click_feature('Back', threshold=0.7, box=self.B('Back'),

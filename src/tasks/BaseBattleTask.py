@@ -430,11 +430,22 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         与场景内嵌式神录入口共用）。"""
         if not team_name:
             return False
-        if self.wait_click_feature('Home_Shikigami_Chronicles', threshold=0.7,
-                                   box=self.B('bottom'),
-                                   raise_if_not_found=False, time_out=6, after_sleep=1):
+
+        def click_shikigami():
+            # 底栏模板优先、OCR 兜底；补点时闭包内重新定位入口，防点击被吞盲走
+            if self.wait_click_feature('Home_Shikigami_Chronicles', threshold=0.7,
+                                       box=self.B('bottom'),
+                                       raise_if_not_found=False, time_out=1.5, after_sleep=0.8):
+                return
+            self.ocr_and_click(['式神'], 1, box=self.B('Home_Shikigami_Chronicles'))
+
+        # 以「预设」页签确认到达（式神录页签条常驻，_preset_tab_apply_souls 找的就是同一锚；
+        # 庭院同框无「预设」文本不误判）；点击被吞补点一次，进不去按失败收尾
+        if self.click_entry_confirm(click_shikigami,
+                                    lambda: self.ocr(match='预设', box=self.B('Home_Shikigami_Presets')),
+                                    window=6):
             self.log_info("进入式神录")
-        elif not self.ocr_and_click(['式神'], 1, box=self.B('Home_Shikigami_Chronicles')):
+        else:
             self.log_warning('找不到式神录入口')
             return False
 
