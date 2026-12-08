@@ -163,7 +163,8 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
 
     def create_team(self, item, sub_item=None, public=False):
         """在石距的两列建队弹窗按模式确认权限勾选（默认勾「不公开」；public=True
-        反而要取消勾选建公开房），创建并等待进房。"""
+        反而要取消勾选建公开房），创建并等待进房。勾选收敛与创建进房走共享链
+        （BuffBattleTask，与经验/金币大厅弹窗、真蛇建队弹窗同口径）。"""
         if not self._open_create_dialog():
             self.snapshot('石距大厅-找不到创建队伍按钮')
             return False
@@ -172,39 +173,10 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
                              raise_if_not_found=False, time_out=4):
             self.snapshot('石距大厅-创建队伍弹窗未打开')
             return False
-        if public:
-            # 公开房：默认勾着「不公开」时补点取消；未勾选态未实测（NEEDS LIVE），
-            # 取消失败留证收尾，不带错误权限建房
-            if self._private_confirmed(box=self.SEKIJI_PRIVATE_BOX,
-                                       patch=self.SEKIJI_PRIVATE_CHECK_PATCH):
-                self.log_info('权限已勾「不公开」，补点取消公开房')
-                self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*self.SEKIJI_PRIVATE_BOX),
-                                   time_out=2, after_sleep=0.6)
-                if self._private_confirmed(box=self.SEKIJI_PRIVATE_BOX,
-                                           patch=self.SEKIJI_PRIVATE_CHECK_PATCH):
-                    self.snapshot('石距大厅-公开房权限取消失败')
-                    return False
-        elif not self._private_confirmed(box=self.SEKIJI_PRIVATE_BOX,
-                                         patch=self.SEKIJI_PRIVATE_CHECK_PATCH):
-            self.log_info('权限未勾「不公开」，补点一次')
-            self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*self.SEKIJI_PRIVATE_BOX),
-                               time_out=2, after_sleep=0.6)
-            if not self._private_confirmed(box=self.SEKIJI_PRIVATE_BOX,
-                                           patch=self.SEKIJI_PRIVATE_CHECK_PATCH):
-                self.snapshot('石距大厅-权限设不上不公开')
-                return False
-        # OCR 可能将体力数字与「创建」读成一条，因此按子串点击。
-        if not self.ocr_and_click(['创建'], box=self.box_of_screen(*self.SEKIJI_CREATE_BTN_BOX),
-                                  time_out=4, after_sleep=1.5):
-            self.snapshot('石距大厅-找不到创建按钮')
+        if not self._set_private_checked(self.SEKIJI_PRIVATE_BOX, self.SEKIJI_PRIVATE_CHECK_PATCH,
+                                         checked=not public, snapshot_prefix='石距大厅'):
             return False
-        if not self.wait_ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
-                             box=self.box_of_screen(*self.ROOM_TITLE_BOX),
-                             raise_if_not_found=False, time_out=8):
-            self.snapshot('石距大厅-创建后未进房间')
-            return False
-        self.log_info('已进入协战房间')
-        return True
+        return self._click_create_and_enter_room(self.SEKIJI_CREATE_BTN_BOX, snapshot_prefix='石距大厅')
 
     def _prepare_and_start_battle(self):
         """队长点击房间的「挑战」；灰键（还没队友）时先等人入队再点。

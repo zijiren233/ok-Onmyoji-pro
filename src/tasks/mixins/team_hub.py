@@ -55,10 +55,7 @@ class TeamHubNavigator:
     PRIVATE_CHECK_PATCH = (0.588, 0.686, 0.610, 0.720)  # 蓝勾色块（选中 0.6354 / 所有人圆点 0.0）
     CREATE_BTN_BOX = (0.60, 0.76, 0.76, 0.88)     # 「创建」（0.684,0.821）
     CANCEL_BTN_BOX = (0.24, 0.76, 0.40, 0.88)     # 「取消」（0.313,0.821）
-    ROOM_TITLE_BOX = (0, 0, 0.18, 0.10)           # 房间「协战队伍」（石距房间同位实测；
-                                                  # 193 audit conf 1.0 center 0.122,0.057）
-    # 房间落位判据与基类 invitation() 同款（协战队伍标题）
-    ROOM_TITLE_PATTERN = '协战|队伍'
+    # ROOM_TITLE_BOX/ROOM_TITLE_PATTERN 单源于 BuffBattleTask（真蛇场景房间同款）
     # OCR 形近字变体（实测）：158 标题/二级列与 166 标题把「虚无」读作繁体「虛无」
     # （166 标题实测 conf 0.918『御魂虛无』，全等/无变体正则必漏）；且读法在 虚无/虛无
     # 间摆动（53/158=虛无 0.75、166=虚无 0.814），补 无→[无無] 防第三种简繁混排读法
@@ -160,24 +157,10 @@ class TeamHubNavigator:
             self.ocr_and_click(['取消'], box=self.box_of_screen(*self.CANCEL_BTN_BOX),
                                time_out=2, after_sleep=0.8)
             return False
-        if not self._private_confirmed():
-            self.log_info('权限未勾「不公开」，补点一次')
-            self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*self.PRIVATE_BOX),
-                               time_out=2, after_sleep=0.6)
-            if not self._private_confirmed():
-                self.snapshot('组队大厅-权限设不上不公开')
-                return False
-        if not self.ocr_and_click(['创建'], box=self.box_of_screen(*self.CREATE_BTN_BOX),
-                                  time_out=4, after_sleep=1.5):
-            self.snapshot('组队大厅-找不到创建按钮')
+        if not self._set_private_checked(self.PRIVATE_BOX, self.PRIVATE_CHECK_PATCH,
+                                         snapshot_prefix='组队大厅'):
             return False
-        if not self.wait_ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
-                             box=self.box_of_screen(*self.ROOM_TITLE_BOX),
-                             raise_if_not_found=False, time_out=8):
-            self.snapshot('组队大厅-创建后未进房间')
-            return False
-        self.log_info('已进入协战房间')
-        return True
+        return self._click_create_and_enter_room(self.CREATE_BTN_BOX, snapshot_prefix='组队大厅')
 
     def _match_battle_state(self):
         if state := self.battle_entry_state():

@@ -24,6 +24,7 @@ if OK_AVAILABLE:
     import numpy as np
     from tests.test_team_hub import FakeBox, FakeFrame, _make_fake
 
+    from src.tasks.BuffBattleTask import BuffBattleTask  # ROOM_TITLE_* / 勾选收敛共享源
     from src.tasks.mixins.team_hub import TeamHubNavigator
     from src.tasks.NianBeastTask import NianBeastTask
     from src.tasks.SekijiTask import SekijiTask
@@ -66,7 +67,7 @@ class AutoMatchTest(unittest.TestCase):
     """auto_match 全链：154 底栏进大厅 → 选目标 → 点匹配钮 → 横幅/房间轮询 → 超时取消。"""
 
     def _task(self, item='石距', hook=None):
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)
         task.battle_entry_state = Mock(return_value=None)
         task._battle_clear_time_visible = Mock(return_value=False)
         task.ready_drum_button = Mock(return_value=None)

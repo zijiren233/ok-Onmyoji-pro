@@ -146,7 +146,8 @@ class TrueOrochiTask(BaseTeamDungeonTask):
 
     def leader_page(self):
         """在详情页点「挑战」，确认弹窗点「确定」后创建仅限邀请的房间
-        （实帧 328-331 全链校准：挑战→确定→建队弹窗→协战房间）。"""
+        （实帧 328-331 全链校准：挑战→确定→建队弹窗→协战房间）。
+        权限勾选与创建进房走共享链（BuffBattleTask，与大厅建队弹窗同口径）。"""
         if not self.wait_click_feature('Trueorochi_Attack_Ocr', threshold=0.7,
                                        box=self.box_of_screen(*self.DETAIL_ATTACK_BOX),
                                        raise_if_not_found=False, time_out=6, after_sleep=1):
@@ -164,50 +165,14 @@ class TrueOrochiTask(BaseTeamDungeonTask):
             self.snapshot('真蛇-创建队伍弹窗未打开')
             self.log_warning("点挑战后未出现创建队伍弹窗")
             return False
-        # 先复核「不公开（仅邀请）」勾选：默认已勾（330 蓝勾 0.423），重复点击会切
-        # 成公开房，已勾绝不补点；未勾补点一次并二次复核
-        if self._private_confirmed(box=self.CREATE_DIALOG_BOX, patch=self.CREATE_CHECK_PATCH):
-            self.log_info("「不公开（仅邀请）」已勾选")
-        else:
-            self.log_info("权限未勾「不公开」，补点一次")
-            self.ocr_and_click(['不公开', '仅邀请'],
-                               box=self.box_of_screen(*self.CREATE_DIALOG_BOX),
-                               time_out=2, after_sleep=0.6)
-            if not self._private_confirmed(box=self.CREATE_DIALOG_BOX, patch=self.CREATE_CHECK_PATCH):
-                self.snapshot('真蛇-权限设不上不公开')
-                self.log_warning("「不公开（仅邀请）」勾选失败")
-                return False
-        # OCR 可能将体力数字与「创建」读成一条，因此按子串点击（与大厅同口径）。
-        if not self.ocr_and_click(['创建'], box=self.box_of_screen(*self.CREATE_BTN_BOX),
-                                  time_out=4, after_sleep=1.5):
-            self.snapshot('真蛇-找不到创建按钮')
+        if not self._set_private_checked(self.CREATE_DIALOG_BOX, self.CREATE_CHECK_PATCH,
+                                         snapshot_prefix='真蛇'):
             return False
-        # 点创建后以「协战队伍」标题确认进房（与基类/组队大厅同口径），
-        # 未进房时失败归因落在建队环节而非下游邀请
-        if self._room_title_visible(time_out=8):
-            return True
-        self.snapshot("真蛇-建队后未进入协战房间")
-        self.log_warning("点创建后未确认进入协战房间")
-        return False
+        return self._click_create_and_enter_room(self.CREATE_BTN_BOX, snapshot_prefix='真蛇')
 
     # ---------- 开战链（挑战 → 准备 → 自动准备） ----------
-
-    def _click_room_challenge(self):
-        """从协战房间发起本场挑战。"""
-        if self.wait_click_feature('Challenge_Featrue', threshold=0.7,
-                                   box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
-                                   raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_info("点击挑战")
-            return True
-        self.log_warning("协战房间找不到「挑战」按钮")
-        return False
-
-    def _prepare_and_start_battle(self):
-        """队长每场从房间发起挑战。"""
-        self._round_entered = False
-        if not self._click_room_challenge():
-            return
-        self.log_info("进入battle")
+    # 房间「挑战」点击/每场开战沿用基类 _click_room_challenge/_prepare_and_start_battle
+    # （同款右下挑战按钮），本轮失败归因由 _wait_battle_result 的 _round_entered 门承担。
 
     def _wait_battle_result(self):
         """本轮已确认战斗或结算界面时才等待最终结果。"""

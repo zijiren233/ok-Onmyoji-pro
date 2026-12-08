@@ -72,9 +72,14 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
         self.log_info("加成未开启/开启失败")
         return False
 
-    # ---------- 创建队伍弹窗「不公开」勾选复核（大厅/副本建队弹窗共用） ----------
-    # 组队大厅常量默认值见 TeamHubNavigator.PRIVATE_BOX/PRIVATE_CHECK_PATCH；
+    # ---------- 创建队伍弹窗与协战房间共享链（大厅/两列建队弹窗/真蛇场景同口径） ----------
+    # 组队大厅「不公开」常量默认值见 TeamHubNavigator.PRIVATE_BOX/PRIVATE_CHECK_PATCH；
     # 真蛇等场景建队弹窗用自有几何传参。
+
+    # 房间落位判据：左上「协战队伍」标题（大厅房间与真蛇场景房间同框同词；
+    # 石距房间同位实测，193 audit conf 1.0 center 0.122,0.057）
+    ROOM_TITLE_BOX = (0, 0, 0.18, 0.10)
+    ROOM_TITLE_PATTERN = '协战|队伍'
 
     def _private_confirmed(self, box=None, patch=None):
         """「不公开(仅邀请)」已勾复核：OCR ✅ 前缀为主（conf 0.982），
@@ -104,3 +109,38 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
             return False
         b, r = patch[..., 0], patch[..., 2]
         return bool((((b > r + 40) & (b > 90)).mean()) > 0.30)
+
+    def _set_private_checked(self, box, patch=None, *, checked=True, snapshot_prefix=''):
+        """把「不公开（仅邀请）」收敛到目标勾选态（checked=False=建公开房取消勾选）。
+        已达标零点击——选项是切换语义，重复点击会把已勾选切回公开；未达标补点一次
+        并二次复核，复核不过留证返回 False（未勾选态未实测 NEEDS LIVE：补点分支
+        只靠文字命中触发）。"""
+        if self._private_confirmed(box=box, patch=patch) == checked:
+            return True
+        if checked:
+            self.log_info('权限未勾「不公开」，补点一次')
+        else:
+            self.log_info('权限已勾「不公开」，补点取消公开房')
+        self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*box),
+                           time_out=2, after_sleep=0.6)
+        if self._private_confirmed(box=box, patch=patch) != checked:
+            self.snapshot(f'{snapshot_prefix}-公开房权限取消失败' if not checked
+                          else f'{snapshot_prefix}-权限设不上不公开')
+            return False
+        return True
+
+    def _click_create_and_enter_room(self, create_btn_box, snapshot_prefix=''):
+        """点「创建」并以左上「协战队伍」标题确认进房（点创建未进房=失败归因
+        落在建队环节而非下游邀请）。OCR 可能将体力数字与「创建」读成一条，
+        因此按子串点击。"""
+        if not self.ocr_and_click(['创建'], box=self.box_of_screen(*create_btn_box),
+                                  time_out=4, after_sleep=1.5):
+            self.snapshot(f'{snapshot_prefix}-找不到创建按钮')
+            return False
+        if not self.wait_ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
+                             box=self.box_of_screen(*self.ROOM_TITLE_BOX),
+                             raise_if_not_found=False, time_out=8):
+            self.snapshot(f'{snapshot_prefix}-创建后未进房间')
+            return False
+        self.log_info('已进入协战房间')
+        return True

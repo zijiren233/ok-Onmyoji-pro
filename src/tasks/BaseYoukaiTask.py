@@ -459,40 +459,16 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
 
     def _hub_create_dialog(self, public=False) -> bool:
         """确认两列弹窗的权限勾选（默认勾「不公开」；public=True 反而要取消勾选），
-        提交创建并等待协战房间。"""
+        提交创建并等待协战房间。勾选收敛与创建进房走共享链（BuffBattleTask）。"""
         if not self.wait_ocr(match=re.compile('创建队伍'),
                              box=self.box_of_screen(*self.HUB_DLG_TITLE_BOX),
                              raise_if_not_found=False, time_out=4):
             self.snapshot(f'{self.HUB_ITEM}-创建队伍弹窗未打开')
             return False
-        if public:
-            # 公开房：默认勾着「不公开」时补点取消；未勾选态未实测（NEEDS LIVE），
-            # 取消失败留证收尾，不带错误权限建房
-            if self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
-                self.log_info('权限已勾「不公开」，补点取消公开房')
-                self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*self.HUB_PRIVATE_BOX),
-                                   time_out=2, after_sleep=0.6)
-                if self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
-                    self.snapshot(f'{self.HUB_ITEM}-公开房权限取消失败')
-                    return False
-        elif not self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
-            self.log_info('权限未勾「不公开」，补点一次')
-            self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*self.HUB_PRIVATE_BOX),
-                               time_out=2, after_sleep=0.6)
-            if not self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
-                self.snapshot(f'{self.HUB_ITEM}-权限设不上不公开')
-                return False
-        if not self.ocr_and_click(['创建'], box=self.box_of_screen(*self.HUB_CREATE_BTN_BOX),
-                                  time_out=4, after_sleep=1.5):
-            self.snapshot(f'{self.HUB_ITEM}-找不到创建按钮')
+        if not self._set_private_checked(self.HUB_PRIVATE_BOX, self.HUB_PRIVATE_CHECK_PATCH,
+                                         checked=not public, snapshot_prefix=self.HUB_ITEM):
             return False
-        if not self.wait_ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
-                             box=self.box_of_screen(*self.ROOM_TITLE_BOX),
-                             raise_if_not_found=False, time_out=8):
-            self.snapshot(f'{self.HUB_ITEM}-创建后未进房间')
-            return False
-        self.log_info('已进入协战房间')
-        return True
+        return self._click_create_and_enter_room(self.HUB_CREATE_BTN_BOX, snapshot_prefix=self.HUB_ITEM)
 
     def _matched_battle_loop(self) -> bool:
         """加入匹配队伍，等待准备页并结算。房主超时未开战时退房重配。"""

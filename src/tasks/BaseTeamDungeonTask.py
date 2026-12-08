@@ -206,11 +206,20 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         """点击「组队」后进入组队房间，子类按页面差异覆写。"""
         self.click_relative(0.84, 0.87, after_sleep=1)  # 组队
 
-    def _prepare_and_start_battle(self):
-        """在协战房间点击挑战。"""
-        if self.wait_click_feature('Challenge_Featrue', threshold=0.7, box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
+    def _click_room_challenge(self) -> bool:
+        """从协战房间点击右下「挑战」，点击落空返回 False 供调用方归因。"""
+        if self.wait_click_feature('Challenge_Featrue', threshold=0.7,
+                                   box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
                                    raise_if_not_found=False, time_out=6, after_sleep=0.5):
             self.log_info("已点击房间挑战")
+            return True
+        self.log_warning("协战房间找不到「挑战」按钮")
+        return False
+
+    def _prepare_and_start_battle(self):
+        """在协战房间点击挑战。"""
+        self._round_entered = False
+        self._click_room_challenge()
 
     def _leader_first_settle_extra(self):
         """队长模式首场结算后的额外弹窗处理，默认无。"""
@@ -383,9 +392,10 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         return False
 
     def _room_title_visible(self, time_out=6):
-        """协战房间落位判据：左上「协战队伍」标题（与组队大厅 ROOM_TITLE 同框同词）。"""
-        return bool(self.wait_ocr(match=re.compile('协战|队伍'),
-                                  box=self.box_of_screen(0, 0, 0.18, 0.1),
+        """协战房间落位判据：左上「协战队伍」标题（ROOM_TITLE_* 单源 BuffBattleTask，
+        与大厅房间同框同词）。"""
+        return bool(self.wait_ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
+                                  box=self.box_of_screen(*self.ROOM_TITLE_BOX),
                                   raise_if_not_found=False, time_out=time_out))
 
     def invitation(self):
