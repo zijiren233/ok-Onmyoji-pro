@@ -107,7 +107,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         self.in_home_and_back()
 
         status = self.config["UserStatus"]
-        if status != "单人" and self.config.get("Preset Enable"):
+        if status != "单人" and self.config.get(self.PRESET_ENABLE_KEY):
             # 队长/队员/自动匹配：组队房间内没有换队入口（房间换队是伪需求），预设=任务
             # 开始时在式神录按队伍名应用御魂（与斗技/妖气/秘闻同口径）；失败即收尾，
             # 绝不拿错误御魂进组队流程
@@ -176,7 +176,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         御魂和队伍），成功后面板收起、仍停留在选层页，由原挑战流程继续开战。
         未开启预设或未填队伍名返回 True 走原流程（空名=不换队按当前阵容）；
         填了名而面板任一步失败都返回 False 结束任务——绝不允许按当前阵容回落开打。"""
-        if not self.config.get("Preset Enable"):
+        if not self.config.get(self.PRESET_ENABLE_KEY):
             return True
         team_name = self._dungeon_team_name() or self._preset_team_name()
         if not team_name:

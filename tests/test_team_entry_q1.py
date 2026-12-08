@@ -162,6 +162,30 @@ class DungeonRoundTest(unittest.TestCase):
         self.assertEqual(t._battle_ready_up.call_args.kwargs.get('auto_ready_check_patch'),
                          t.AUTO_READY_CHECK_PATCH)
 
+    def test_true_orochi_preset_key_is_souls_only_semantics(self):
+        """真蛇无换队入口：预设开关为御魂语义自有键（显示「应用预设御魂」），
+        队伍名/分组名保留共享键（旧配置值不丢），开关插入序不变。"""
+        from unittest.mock import Mock
+
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        t = _make_task(TrueOrochiTask)
+        self.assertNotIn('Preset Enable', t.default_config)
+        self.assertIn('Preset Souls Enable', t.default_config)
+        self.assertIs(t.default_config['Preset Souls Enable'], False)
+        self.assertEqual(t.PRESET_ENABLE_KEY, 'Preset Souls Enable')
+        for key in ('Team Name', 'Group Name', '翻页上限'):
+            self.assertIn(key, t.default_config, key)
+        keys = list(t.default_config)
+        self.assertLess(keys.index('Preset Souls Enable'), keys.index('Team Name'))
+        # 御魂应用只认自有键：旧键残留不生效
+        t = _make_task(TrueOrochiTask, **{'Preset Souls Enable': True, 'Team Name': '蛇队'})
+        t._shikigami_apply_souls = Mock(return_value=True)
+        self.assertTrue(t._apply_preset_souls())
+        t._shikigami_apply_souls.assert_called_once_with('蛇队', '')
+        t = _make_task(TrueOrochiTask, **{'Preset Enable': True, 'Team Name': '蛇队'})
+        self.assertFalse(t._apply_preset_souls())
+
 
 @_requires_ok
 class MroCompatTest(unittest.TestCase):

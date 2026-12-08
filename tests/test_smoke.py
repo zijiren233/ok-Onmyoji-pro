@@ -368,14 +368,18 @@ class MigrationAndBootstrapTest(unittest.TestCase):
                 self.assertIn(key, t.config_description, f"{cls.__name__} 缺少 {key} 描述")
 
         # 年兽/真蛇（同基类链 A 类）：分组名恢复保留——_apply_preset_souls 统一消费
-        # Group Name 与队伍名配套定位分组
+        # Group Name 与队伍名配套定位分组。真蛇预设开关是御魂语义自有键（无换队入口）
         from src.tasks.NianBeastTask import NianBeastTask
         from src.tasks.TrueOrochiTask import TrueOrochiTask
-        for cls in (NianBeastTask, TrueOrochiTask):
-            t = cls(_stub_executor(), None)
-            for key in ("Preset Enable", "Team Name", "Group Name"):
-                self.assertIn(key, keys(t), f"{cls.__name__} 缺少 {key}")
-                self.assertIn(key, t.config_description, f"{cls.__name__} 缺少 {key} 描述")
+        t = NianBeastTask(_stub_executor(), None)
+        for key in ("Preset Enable", "Team Name", "Group Name"):
+            self.assertIn(key, keys(t), f"NianBeastTask 缺少 {key}")
+            self.assertIn(key, t.config_description, f"NianBeastTask 缺少 {key} 描述")
+        t = TrueOrochiTask(_stub_executor(), None)
+        for key in ("Preset Souls Enable", "Team Name", "Group Name"):
+            self.assertIn(key, keys(t), f"TrueOrochiTask 缺少 {key}")
+            self.assertIn(key, t.config_description, f"TrueOrochiTask 缺少 {key} 描述")
+        self.assertNotIn("Preset Enable", keys(t))
 
         # 多人恒禁用玩法：Humanize 三键全裁（TEAM_SESSION=True 下 Enable 零效果）
         for cls in (SekijiTask, NianBeastTask):

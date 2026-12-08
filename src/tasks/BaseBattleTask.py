@@ -18,6 +18,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
     """战斗任务基类：统一管理阵容锁定、预设队伍切换等战斗配置。"""
     # 是否由「挑战次数/挑战时限」驱动战斗循环；非次数驱动任务置 False，初始化时移除无效的 Time Limit 配置项
     COUNT_DRIVEN = True
+    # 预设开关的持久化键：默认页面级「预设换队」语义；仅套御魂不换队的玩法（真蛇）
+    # 覆写为自有键（显示名与语义解耦，队伍名/分组名共享键保留不迁移）
+    PRESET_ENABLE_KEY = "Preset Enable"
     # 加成可能开启（收尾 close_buff_after_task 需要执行关闭）的记账标记：
     # 类属性默认 True（配置了加成的任务收尾一律尝试关闭）；确认关闭成功后置 False 去重。
     # 声明 Buff Enable 的任务族（BuffBattleTask 下游）在任务开头早开加成时也会置位。
@@ -154,7 +157,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
 
     def _preset_swap_team(self):
         """返回要出战的预设队伍。未启用换队或留空时使用当前阵容。"""
-        if not self.config.get("Preset Enable"):
+        if not self.config.get(self.PRESET_ENABLE_KEY):
             return None
         name = self._preset_team_name()
         if not name:
@@ -303,11 +306,11 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
 
     def _apply_preset_souls(self, team_name=None):
         """在式神录应用预设御魂，保留现有出战阵容。"""
-        if not self.config.get("Preset Enable"):
+        if not self.config.get(self.PRESET_ENABLE_KEY):
             return False
         name = self._preset_team_name() if team_name is None else str(team_name or "").strip()
         if not name:
-            self.log_info("开启了预设换队但未填队伍名，跳过御魂应用，按当前配置战斗")
+            self.log_info("开启了预设但未填队伍名，跳过御魂应用，按当前配置战斗")
             return True
         return self._shikigami_apply_souls(name, str(self.config.get("Group Name") or "").strip())
 

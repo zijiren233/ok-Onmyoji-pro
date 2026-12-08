@@ -231,6 +231,9 @@ msgstr "开启暗域"
 msgid "Preset Enable"
 msgstr "预设换队"
 
+msgid "Preset Souls Enable"
+msgstr "应用预设御魂"
+
 msgid "Priority Bond"
 msgstr "优先连接羁绊式神"
 

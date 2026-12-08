@@ -22,9 +22,11 @@ def order_settings(default_config, *keys):
     default_config.update(reordered)
 
 
-def configure_preset_settings(config_type):
-    """通用预设：开启后填写队名，指定队伍后可按分组和翻页上限搜索。"""
-    config_type["Preset Enable"] = {"sub_configs": {True: ["Team Name", "Group Name", "翻页上限"]}}
+def configure_preset_settings(config_type, enable_key="Preset Enable"):
+    """通用预设：开启后填写队名，指定队伍后可按分组和翻页上限搜索。
+    enable_key：预设开关的持久化键，缺省共享「预设换队」键；仅套御魂不换队的
+    玩法（真蛇）传自有键以获得独立显示名（Bondling Explore 前缀同款做法）。"""
+    config_type[enable_key] = {"sub_configs": {True: ["Team Name", "Group Name", "翻页上限"]}}
 
     def has_team(config):
         return bool(str(config.get("Team Name") or "").strip())

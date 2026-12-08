@@ -546,6 +546,9 @@ msgstr "Tier 6"
 msgid "Preset Enable"
 msgstr "Use team preset"
 
+msgid "Preset Souls Enable"
+msgstr "Apply preset souls"
+
 msgid "BattleTime"
 msgstr "Battle timeout (seconds)"
 

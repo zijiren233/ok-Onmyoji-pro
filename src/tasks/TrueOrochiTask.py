@@ -1,5 +1,6 @@
 import re
 
+from src.task_settings import configure_preset_settings
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 
 
@@ -34,17 +35,24 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     AUTO_READY_FEATURE = 'Trueorochi_Auto_Ready'  # 准备页「自动准备」开关（333/334 模板两态同位命中）
     # 「自动准备」开关蓝勾色块：已勾选不补点（333 未勾 0.0 / 334 已勾 0.382，阈 0.30）
     AUTO_READY_CHECK_PATCH = (0.864, 0.646, 0.894, 0.694)
+    # 真蛇没有页面级换队入口：出战名单在副本配置页配好并由游戏记忆（业界脚本同口径，
+    # 只在式神录应用御魂预设）。预设开关用御魂语义自有键，与共享「预设换队」标签区分
+    PRESET_ENABLE_KEY = "Preset Souls Enable"
 
     README = """## 真八岐大蛇
 一场包含十层挑战。默认完成 1 场，单场最多等待 30 分钟。战斗失败或结算超时会结束任务。
+## 使用前准备（重要）
+真蛇的出战名单（两个阴阳师 + 十三个式神）由游戏记住上一次配置，脚本不会在副本内换队或换式神：
+请先在游戏内配好真蛇阵容，并手动打成功一次，再交给脚本连战。开启「应用预设御魂」只会在式神录
+按队伍名套用御魂预设（不改名单），队伍名留空时沿用当前御魂。
 ## 组队方式
 - 队长从探索地图进入副本，创建仅限邀请的房间并邀请好友。房间创建后 5 分钟会自动开始（顶部倒计时），队友未到时最多等 60 秒，再尝试开战。
 - 队员在探索地图等待邀请，最多等 5 分钟。入房后由队长开战。
-- 单人从副本详情页创建房间，直接挑战。三种身份都可在式神录应用预设御魂，队伍名留空时沿用当前御魂。
+- 单人从副本详情页创建房间，直接挑战。
 ## 使用提示
 入口、建队弹窗、协战房间与准备链已按实帧素材（manual_TrueOrochi_*）校准；最终结算页与绿标落点仍缺实战验证，首次使用时请留意绿标是否落在所选单位。"""
     FLOW_CHART = [
-        ("start", "返回庭院"),
+        ("start", "返回庭院（真蛇阵容请先在游戏内配好并手动打成功一次，脚本不在副本内换队换式神）"),
         ("dec", "组队身份", [
             ("队长", [
                 ("step", "按设置应用御魂和加成，从探索地图进入真蛇"),
@@ -71,17 +79,27 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "周常-战斗-真八岐大蛇"
-        self.description = "以队长、队员或单人身份挑战真八岐大蛇，默认完成一场。"
+        self.description = "以队长、队员或单人身份挑战真八岐大蛇（阵容请先在游戏内配好并手动打成功一次），默认完成一场。"
         self.default_config["BattleTime"] = 1800
         self.config_type["BattleTime"] = {"min": 60, "max": 3600}
+        # 「预设换队」开关换成御魂语义自有键：保插入序替换（GUI 行序按 default_config
+        # 插入序），队伍名/分组名/翻页上限共享键不动——旧配置里已填的队伍名不丢
+        self.config_description.pop("Preset Enable")
+        self.config_type.pop("Preset Enable")
+        rebuilt = {}
+        for key, value in self.default_config.items():
+            rebuilt["Preset Souls Enable" if key == "Preset Enable" else key] = value
+        self.default_config.clear()
+        self.default_config.update(rebuilt)
         self.config_description.update({
             "UserStatus": "队长建房邀请好友，队员等待邀请，单人建房后直接挑战。",
             "AttackNumber": "要完成的场数，默认 1 场。填 0 或留空表示不限场数。战斗失败或超时会结束任务。",
             "BattleTime": "等待一场十层挑战结算的最长时间，默认 1800 秒。",
             "Green Enable": "填 1 至 6 标记对应式神，填 7 标记阴阳师，填 0 关闭绿标。",
-            "Preset Enable": "开战前在式神录应用预设御魂。应用失败时结束任务。",
-            "Team Name": "式神录中的预设队伍名称。留空时沿用当前御魂。",
+            "Preset Souls Enable": "开战前在式神录按队伍名应用预设御魂（只换御魂，不改真蛇出战名单）。应用失败时结束任务。",
+            "Team Name": "式神录中的预设队伍名称（应用其御魂）。留空时沿用当前御魂。",
         })
+        configure_preset_settings(self.config_type, enable_key=self.PRESET_ENABLE_KEY)
         self.config_type.update({
             "Green Enable": {"min": 0, "max": 7},
         })
@@ -185,7 +203,7 @@ class TrueOrochiTask(BaseTeamDungeonTask):
 
     def _apply_alone_page_preset(self):
         """单人从详情页返回式神录应用指定御魂，再进副本建房。"""
-        if not self.config.get("Preset Enable"):
+        if not self.config.get(self.PRESET_ENABLE_KEY):
             return True
         if not self._preset_team_name():
             # 无预设名时可以直接在当前详情页建房。
