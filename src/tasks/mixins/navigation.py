@@ -391,6 +391,20 @@ class HomeNavMixin:
         self.click_rect_random((0.12, 0.15, 0.24, 0.25), after_sleep=0.6)
         return True
 
+    def _dismiss_buff_expired_dialog(self):
+        """检测「15分钟未使用加成已自动关闭」询问弹窗：点「取消」不复开（实帧
+        manual_BuffExpiredPrompt：正文 (0.499,0.415)/(0.499,0.463)，取消 (0.417,0.588)）。
+        挂机后游戏自动关加成的询问，任务是否开加成由配置（Buff Enable）统一管，
+        这里只清场不代答；命中返回 True。"""
+        if not self.ocr(match=re.compile('未使用加成|再次打开'),
+                        box=self.box_of_screen(0.30, 0.35, 0.70, 0.55)):
+            return False
+        self.log_info("检测到「加成已自动关闭」询问弹窗，点击取消（加成由任务配置管理）")
+        self.wait_click_ocr(match=re.compile('取消'),
+                            box=self.box_of_screen(0.34, 0.52, 0.50, 0.66),
+                            raise_if_not_found=False, time_out=2, after_sleep=0.6)
+        return True
+
     # ── 体力不足统一处置（8 场景实测）──
     # 「购买体力」弹窗 7 场景逐像素一致：标题带 conf 1.000 @ (0.498,0.308)、60 勾玉购买钮
     # (0.50,0.655) 无文字（子串点击器点不中，但也不可靠它关闭）、右上紫粉光 X 主簇
@@ -441,8 +455,15 @@ class HomeNavMixin:
         self.log_warning(f"{what}体力不足，干净收工（体力恢复后可再跑）")
         return True
 
+    # 门禁关键词单源（测试与真帧回放同引此常量）：宽框一次 OCR 全覆盖五类弹窗，
+    # 关键文本带全部落在框内——购买体力标题 y0.28-0.34 / 体力不足 toast y0.31-0.36 /
+    # 体力补给大标题 y0.08-0.18 / 加成自动关闭询问正文 y0.39-0.50（335 实帧）；
+    # 命中后由各自处理函数在紧凑区域复核再操作
+    COOP_GATE_RE = re.compile('协助悬赏封印|在其他设备.{0,2}登录|印记获得|体力不足|购买体力|体力补给|未使用加成|再次打开')
+
     def _coop_gate(self):
-        """通用弹窗拦截门禁（协作邀请、被挤下线、印记获得），挂载于点击、滑动及 OCR/找图原语。
+        """通用弹窗拦截门禁（协作邀请、被挤下线、印记获得、体力、加成自动关闭询问），
+        挂载于点击、滑动及 OCR/找图原语。
         采用 2.0 秒节流控制检测开销，通过 _coop_busy 防重入，并支持 _coop_gate_suspend 临时挂起。"""
         if getattr(self, '_coop_gate_suspend', False):
             return
@@ -454,10 +475,8 @@ class HomeNavMixin:
         self._coop_last_scan = now
         self._coop_busy = True
         try:
-            # 单次宽框 OCR 覆盖四类弹窗（体力弹窗两形态的关键文本带全部落在框内：
-            # 购买体力标题 y0.28-0.34 / 体力不足 toast y0.31-0.36 / 体力补给大标题 y0.08-0.18），
-            # 命中后由各自处理函数在紧凑区域复核再操作
-            hit = self.ocr(match=re.compile('协助悬赏封印|在其他设备.{0,2}登录|印记获得|体力不足|购买体力|体力补给'),
+            # 单次宽框 OCR 覆盖五类弹窗，命中后由各自处理函数在紧凑区域复核再操作
+            hit = self.ocr(match=self.COOP_GATE_RE,
                            box=self.box_of_screen(0.30, 0.03, 0.70, 0.55))
             if hit:
                 texts = ' '.join(t.name for t in hit)
@@ -469,6 +488,8 @@ class HomeNavMixin:
                     self._dismiss_stamp_popup()
                 elif '购买体力' in texts or '体力不足' in texts or '体力补给' in texts:
                     self._stamina_gate(texts)
+                elif '未使用加成' in texts or '再次打开' in texts:
+                    self._dismiss_buff_expired_dialog()
             elif _get_kicked_offline(type(self)):
                 # 仅在截帧有效且未检测到弹窗时清除被挤下线标记，避免截帧失败时误清
                 try:

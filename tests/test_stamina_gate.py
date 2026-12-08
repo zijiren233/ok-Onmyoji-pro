@@ -112,6 +112,30 @@ class StaminaGateTest(unittest.TestCase):
             self.assertTrue(no_overlap, f"{rect} 与购买钮区 {BUY_BUTTON} 有交集")
 
 
+@_requires_ok
+class BuffExpiredDialogGateTest(unittest.TestCase):
+    """第五类弹窗（335 实帧）：15 分钟未使用加成自动关闭询问——点「取消」不复开，
+    任务加成由 Buff Enable 配置统一管。"""
+
+    def _gate(self, texts):
+        task = _make_fake(HomeNavMixin)
+        task.texts = list(texts)
+        task._coop_gate()
+        return task
+
+    def test_dismiss_clicks_cancel_not_confirm(self):
+        """命中正文关键词：只点「取消」，绝不点「确认」（确认会重新打开加成）。"""
+        task = self._gate([(0.499, 0.415, '大人15分钟未使用加成，已'),
+                           (0.499, 0.463, '自动关闭，是否再次打开？'),
+                           (0.417, 0.588, '取消'), (0.579, 0.588, '确认')])
+        self.assertEqual([c for c in task.clicks if c[0] == 'ocr'], [('ocr', '取消')])
+
+    def test_keyword_without_cancel_button_is_noop(self):
+        """误报防线：无关页面偶现「再次打开」类关键词（无取消钮同框）→ 零点击。"""
+        task = self._gate([(0.45, 0.40, '是否再次打开？')])
+        self.assertEqual(task.clicks, [])
+
+
 class _FakeGlobalConfig:
     """get_config 可编程桩：table=None 模拟组未注册（框架抛 RuntimeError）。"""
 

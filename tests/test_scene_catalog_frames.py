@@ -113,6 +113,20 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.set_frame('334')
         self.assertTrue(orochi._blue_patch_checked(orochi.AUTO_READY_CHECK_PATCH))
 
+    @requires_local_frames('335')
+    def test_idle_buff_expired_prompt_lands_in_gate_scan(self):
+        """挂机「加成已自动关闭」询问（335 实帧）：门禁宽框命中正文关键词，
+        「取消」在点框内、「确认」在场但门禁只点取消。"""
+        from src.tasks.mixins.navigation import HomeNavMixin
+        task = self.task(BaseBattleTask)
+        self.set_frame('335')
+        hits = task.ocr(match=HomeNavMixin.COOP_GATE_RE,
+                        box=task.box_of_screen(0.30, 0.03, 0.70, 0.55))
+        self.assertTrue(any('未使用加成' in (h.name or '') for h in hits))
+        self.assertTrue(any('再次打开' in (h.name or '') for h in hits))
+        self.assert_ocr(task, '335', '^取消$', (0.34, 0.52, 0.50, 0.66))
+        self.assert_ocr(task, '335', '^确认$', (0.50, 0.52, 0.66, 0.66))
+
     def test_team_invitation_tabs(self):
         task = self.task(SekijiTask)
         for number in ('52', '225'):
