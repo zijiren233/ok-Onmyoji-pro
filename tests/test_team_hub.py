@@ -18,6 +18,7 @@ sys.path.insert(0, REPO_ROOT)
 from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 
 if OK_AVAILABLE:
+    from src.tasks.BuffBattleTask import BuffBattleTask
     from src.tasks.mixins.home_buff import HomeBuffMixin
     from src.tasks.mixins.navigation import HomeNavMixin
     from src.tasks.mixins.team_hub import TeamHubNavigator
@@ -193,7 +194,9 @@ class FakePrimitives:
 
 
 def _make_fake(*bases):
-    return type('FakeTask', (FakePrimitives,) + bases, {})()
+    # 类属性 frame 遮蔽 BaseBattleTask 的只读 property（Q1Fake 同款手法），
+    # FakePrimitives.__init__ / 用例可再按需覆盖实例帧
+    return type('FakeTask', (FakePrimitives,) + bases, {'frame': None})()
 
 
 def _hub_page_state(task):
@@ -222,7 +225,7 @@ class TeamHubSelectTargetTest(unittest.TestCase):
     """select_target 交互机制：标题复核、二级收起两段点击、形近字、滚动与保守失败。"""
 
     def _task(self):
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         _hub_page_state(task)
         task.frame = FakeFrame()  # 滚动指纹需要帧几何
         return task
@@ -350,7 +353,7 @@ class TeamHubOpenHubTest(unittest.TestCase):
     """open_hub：模板主链/OCR 兜底双链 + 手柄展开保守策略 + 155 页验。"""
 
     def test_ocr_fallback_opens_and_verifies_page(self):
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         task.add_text(0.356, 0.931, '组队')  # 154 底栏组队文字
 
         def on_click(kind, key):
@@ -362,7 +365,7 @@ class TeamHubOpenHubTest(unittest.TestCase):
         self.assertTrue(task.open_hub())
 
     def test_template_chain_clicks_home_team(self):
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         task.features.append((0.352, 0.899, 'Home_Team'))  # 154 裁片落位中心
 
         def on_click(kind, key):
@@ -377,7 +380,7 @@ class TeamHubOpenHubTest(unittest.TestCase):
     def test_handle_expand_only_when_chains_missed(self):
         """双链全落空→点卷轴手柄展开再试；已点中但页验失败→不得再盲点手柄。"""
         rel_clicks = []
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
 
         def on_click(kind, key):
             if kind == 'rel':
@@ -395,7 +398,7 @@ class TeamHubOpenHubTest(unittest.TestCase):
                               if rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]]), 1)
 
         touched_rel = []
-        touched = _make_fake(TeamHubNavigator)
+        touched = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         touched.on_click = lambda kind, key: touched_rel.append(key) if kind == 'rel' else None
         touched.add_text(0.356, 0.931, '组队')  # 链能点中但页验元素永不出现
         self.assertFalse(touched.open_hub())
@@ -422,7 +425,7 @@ class TeamHubCreateTeamTest(unittest.TestCase):
         task.add_text(0.313, 0.821, '取消')
 
     def test_create_team_happy_path(self):
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         task.add_text(0.837, 0.868, '创建队伍')  # 大厅创建队伍按钮
 
         def on_click(kind, key):
@@ -436,7 +439,7 @@ class TeamHubCreateTeamTest(unittest.TestCase):
 
     def test_preselection_mismatch_cancels_and_fails(self):
         """大厅直开弹窗落默认值→ 校验不过必须点取消并失败，绝不带默认值建队。"""
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         task.add_text(0.837, 0.868, '创建队伍')
 
         def on_click(kind, key):
@@ -451,7 +454,7 @@ class TeamHubCreateTeamTest(unittest.TestCase):
     def test_preselection_variant_tolerated(self):
         """继承行读作繁体「虛无」（实测读法摆动）仍判继承——校验与 _target_confirmed
         同口径（形近字变体正则），不再误点取消导致建队失败。"""
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         task.add_text(0.837, 0.868, '创建队伍')
 
         def on_click(kind, key):
@@ -467,7 +470,7 @@ class TeamHubCreateTeamTest(unittest.TestCase):
 
     def test_private_recheck_clicks_when_not_checked(self):
         """OCR 无 ✅ 前缀=未勾 → 补点一次后复核通过（未勾态本身未实测，NEEDS LIVE）。"""
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         task.add_text(0.837, 0.868, '创建队伍')
         checked = []
 
@@ -486,7 +489,7 @@ class TeamHubCreateTeamTest(unittest.TestCase):
         self.assertEqual(len(checked), 1)
 
     def test_room_not_reached_fails(self):
-        task = _make_fake(TeamHubNavigator)
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)  # 「不公开」勾选复核共享实现在 BuffBattleTask
         task.add_text(0.837, 0.868, '创建队伍')
 
         def on_click(kind, key):

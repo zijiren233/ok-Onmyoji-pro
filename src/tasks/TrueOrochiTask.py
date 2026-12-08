@@ -4,32 +4,45 @@ from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
 
 
 class TrueOrochiTask(BaseTeamDungeonTask):
-    """真八岐大蛇的副本入口、协战房间和逐场准备流程。"""
+    """真八岐大蛇的副本入口、协战房间和逐场准备流程。
+
+    全链几何按实帧素材校准（assets/images/manual_TrueOrochi_*.png，本地素材库
+    327-334）：探索入口→详情页→挑战确认→建队弹窗→协战房间→配置页→准备页
+    （自动准备未勾/已开两态）。"""
 
     COUNT_DRIVEN = False  # 只按挑战场数结束，不提供任务总时限。
     SUMMARY_TITLE = "真蛇小结"
     LOCK_BOX = None  # 保留游戏内的阵容锁设置。
 
-    ENTRY_ICON_BOX = (0.01, 0.13, 0.11, 0.34)
-    ENTRY_OCR_BOX = (0.00, 0.13, 0.14, 0.36)
-    DETAIL_ATTACK_BOX = (0.74, 0.64, 0.85, 0.86)
-    ENTER_CONFIRM_BOX = (0.53, 0.55, 0.66, 0.66)
-    CREATE_DIALOG_BOX = (0.61, 0.67, 0.78, 0.74)
-    CREATE_CLICK = (0.68, 0.80)
+    # 副本导航几何全部经实帧校准（素材 assets/images/manual_TrueOrochi_*.png，
+    # 本地素材库 327-334：探索入口/详情页/挑战确认/建队弹窗/协战房间/配置页/准备页两态）。
+    ENTRY_ICON_BOX = (0.01, 0.13, 0.11, 0.34)     # 探索大地图左上真蛇入口图标（327 模板中心 0.043,0.212）
+    ENTRY_OCR_BOX = (0.00, 0.13, 0.14, 0.36)      # 入口竖排「真八岐大蛇」（327 OCR 0.25-0.28）
+    DETAIL_ATTACK_BOX = (0.74, 0.64, 0.85, 0.86)  # 详情页右下「挑战」（328 模板中心 0.787,0.724）
+    ENTER_CONFIRM_BOX = (0.53, 0.55, 0.66, 0.66)  # 挑战确认弹窗「确定」（329 文字 0.562-0.615）
+    # 建队弹窗与组队大厅创建队伍弹窗同版式（330 实帧）：「不公开（仅邀请）」行
+    # (0.30-0.55, 0.55-0.65) 默认已勾选（蓝勾占比 0.423，与大厅同款勾选色块 patch，
+    # 重复点击会切成公开房，已勾绝不补点）；「创建」按钮 (0.41-0.59, 0.68-0.76)。
+    CREATE_TITLE_BOX = (0.38, 0.21, 0.62, 0.30)        # 弹窗标题「创建队伍」（与大厅 DLG_TITLE_BOX 同框）
+    CREATE_DIALOG_BOX = (0.30, 0.55, 0.55, 0.65)       # 「不公开（仅邀请）」行（330 OCR 0.356-0.505）
+    CREATE_CHECK_PATCH = (0.308, 0.572, 0.336, 0.618)  # 蓝勾色块（330 占比 0.423 / 阈 0.30）
+    CREATE_BTN_BOX = (0.40, 0.66, 0.62, 0.78)          # 「创建」按钮（330 OCR 0.513-0.557）
 
     TEAM_WAIT_TIMEOUT = 60    # 每个好友位置的等待秒数
     MEMBER_READY_WAIT = 300   # 队员等队长开战
     LEADER_READY_WAIT = 10    # 队长或单人点击房间挑战后等准备页
-    AUTO_READY_FEATURE = 'Trueorochi_Auto_Ready'
+    AUTO_READY_FEATURE = 'Trueorochi_Auto_Ready'  # 准备页「自动准备」开关（333/334 模板两态同位命中）
+    # 「自动准备」开关蓝勾色块：已勾选不补点（333 未勾 0.0 / 334 已勾 0.382，阈 0.30）
+    AUTO_READY_CHECK_PATCH = (0.864, 0.646, 0.894, 0.694)
 
     README = """## 真八岐大蛇
 一场包含十层挑战。默认完成 1 场，单场最多等待 30 分钟。战斗失败或结算超时会结束任务。
 ## 组队方式
-- 队长从探索地图进入副本，创建仅限邀请的房间并邀请好友。队友未到时最多等 60 秒，再尝试开战。
+- 队长从探索地图进入副本，创建仅限邀请的房间并邀请好友。房间创建后 5 分钟会自动开始（顶部倒计时），队友未到时最多等 60 秒，再尝试开战。
 - 队员在探索地图等待邀请，最多等 5 分钟。入房后由队长开战。
 - 单人从副本详情页创建房间，直接挑战。三种身份都可在式神录应用预设御魂，队伍名留空时沿用当前御魂。
 ## 使用提示
-真蛇专属入口、建房确认、准备与最终结算仍缺少完整实战验证。首次使用时请留意这些页面，以及绿标是否落在所选单位。"""
+入口、建队弹窗、协战房间与准备链已按实帧素材（manual_TrueOrochi_*）校准；最终结算页与绿标落点仍缺实战验证，首次使用时请留意绿标是否落在所选单位。"""
     FLOW_CHART = [
         ("start", "返回庭院"),
         ("dec", "组队身份", [
@@ -82,7 +95,8 @@ class TrueOrochiTask(BaseTeamDungeonTask):
             6: (0.75, 0.54),
             7: (0.48, 0.84),   # 7 = 阴阳师
         }
-        # 点击区域沿用上游位置，尚缺真蛇战斗全屏截图校准。
+        # 点击区域沿用上游位置（实帧 333/334 战场站位与现表吻合），
+        # 绿标实际落点仍需实机复核。
         self.green_rects = {
             1: (0.17, 0.58, 0.21, 0.66),
             2: (0.24, 0.73, 0.28, 0.81),
@@ -131,7 +145,8 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         return False
 
     def leader_page(self):
-        """在详情页点「挑战」，处理可能出现的确认弹窗后创建仅限邀请的房间。"""
+        """在详情页点「挑战」，确认弹窗点「确定」后创建仅限邀请的房间
+        （实帧 328-331 全链校准：挑战→确定→建队弹窗→协战房间）。"""
         if not self.wait_click_feature('Trueorochi_Attack_Ocr', threshold=0.7,
                                        box=self.box_of_screen(*self.DETAIL_ATTACK_BOX),
                                        raise_if_not_found=False, time_out=6, after_sleep=1):
@@ -141,13 +156,32 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         if self.wait_click_ocr(match=re.compile('确定|确认'),
                                box=self.box_of_screen(*self.ENTER_CONFIRM_BOX),
                                raise_if_not_found=False, time_out=4, after_sleep=1):
-            self.log_info("已确认进入弹窗")
-        if not self.ocr_and_click(['不公开', '仅邀请'],
-                                  box=self.box_of_screen(*self.CREATE_DIALOG_BOX)):
-            self.log_warning("创建队伍弹窗未找到「不公开/仅邀请」选项")
+            self.log_info("已确认挑战弹窗")
+        # 以弹窗标题落位建队弹窗（确认弹窗缺席=直接弹建队，两条路都收敛到这）
+        if not self.wait_ocr(match=re.compile('创建队伍'),
+                             box=self.box_of_screen(*self.CREATE_TITLE_BOX),
+                             raise_if_not_found=False, time_out=4):
+            self.snapshot('真蛇-创建队伍弹窗未打开')
+            self.log_warning("点挑战后未出现创建队伍弹窗")
             return False
-        self.log_info("已选择「不公开/仅邀请」")
-        self.click_relative(*self.CREATE_CLICK, after_sleep=1)
+        # 先复核「不公开（仅邀请）」勾选：默认已勾（330 蓝勾 0.423），重复点击会切
+        # 成公开房，已勾绝不补点；未勾补点一次并二次复核
+        if self._private_confirmed(box=self.CREATE_DIALOG_BOX, patch=self.CREATE_CHECK_PATCH):
+            self.log_info("「不公开（仅邀请）」已勾选")
+        else:
+            self.log_info("权限未勾「不公开」，补点一次")
+            self.ocr_and_click(['不公开', '仅邀请'],
+                               box=self.box_of_screen(*self.CREATE_DIALOG_BOX),
+                               time_out=2, after_sleep=0.6)
+            if not self._private_confirmed(box=self.CREATE_DIALOG_BOX, patch=self.CREATE_CHECK_PATCH):
+                self.snapshot('真蛇-权限设不上不公开')
+                self.log_warning("「不公开（仅邀请）」勾选失败")
+                return False
+        # OCR 可能将体力数字与「创建」读成一条，因此按子串点击（与大厅同口径）。
+        if not self.ocr_and_click(['创建'], box=self.box_of_screen(*self.CREATE_BTN_BOX),
+                                  time_out=4, after_sleep=1.5):
+            self.snapshot('真蛇-找不到创建按钮')
+            return False
         # 点创建后以「协战队伍」标题确认进房（与基类/组队大厅同口径），
         # 未进房时失败归因落在建队环节而非下游邀请
         if self._room_title_visible(time_out=8):

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import cv2
 
 from tests._support import OK_AVAILABLE
-from tests._vision_frames import VisionFrameTest
+from tests._vision_frames import VisionFrameTest, requires_local_frames
 
 if OK_AVAILABLE:
     from src.feature_boxes import BOX
@@ -18,9 +18,10 @@ if OK_AVAILABLE:
     from src.tasks.GameEventsBattleTask import GameEventsBattleTask
     from src.tasks.HeroTask import HeroTask
     from src.tasks.RealmRaidTask import RealmRaidTask
-    from src.tasks.SekijiTask import SekijiTask
-    from src.tasks.SoulZonesTask import SoulZonesTask
-    from src.tasks.WantedQuestsTask import WantedQuestsTask
+from src.tasks.SekijiTask import SekijiTask
+from src.tasks.SoulZonesTask import SoulZonesTask
+from src.tasks.TrueOrochiTask import TrueOrochiTask
+from src.tasks.WantedQuestsTask import WantedQuestsTask
 
 
 class SceneCatalogFrameTest(VisionFrameTest):
@@ -86,6 +87,31 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.assertTrue(task._still_in_room())
         self.set_frame('192')
         self.assertTrue(task._hub_rotation_on())
+
+    @requires_local_frames('327', '328', '329', '330', '331', '332', '333', '334')
+    def test_true_orochi_chain_from_explore_entry_to_auto_ready(self):
+        """真蛇全链实帧（327-334）：入口/详情/确认弹窗/建队弹窗/房间/准备页两态。"""
+        orochi = self.task(TrueOrochiTask)
+        self.assert_template(orochi, '327', 'Trueorochi', orochi.ENTRY_ICON_BOX)
+        self.assert_ocr(orochi, '327', '真八岐|八岐|大蛇', orochi.ENTRY_OCR_BOX)
+        self.assert_template(orochi, '328', 'Trueorochi_Attack_Ocr', orochi.DETAIL_ATTACK_BOX)
+        self.assert_ocr(orochi, '329', '确定|确认', orochi.ENTER_CONFIRM_BOX)
+        self.assert_ocr(orochi, '330', '创建队伍', orochi.CREATE_TITLE_BOX)
+        self.set_frame('330')
+        self.assertTrue(orochi._private_confirmed(box=orochi.CREATE_DIALOG_BOX,
+                                                  patch=orochi.CREATE_CHECK_PATCH))
+        self.assert_ocr(orochi, '330', '创建', orochi.CREATE_BTN_BOX)
+        self.assert_ocr(orochi, '331', '协战|队伍', (0, 0, 0.18, 0.1))
+        self.assert_template(orochi, '331', 'Challenge_Featrue', orochi.ROOM_CHALLENGE_BOX)
+        self.assert_ocr(orochi, '332', '准备', orochi.READY_BOX)
+        self.assert_template(orochi, '332', 'Trueorochi_Auto_Ready', orochi.AUTO_READY_BOX, expected=False)
+        # 「自动准备」开关模板两态同位命中，必须靠蓝勾色块判态（333 未勾 / 334 已开）
+        self.assert_template(orochi, '333', 'Trueorochi_Auto_Ready', orochi.AUTO_READY_BOX)
+        self.set_frame('333')
+        self.assertFalse(orochi._blue_patch_checked(orochi.AUTO_READY_CHECK_PATCH))
+        self.assert_ocr(orochi, '334', '自动准备已开启', (0.35, 0.30, 0.65, 0.37))
+        self.set_frame('334')
+        self.assertTrue(orochi._blue_patch_checked(orochi.AUTO_READY_CHECK_PATCH))
 
     def test_team_invitation_tabs(self):
         task = self.task(SekijiTask)

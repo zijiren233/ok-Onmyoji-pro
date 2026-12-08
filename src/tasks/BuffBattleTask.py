@@ -1,3 +1,4 @@
+import re
 import time
 
 from src.tasks.BaseBattleTask import BaseBattleTask
@@ -70,3 +71,36 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
         # 开启失败不复位标记：留给后续调用点（如队员分支导航前仍在主页时）补开一次
         self.log_info("加成未开启/开启失败")
         return False
+
+    # ---------- 创建队伍弹窗「不公开」勾选复核（大厅/副本建队弹窗共用） ----------
+    # 组队大厅常量默认值见 TeamHubNavigator.PRIVATE_BOX/PRIVATE_CHECK_PATCH；
+    # 真蛇等场景建队弹窗用自有几何传参。
+
+    def _private_confirmed(self, box=None, patch=None):
+        """「不公开(仅邀请)」已勾复核：OCR ✅ 前缀为主（conf 0.982），
+        蓝勾像素占比兜底（选中 0.6354 / 「所有人」圆点 0.0，阈 0.30）。
+        box/patch 可传弹窗自有几何（如经验/金币妖怪 163 两列弹窗版式、真蛇 330
+        建队弹窗），缺省用三列弹窗类常量。已勾直接跳过补点——重复点击会把
+        勾选切回公开，已开启状态绝不补点。"""
+        hits = self.ocr(match=re.compile('不公开|仅邀请'),
+                        box=self.box_of_screen(*(box or self.PRIVATE_BOX))) or []
+        if not hits:
+            return False
+        if any('✅' in (b.name or '') or '☑' in (b.name or '') or '√' in (b.name or '') for b in hits):
+            return True
+        return self._blue_patch_checked(patch)
+
+    def _blue_patch_checked(self, patch=None):
+        """蓝勾色块占比判定（b>r+40 且 b>90；选中 0.6354 / 未选圆点 0.0）；
+        patch=归一化 (x1,y1,x2,y2)，缺省三列弹窗蓝勾色块类常量。
+        真蛇「自动准备」开关同款判定（实帧 333 未勾 0.0 / 334 已勾 0.382）。"""
+        frame = getattr(self, 'frame', None)
+        if frame is None:
+            return False
+        fh, fw = frame.shape[:2]
+        x1, y1, x2, y2 = patch or self.PRIVATE_CHECK_PATCH
+        patch = frame[int(y1 * fh):int(y2 * fh), int(x1 * fw):int(x2 * fw)].astype(int)
+        if patch.size == 0:
+            return False
+        b, r = patch[..., 0], patch[..., 2]
+        return bool((((b > r + 40) & (b > 90)).mean()) > 0.30)

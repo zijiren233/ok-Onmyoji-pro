@@ -45,6 +45,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     MEMBER_READY_WAIT = 300
     LEADER_READY_WAIT = 8
     AUTO_READY_FEATURE = None
+    # 「自动准备」开关蓝勾色块 (x1,y1,x2,y2)：子类提供时，已勾选不再补点——
+    # 开关模板两态同位命中（真蛇实帧 333/334），盲点会把已开启的开关切回关闭
+    AUTO_READY_CHECK_PATCH: tuple[float, float, float, float] | None = None
     # 队长模式结束确认弹窗的「确定」按钮区（复核放宽：按钮行 y 0.55-0.66、x 0.53-0.66）
     EXIT_CONFIRM_BOX: tuple[float, float, float, float] = (0.53, 0.55, 0.66, 0.66)
     LEADER_EXIT_HOME_AND_BACK: bool = True
@@ -281,7 +284,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
         if self.AUTO_READY_FEATURE:
             state = self._battle_ready_up(wait, self.READY_BOX, self.AUTO_READY_BOX, self.AUTO_READY_FEATURE,
-                                          on_unknown=landing)
+                                          auto_ready_check_patch=self.AUTO_READY_CHECK_PATCH, on_unknown=landing)
             if state == 'ready':
                 state, _ = self.wait_battle_start(timeout=self.MEMBER_READY_WAIT, on_unknown=landing)
         else:
@@ -327,8 +330,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                                     raise_if_not_found=False, time_out=6, after_sleep=2)
 
     def _battle_ready_up(self, wait, ready_box, auto_ready_box,
-                         auto_ready_feature='Trueorochi_Auto_Ready', *, on_unknown=None):
-        """等待准备、直接开战或结算。手动就绪后才检查「自动准备」开关。"""
+                         auto_ready_feature='Trueorochi_Auto_Ready', *,
+                         auto_ready_check_patch=None, on_unknown=None):
+        """等待准备、直接开战或结算。手动就绪后才检查「自动准备」开关；
+        auto_ready_check_patch 提供蓝勾色块时已勾选跳过补点（开关已开启时再点
+        会把它关掉，实帧 333/334：模板两态同位命中，蓝勾占比 0.0/0.382 判态）。"""
         state, _ = self.wait_battle_start(timeout=wait, rect=ready_box, on_unknown=on_unknown, return_on_ready=True)
         if not state:
             self.log_warning(f"{wait:g} 秒内未等到准备页/战斗界面")
@@ -341,6 +347,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                 return entered
             button = self.find_one(auto_ready_feature, threshold=0.7, box=self.box_of_screen(*auto_ready_box))
             if button:
+                if auto_ready_check_patch and self._blue_patch_checked(auto_ready_check_patch):
+                    self.log_info("「自动准备」已开启，不重复点击")
+                    return 'ready'
                 self.click_box(button, after_sleep=0.5)
                 self.log_info("已点击「自动准备」")
                 return 'ready'

@@ -406,33 +406,8 @@ class TeamHubNavigator:
         return tuple((round((b.x + b.width / 2) / w, 3), round((b.y + b.height / 2) / h, 3), b.name)
                      for b in hits)
 
-    def _private_confirmed(self, box=None, patch=None):
-        """「不公开(仅邀请)」已勾复核：OCR ✅ 前缀为主（conf 0.982），
-        蓝勾像素占比兜底（选中 0.6354 / 「所有人」圆点 0.0，阈 0.30）。
-        box/patch 可传弹窗自有几何（如经验/金币妖怪 163 两列弹窗版式），缺省用
-        三列弹窗类常量。
-        未勾选态未实测（NEEDS LIVE）：补点分支只靠文字命中触发。"""
-        hits = self.ocr(match=re.compile('不公开|仅邀请'),
-                        box=self.box_of_screen(*(box or self.PRIVATE_BOX))) or []
-        if not hits:
-            return False
-        if any('✅' in (b.name or '') or '☑' in (b.name or '') or '√' in (b.name or '') for b in hits):
-            return True
-        return self._blue_patch_checked(patch)
-
-    def _blue_patch_checked(self, patch=None):
-        """蓝勾色块占比判定（b>r+40 且 b>90；选中 0.6354 / 未选圆点 0.0）；
-        patch=归一化 (x1,y1,x2,y2)，缺省三列弹窗蓝勾色块类常量。"""
-        frame = getattr(self, 'frame', None)
-        if frame is None:
-            return False
-        fh, fw = frame.shape[:2]
-        x1, y1, x2, y2 = patch or self.PRIVATE_CHECK_PATCH
-        patch = frame[int(y1 * fh):int(y2 * fh), int(x1 * fw):int(x2 * fw)].astype(int)
-        if patch.size == 0:
-            return False
-        b, r = patch[..., 0], patch[..., 2]
-        return bool((((b > r + 40) & (b > 90)).mean()) > 0.30)
+    # _private_confirmed/_blue_patch_checked 共享实现下沉在 BuffBattleTask
+    # （真蛇场景建队弹窗链也要用），缺省几何取本类 PRIVATE_* 常量。
 
     def _ocr_text(self, box):
         """框内全量 OCR 拼接文本（match=None 全读，框架单帧语义）。"""

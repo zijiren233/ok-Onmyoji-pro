@@ -122,6 +122,46 @@ class DungeonRoundTest(unittest.TestCase):
                 self.assertEqual(t._battle_ready_up.call_count, int(cls is TrueOrochiTask))
                 t.click_green.assert_not_called()
 
+    def test_auto_ready_checked_state_skips_the_toggle_click(self):
+        """「自动准备」模板两态同位命中：已勾选不补点（防切回关闭），未勾/无 patch 照点。"""
+        from unittest.mock import Mock
+
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        t = _make_task(TrueOrochiTask, UserStatus='队长')
+        t.wait_battle_start = Mock(return_value=('ready', True))
+        t.battle_entry_state = Mock(return_value=None)
+        t.find_one = Mock(return_value=object())
+        t.click_box = Mock()
+        t._blue_patch_checked = Mock(return_value=True)
+        self.assertEqual(t._battle_ready_up(10, t.READY_BOX, t.AUTO_READY_BOX, t.AUTO_READY_FEATURE,
+                                           auto_ready_check_patch=t.AUTO_READY_CHECK_PATCH), 'ready')
+        t.click_box.assert_not_called()
+        t._blue_patch_checked.assert_called_once_with(t.AUTO_READY_CHECK_PATCH)
+        t._blue_patch_checked = Mock(return_value=False)
+        self.assertEqual(t._battle_ready_up(10, t.READY_BOX, t.AUTO_READY_BOX, t.AUTO_READY_FEATURE,
+                                           auto_ready_check_patch=t.AUTO_READY_CHECK_PATCH), 'ready')
+        t.click_box.assert_called_once()
+        # 未提供勾选色块的玩法保持旧行为：模板命中即点
+        t.click_box.reset_mock()
+        self.assertEqual(t._battle_ready_up(10, t.READY_BOX, t.AUTO_READY_BOX), 'ready')
+        t.click_box.assert_called_once()
+
+    def test_prepare_dungeon_round_passes_auto_ready_check_patch(self):
+        from unittest.mock import Mock
+
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        t = _make_task(TrueOrochiTask, UserStatus='队长')
+        t._battle_ready_up = Mock(return_value='ready')
+        t.wait_battle_start = Mock(return_value=('battle', True))
+        t._stamina_recent = Mock(return_value=False)
+        t._battle_clear_time_visible = Mock(return_value=False)
+        t.apply_battle_controls = Mock()
+        t._prepare_dungeon_round()
+        self.assertEqual(t._battle_ready_up.call_args.kwargs.get('auto_ready_check_patch'),
+                         t.AUTO_READY_CHECK_PATCH)
+
 
 @_requires_ok
 class MroCompatTest(unittest.TestCase):
