@@ -36,10 +36,15 @@
 ```powershell
 ruff check .
 python -m compileall -q main.py main_debug.py deploy.py src tests tools
-python -m unittest discover tests
+python tools/parallel_test.py -j 12
 python tools/export_flowcharts.py --check
 python tools/startup_probe.py
 ```
+
+`parallel_test.py` 按测试模块分片并行（worker 复用框架导入），跑完输出每模块耗时排行，
+据排行拆分慢模块可进一步提速；耗时缓存在系统临时目录、不入仓库。`-j 1` 与
+`python -m unittest discover tests` 等价，作为串行兜底口径保留。传模块名子串可只跑匹配模块
+（如 `python tools/parallel_test.py bondling`）。
 
 可用 `python tools/export_flowcharts.py --task AbyssShadowsTask` 导出单个任务的流程页，用于检查文本和布局。真机验证前确认目标窗口与游戏状态。
 
