@@ -315,6 +315,46 @@ class TeamHubNavigator:
         return bool(self.ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
                              box=self.box_of_screen(*self.ROOM_TITLE_BOX)))
 
+    # ── 协战房间房主开战 ──
+    # 右下「挑战」金态（有队友可点）/灰态（无队友）模板都能命中（manual_HubRoom_*
+    # 实帧 0.984/0.951），单看模板分不清可点与否；灰态中央有「需要有队友才能开始
+    # 战斗」提示（实帧 OCR conf 1.00），以该文案为不可点判据（金态同框无此文案）。
+    ROOM_CHALLENGE_BOX = (0.89, 0.78, 1.0, 1.0)   # 房间右下「挑战」（与组队副本基类同值）
+    ROOM_GREY_TIP_RE = re.compile('需要有队友')
+    ROOM_GREY_TIP_BOX = (0.30, 0.28, 0.68, 0.42)  # 灰键提示文案（实帧 x 0.380-0.615, y 0.307-0.363）
+
+    def room_start_grey(self):
+        """房主视角右下「挑战」是否为灰键（房间里还没有队友，点了无效）。"""
+        return bool(self.ocr(match=self.ROOM_GREY_TIP_RE,
+                             box=self.box_of_screen(*self.ROOM_GREY_TIP_BOX)))
+
+    def click_room_challenge(self):
+        """点击房主右下「挑战」（模板命中框中心）。返回是否命中按钮。"""
+        hit = self.find_one('Challenge_Featrue', threshold=0.7,
+                            box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX))
+        if not hit:
+            return False
+        self.click_box(hit, after_sleep=1)
+        return True
+
+    def wait_room_start_clickable(self, timeout):
+        """等待房间「挑战」变为可点（队友入队）。
+        返回 'clickable'|'dissolved'|'limit'|None（超时仍灰或无按钮）。"""
+        def state():
+            if self._stamina_recent() or self._time_up():
+                return 'limit'
+            if not self._still_in_room():
+                return 'dissolved'
+            # 先查模板再判灰：按钮不存在时省掉灰键 OCR
+            if self.find_one('Challenge_Featrue', threshold=0.7,
+                             box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX)) \
+                    and not self.room_start_grey():
+                return 'clickable'
+            return None
+
+        return self.wait_until(state, time_out=timeout, settle_time=0, raise_if_not_found=False,
+                               post_action=lambda: self.sleep(0.5))
+
     def _click_sub_item(self, sub_item, retries=2):
         """在二级列点选子项；列未展开/子项未出现时短暂重试（面板展开动画）。"""
         hit = None

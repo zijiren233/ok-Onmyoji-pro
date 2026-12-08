@@ -154,7 +154,7 @@ class EntryConfigRemovedTest(unittest.TestCase):
         t = _make_task(SekijiTask)
         self.assertNotIn('Team Mode', t.default_config)
         self.assertNotIn('Team Entry', t.default_config)
-        self.assertEqual(t.config_type['UserStatus']['options'], ['队长', '自动匹配'])
+        self.assertEqual(t.config_type['UserStatus']['options'], ['队长', '自动匹配', '公开组队'])
         self.assertEqual(t.default_config.get('UserStatus'), '队长')
 
     def test_soulzones_identity_has_match(self):
@@ -482,7 +482,7 @@ class YoukaiIdentityTest(unittest.TestCase):
             t = _make_task(cls)
             self.assertNotIn('Team Entry', t.default_config, cls.__name__)
             self.assertEqual(t.config_type['UserStatus']['options'],
-                             ['队长', '自动匹配', '队员', '单人'], cls.__name__)
+                             ['队长', '自动匹配', '队员', '单人', '公开组队'], cls.__name__)
             self.assertEqual(t.HUB_ITEM, '经验妖怪' if cls is ExperienceYoukaiTask else '金币妖怪')
 
     def test_youkai_page_scene_nav_for_verify(self):
@@ -528,6 +528,70 @@ class YoukaiIdentityTest(unittest.TestCase):
         self.assertTrue(t4._run_impl())
         self.assertIn('member', seq4)
 
+        seq5 = []
+        t5 = self._youkai_task(ExperienceYoukaiTask, UserStatus='公开组队')
+        t5.in_home_and_back = lambda: True
+        t5._open_buff_logged = lambda: None
+        t5._public_room_battle_loop = lambda: seq5.append('public') or True
+        self.assertTrue(t5._run_impl())
+        self.assertEqual(seq5, ['public'])
+
+    def test_wait_entry_promoted_host_starts_once(self):
+        """匹配房原房主退出接任房主：挑战可点即代点一次开战（点击只发一次）。"""
+        t = self._youkai_task(ExperienceYoukaiTask, UserStatus='自动匹配')
+        t.features = [(0.95, 0.9, 'Challenge_Featrue')]
+        t.texts = [(0.1, 0.05, '协战队伍')]   # 房间存活判据
+
+        def on_click(kind, key):
+            if key == 'Challenge_Featrue':
+                # 开战：房间标题消失，落到准备页（左下「预设」）
+                t.features = []
+                t.texts = [(0.05, 0.93, '预设')]
+
+        t.on_click = on_click
+        t.battle_controls_visible = lambda: False
+
+        def two_round_wait(condition, **kw):
+            first = condition()
+            return condition() or first
+
+        t.wait_until = two_round_wait
+        self.assertEqual(t._wait_youkai_entry(60, matched=True), 'prep')
+        self.assertEqual([k for k, _ in t.clicks], ['box'])   # 挑战只点一次
+
+    def test_wait_entry_promoted_host_grey_waits(self):
+        """接任房主但房里还没有队友（灰键提示）：不点挑战，继续等人。"""
+        t = self._youkai_task(ExperienceYoukaiTask, UserStatus='自动匹配')
+        t.features = [(0.95, 0.9, 'Challenge_Featrue')]
+        t.texts = [(0.5, 0.33, '需要有队友才能开始战斗'), (0.1, 0.05, '协战队伍')]
+        self.assertIsNone(t._wait_youkai_entry(60, matched=True))
+        self.assertEqual(t.clicks, [])
+
+    def test_public_room_loop_dissolve_streak_ends_task(self):
+        """公开房连续两轮无人入队（房间自动解散）：回主页重建后按收工处理。"""
+        t = self._youkai_task(ExperienceYoukaiTask, UserStatus='公开组队')
+        seq = []
+        t._hub_room = lambda public=False: seq.append('room') or True
+        t.wait_room_start_clickable = lambda wait: seq.append(f'wait{wait}') or 'dissolved'
+        self.assertTrue(t._public_room_battle_loop())
+        self.assertEqual(seq, ['room', f'wait{t.PUBLIC_JOIN_WAIT}',
+                               'room', f'wait{t.PUBLIC_JOIN_WAIT}'])
+        self.assertEqual(t.back_home_calls, 2)   # 每轮解散后回主页再重建
+
+    def test_public_room_loop_starts_when_joiner_arrives(self):
+        """公开房有人入队（挑战可点）：点挑战 → 准备链 → 结算计场。"""
+        t = self._youkai_task(ExperienceYoukaiTask, UserStatus='公开组队')
+        seq = []
+        t._hub_room = lambda public=False: seq.append('room') or True
+        t.wait_room_start_clickable = lambda wait: 'clickable'
+        t._wait_youkai_entry = lambda timeout: seq.append('entry') or 'prep'
+        t.wait_battle_start = lambda *a, **k: seq.append('drum') or ('battle', False)
+        t.apply_battle_controls = lambda **kw: None
+        t._wait_and_click_settle = lambda rect=None: seq.append('settle') or True
+        self.assertTrue(t._public_room_battle_loop())
+        self.assertEqual(seq, ['room', 'entry', 'drum', 'settle'])
+        self.assertIn((0.93, 0.85, 0.98, 0.94), t.rect_clicks)   # 房主开战位
+
     def test_hub_room_first_round_no_back_home(self):
         t = self._youkai_task(ExperienceYoukaiTask)
         t.count = 1
@@ -535,7 +599,7 @@ class YoukaiIdentityTest(unittest.TestCase):
         t.open_hub = lambda: seq.append('open_hub') or True
         t.select_target = lambda item, sub=None: seq.append(('select', item)) or True
         t._open_create_dialog = lambda: seq.append('create') or True
-        t._hub_create_dialog = lambda: seq.append('dialog') or True
+        t._hub_create_dialog = lambda public=False: seq.append('dialog') or True
         self.assertTrue(t._hub_room())
         self.assertEqual(seq, ['open_hub', ('select', '经验妖怪'), 'create', 'dialog'])
         self.assertEqual(t.back_home_calls, 0)   # 首轮已在主页，不回主页
@@ -555,7 +619,7 @@ class YoukaiIdentityTest(unittest.TestCase):
         t.open_hub = lambda: seq.append('open_hub') or True
         t.select_target = lambda item, sub=None: True
         t._open_create_dialog = lambda: True
-        t._hub_create_dialog = lambda: seq.append('dialog') or True
+        t._hub_create_dialog = lambda public=False: seq.append('dialog') or True
         self.assertTrue(t._hub_room())
         self.assertEqual(seq[0], 'back_home')    # 回主页在建队之前
         self.assertEqual(t.back_home_calls, 1)

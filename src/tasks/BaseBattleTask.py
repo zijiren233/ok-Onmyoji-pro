@@ -277,15 +277,17 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         self.click_box(target, after_sleep=0.6)
         for _ in range(2):
             if not self.wait_click_ocr(match=re.compile(f'^{go_text}$'), box=self.box_of_screen(*go_box),
-                                       raise_if_not_found=False, time_out=3, after_sleep=1):
+                                       raise_if_not_found=False, time_out=3, after_sleep=0.5):
                 self.log_warning(f"点中预设卡片后找不到「{go_text}」按钮")
                 close_panel()
                 return False
-            # 点「出战」后可能弹出御魂不一致/覆盖预设确认弹窗，限定按钮行区域点「确定」（最多两层）
+            # 点「出战」后可能弹出御魂不一致/覆盖预设确认弹窗，限定按钮行区域点「确定」（最多两层）。
+            # 无弹窗的常态（预设本就一致）不该等满超时：首探 1.2s 已覆盖弹窗渲染，
+            # 迟到弹窗由下方「面板没有收起」重试分支兜底
             for _dlg in range(2):
                 if not self.wait_click_ocr(match=re.compile('^确定$'), box=self.box_of_screen(*confirm_box),
                                            raise_if_not_found=False,
-                                           time_out=2 if _dlg == 0 else 1, after_sleep=0.8):
+                                           time_out=1.2 if _dlg == 0 else 1, after_sleep=0.8):
                     break
                 self.log_info("预设出战确认弹窗：已点「确定」")
             if self.wait_until(lambda: not panel_open(), time_out=3, settle_time=0,

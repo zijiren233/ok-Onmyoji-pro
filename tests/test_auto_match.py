@@ -287,7 +287,7 @@ class SekijiTaskTest(unittest.TestCase):
         self.assertNotIn('Team Mode', t.config_type)
         self.assertNotIn('Team Entry', t.config_type)
         self.assertEqual(t.default_config.get('UserStatus'), '队长')
-        self.assertEqual(t.config_type['UserStatus']['options'], ['队长', '自动匹配'])
+        self.assertEqual(t.config_type['UserStatus']['options'], ['队长', '自动匹配', '公开组队'])
         self.assertFalse(t.default_config.get('Auto Rotation'))
         # 石距（周一~周五）次数储存上限 2 次、愤怒的石距（周六~周日）1 次（官方介绍
         # 232/233）——默认按当日玩法自动设置
@@ -301,6 +301,48 @@ class SekijiTaskTest(unittest.TestCase):
         self.assertIn('Friend 1', t.default_config)
         self.assertIn('FindMode', t.default_config)
 
+    def test_public_mode_targets_create_and_start_wait(self):
+        """石距公开组队：不按好友名单邀请/等待，建队取消「不公开」勾选，开战等挑战可点。"""
+        t = self._task()
+        t.config['UserStatus'] = '公开组队'
+        self.assertEqual(t._invite_targets(), [])
+
+        confirmed = iter([True, False])   # 首查已勾「不公开」→ 点击取消 → 复核未勾
+        clicks = []
+        t._open_create_dialog = lambda: True
+        t.wait_ocr = lambda *a, **k: [Mock()]
+        t._private_confirmed = lambda box=None, patch=None: next(confirmed)
+        t.ocr_and_click = lambda match, **kw: clicks.append(match) or True
+        t.wait_click_ocr = lambda *a, **k: True
+        self.assertTrue(t.create_team('石距', public=True))
+        self.assertEqual(clicks, [['不公开', '仅邀请'], ['创建']])
+
+        # 队长私房：不进取消分支
+        t.config['UserStatus'] = '队长'
+        confirmed = iter([True])
+        clicks.clear()
+        self.assertTrue(t.create_team('石距'))
+        self.assertEqual(clicks, [['创建']])
+
+        # 开战等待：公开房用长等待，队长私房沿用 TEAM_WAIT_TIMEOUT
+        t.config['UserStatus'] = '公开组队'
+        seen = []
+        t.wait_room_start_clickable = lambda wait: seen.append(wait) or 'clickable'
+        t.wait_click_feature = lambda *a, **kw: True
+        t._prepare_and_start_battle()
+        self.assertEqual(seen, [t.PUBLIC_JOIN_WAIT])
+        t.config['UserStatus'] = '队长'
+        seen.clear()
+        t._prepare_and_start_battle()
+        self.assertEqual(seen, [t.TEAM_WAIT_TIMEOUT])
+
+        # 房间解散（自动离开踢出）：不点击直接放行本轮失败收尾
+        t.wait_room_start_clickable = lambda wait: 'dissolved'
+        clicks.clear()
+        t.wait_click_feature = lambda *a, **kw: clicks.append('challenge') or True
+        t._prepare_and_start_battle()
+        self.assertEqual(clicks, [])
+
     def test_hub_created_route(self):
         """创建队伍+大厅路：开加成 → open_hub → select → 轮换(按需) → create_team → 置位。"""
         t = self._task()
@@ -308,7 +350,7 @@ class SekijiTaskTest(unittest.TestCase):
         t.open_buff = lambda selected: calls.append('buff') or True
         t.open_hub = lambda: calls.append('hub') or True
         t.select_target = lambda item, sub=None: calls.append(item) or True
-        t.create_team = lambda item, sub=None: calls.append('create') or True
+        t.create_team = lambda item, sub=None, public=False: calls.append('create') or True
         t._toggle_hub_rotation = lambda: calls.append('rotation')
 
         t.config['Auto Rotation'] = True
@@ -354,7 +396,7 @@ class SekijiTaskTest(unittest.TestCase):
         t.open_buff = lambda selected: True
         t.open_hub = lambda: True
         t.select_target = lambda item, sub=None: True
-        t.create_team = lambda item, sub=None: True
+        t.create_team = lambda item, sub=None, public=False: True
         clicked = []
         t._toggle_hub_rotation = lambda: clicked.append(1)
         t.config['Auto Rotation'] = False
@@ -513,6 +555,7 @@ class NianBeastTaskTest(unittest.TestCase):
         t._still_in_room = lambda: True
         t.wait_until = lambda condition, **kw: condition()
         t.find_one = lambda *a, **kw: 'challenge'
+        t.room_start_grey = lambda: False   # 有队友（可点）；灰键门控另测
         t.click_box = lambda button, **kw: calls.append(button)
         t.count = 1
         t._matched_ready_up = lambda wait: calls.append('ready') or 'battle'
@@ -530,6 +573,29 @@ class NianBeastTaskTest(unittest.TestCase):
         t2._matched_ready_up = lambda wait: False
         t2.change_auto = lambda: True
         self.assertFalse(t2._matched_round())
+
+    def test_challenge_grey_gated_until_joiner(self):
+        """「挑战」灰键（房内无队友）不点击，队友入队（提示消失）后照常点击。"""
+        t = self._task()
+        calls = []
+        grey = [True]   # 房内无队友（需要有队友提示可见）
+        t.ocr = lambda *a, **kw: [Mock()] if grey[0] else []
+        t.find_one = lambda *a, **kw: 'challenge'
+        t._wait_matched_teammate = lambda: calls.append('wait')
+        t._still_in_room = lambda: True
+        t.wait_until = lambda condition, **kw: condition()
+        t.click_box = lambda button, **kw: calls.append('challenge')
+        t._matched_ready_up = lambda wait: calls.append('ready') or 'battle'
+        t.change_auto = lambda: True
+        t._wait_battle_result = lambda: True
+        t.count = 1
+        self.assertTrue(t._matched_round())
+        self.assertEqual(calls, ['wait', 'ready'])            # 灰键轮没有点击
+
+        grey[0] = False                                       # 队友入队，提示消失
+        t.count = 2                                           # 等队友只在首场跑
+        self.assertTrue(t._matched_round())
+        self.assertEqual(calls, ['wait', 'ready', 'challenge', 'ready'])
 
     def test_exit_matched_room_skips_back_when_disbanded(self):
         """房间已散（打完自动散房）：不点 Back 直接回主页。"""

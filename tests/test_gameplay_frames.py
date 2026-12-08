@@ -322,12 +322,14 @@ class GameplayFrameTest(VisionFrameTest):
     def test_youkai_match_distinguishes_room_battle_result_and_disband(self):
         task = self.task(ExperienceYoukaiTask)
         task.wait_until = lambda check, **kw: check()
+        task.click_box = Mock()   # 帧 55=接任房主实帧：挑战可点会触发代点开战，点击桩化
         for number, expected in [('55', None), ('234', 'prep'), ('76', 'battle'),
                                  ('235', 'settled'), ('236', 'settled'), ('65', 'settled'),
                                  ('166', 'disbanded'), ('175', 'disbanded')]:
             with self.subTest(frame=number):
                 self.set_frame(number)
                 self.assertEqual(task._wait_youkai_entry(336, matched=True), expected)
+        task.click_box.assert_called_once()   # 帧 55 房主视角可点挑战：接任开战被触发
 
     def test_create_experience_room_from_selected_lobby(self):
         task = self.task(ExperienceYoukaiTask)

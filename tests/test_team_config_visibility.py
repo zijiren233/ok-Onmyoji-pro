@@ -43,7 +43,8 @@ class TeamSettingsTest(unittest.TestCase):
                     name_key = "Friend 2" if "Friend 2" in task.config else "Friend 1"
                     task.config[name_key] = " 好友[1] "
                     self.assertEqual(visible("FindMode"), role == "队长")
-                    self.assertEqual(task._invite_targets(), ["好友[1]"])
+                    if role != "公开组队":   # 公开组队等任意路人，不按好友名单等待/邀请
+                        self.assertEqual(task._invite_targets(), ["好友[1]"])
                     if "Humanize Enable" in task.config:
                         self.assertEqual(visible("Humanize Enable"), role == "单人")
                         self.assertEqual(visible("Humanize Min"), role == "单人")

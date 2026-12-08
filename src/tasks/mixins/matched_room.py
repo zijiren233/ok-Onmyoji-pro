@@ -73,12 +73,20 @@ class MatchedRoomBattleMixin:
                     return 'limit'
                 if not self._still_in_room():
                     return True
-                if challenge := self.find_one('Challenge_Featrue', threshold=0.7, box=challenge_box):
+                # 灰键（房内无队友）不点：挑战模板金/灰两态都命中（实帧 0.984/0.951），
+                # 单看模板会对灰键盲点。原房主退出接任房主时凭它等人入队再开战。
+                # 先查模板再判灰：队员视角无按钮，省掉每轮灰键 OCR。
+                if (challenge := self.find_one('Challenge_Featrue', threshold=0.7, box=challenge_box)) \
+                        and not self.room_start_grey():
                     self.click_box(challenge, after_sleep=1)
                     self.log_info("点击房间「挑战」")
                     return True
+                return None
 
-            if self.wait_until(challenge_or_departure, time_out=6, settle_time=0, raise_if_not_found=False,
+            # 首窗从 6s 放宽到 MATCH_ROOM_READY_WAIT：接任房主后要等匹配队友入队
+            # （队员等房主开打的本态不受影响：房散/开打都会提前退出等待）
+            if self.wait_until(challenge_or_departure, time_out=self.MATCH_ROOM_READY_WAIT,
+                               settle_time=0, raise_if_not_found=False,
                                post_action=lambda: self.sleep(0.3)) == 'limit':
                 return False
         state = page if page in ('battle', 'settled') else self._matched_ready_up(self.MATCH_READY_WAIT)

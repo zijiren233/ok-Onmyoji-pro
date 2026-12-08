@@ -27,6 +27,9 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
     MATCH_WAIT_SECONDS = 120
     # 匹配房间约 5 分钟自动开始（04分52秒后自动开始），留 1 分钟余量
     MATCH_ROOM_AUTO_START_TIMEOUT = 336
+    # 公开房等待入队上限：游戏侧空房 ~4:48 自动离开（实帧 04分48秒后自动离开）会先
+    # 触发 dissolved 收尾，这里只兜底
+    PUBLIC_JOIN_WAIT = 330
     # 准备页预设换队只在每轮任务首场执行：面板出战后阵容在同一玩法内持续生效，
     # 续场准备页已是同一队伍，不再重复开关面板（每轮 run 由 _humanize_reset 复位）
     _prep_preset_done = False
@@ -45,7 +48,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
         self.config_description.update({
             "UserStatus": "身份：队长=大厅建队邀请好友；自动匹配=大厅匹配路人队伍（以队员身份"
                           "等房主开打，好友配置被忽略）；队员=进探索等待队长邀请；单人=大厅建队"
-                          "后独自开战",
+                          "后独自开战；公开组队=大厅建公开房（所有人可进），等任意队友入队"
+                          "（右下「挑战」可点）即开战，好友配置被忽略",
             "Friend 1": "邀请几位就填几位，不邀请请不要填写",
             "Friend 2": "第二位邀请的好友昵称（只邀请一位请留空）",
             "FindMode": "邀请好友时优先搜索的页签，未找到则依次搜索其余页签（最近/好友/跨区/寮友）；"
@@ -64,7 +68,7 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 "options": ["最近", "好友", "跨区", "寮友"],
             },
         })
-        self._configure_team_roles(["队长", "自动匹配", "队员", "单人"])
+        self._configure_team_roles(["队长", "自动匹配", "队员", "单人", "公开组队"])
         configure_preset_settings(self.config_type)
 
     def _prep_page_preset_swap(self) -> bool:
@@ -107,11 +111,30 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             return 'prep'
         return None
 
+    def _promoted_host_start(self):
+        """接任房主检测与开战：右下「挑战」出现（队员视角没有该按钮）且非灰键时点击。
+        先查模板再判灰，队员等待期不每轮多做灰键 OCR。"""
+        if not self.find_one('Challenge_Featrue', threshold=0.7,
+                             box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX)):
+            return False
+        if self.room_start_grey():
+            return False
+        self.click_room_challenge()
+        return True
+
     def _wait_youkai_entry(self, timeout, *, matched=False, following=False):
+        host_took_over = False
+
         def entered():
+            nonlocal host_took_over
             if self._stamina_recent() or self._time_up():
                 return 'limit'
             if self._still_in_room():
+                # 匹配房原房主退出后本方可能接任房主：右下出现可点「挑战」即代为开战
+                # （灰键=还没队友，继续等；点击只发一次，被吞则走超时退房重配的既有恢复）
+                if matched and not host_took_over and self._promoted_host_start():
+                    host_took_over = True
+                    self.log_info("已接任房主，点击挑战开战")
                 return None
             if state := self._youkai_entry_state():
                 return state
@@ -206,6 +229,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             return bool(self._matched_battle_loop())
         if status == "队长":
             return bool(self._leader_battle_invite_loop())
+        if status == "公开组队":
+            return bool(self._public_room_battle_loop())
         return bool(self.Alone_battle())
 
     def youkai_page(self):
@@ -239,7 +264,7 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 return False
         return True
 
-    def _hub_room(self) -> bool:
+    def _hub_room(self, public=False) -> bool:
         """从大厅创建队伍。目标显示冷却倒计时则结束本次挑战。"""
         if self.count > 1:
             self.Back_Home()
@@ -252,7 +277,7 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
         if not self._open_create_dialog():
             self.snapshot(f'{self.HUB_ITEM}-找不到创建队伍按钮')
             return False
-        return self._hub_create_dialog()
+        return self._hub_create_dialog(public=public)
 
     def _leader_battle_invite_loop(self):
         """每场建队并邀请好友。等候超时后按已到场的阵容开战。"""
@@ -339,6 +364,52 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 return False
         return True
 
+    def _public_room_battle_loop(self):
+        """公开房循环：建公开房（所有人可进）等任意队友入队，挑战可点即开战。
+        无人入队到房间自动解散就回主页重建；连续两轮无人入队按收工处理，
+        防止房间反复空散的无限循环。"""
+        self.count = 1
+        empty_rounds = 0
+        while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
+            if self._stamina_recent():
+                return self._stamina_quit("妖怪公开组队")
+            if not self._hub_room(public=True):
+                if getattr(self, '_attempts_exhausted', False):
+                    self._attempts_exhausted = False
+                    self.log_warning(f"{self.DUNGEON_LABEL}今日次数已用完，收工", notify=True)
+                    self.Back_Home()
+                    return True
+                return False
+            # 等任意队友入队（挑战从灰键变可点）；游戏侧 ~4:48 自动离开会先触发 dissolved
+            state = self.wait_room_start_clickable(self.PUBLIC_JOIN_WAIT)
+            if state in ('dissolved', None):
+                empty_rounds += 1
+                self.log_info(f"公开房无人入队（连续 {empty_rounds} 轮），回主页重建")
+                self.Back_Home()
+                if empty_rounds >= 2:
+                    self.log_warning("连续两轮公开房无人入队，收工", notify=True)
+                    return True
+                continue
+            if state == 'limit':
+                break
+            self.click_rect_random((0.93, 0.85, 0.98, 0.94))
+            self.log_info("队友已入队，点击挑战开战")
+            state = self._wait_youkai_entry(60)
+            if state == 'limit':
+                break
+            if not self._start_youkai_battle(state):
+                return False
+
+            # 妖气副本结算画面独立，超时后返回 False 结束任务
+            if self._wait_and_click_settle(self.LEADER_SETTLE_RECT):
+                self.log_info(f"第 {self.count} 次战斗结束，总计 {self._attack_total_text} 次战斗")
+                self.count += 1
+                empty_rounds = 0
+            else:
+                return False
+        self.Back_Home()
+        return True
+
     def Member_battle(self):
         """队员模式循环：首场等待邀请入队，随后持续跟随开战与结算。"""
         self.count = 1
@@ -386,14 +457,25 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                                     on_selected=lambda: self._hub_badge_veto(self.HUB_ITEM)))
     # 房间存活判据 _still_in_room 单源于 TeamHubNavigator（混入方均有）
 
-    def _hub_create_dialog(self) -> bool:
-        """确认两列弹窗选中了「不公开」，提交创建并等待协战房间。"""
+    def _hub_create_dialog(self, public=False) -> bool:
+        """确认两列弹窗的权限勾选（默认勾「不公开」；public=True 反而要取消勾选），
+        提交创建并等待协战房间。"""
         if not self.wait_ocr(match=re.compile('创建队伍'),
                              box=self.box_of_screen(*self.HUB_DLG_TITLE_BOX),
                              raise_if_not_found=False, time_out=4):
             self.snapshot(f'{self.HUB_ITEM}-创建队伍弹窗未打开')
             return False
-        if not self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
+        if public:
+            # 公开房：默认勾着「不公开」时补点取消；未勾选态未实测（NEEDS LIVE），
+            # 取消失败留证收尾，不带错误权限建房
+            if self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
+                self.log_info('权限已勾「不公开」，补点取消公开房')
+                self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*self.HUB_PRIVATE_BOX),
+                                   time_out=2, after_sleep=0.6)
+                if self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
+                    self.snapshot(f'{self.HUB_ITEM}-公开房权限取消失败')
+                    return False
+        elif not self._private_confirmed(box=self.HUB_PRIVATE_BOX, patch=self.HUB_PRIVATE_CHECK_PATCH):
             self.log_info('权限未勾「不公开」，补点一次')
             self.ocr_and_click(['不公开', '仅邀请'], box=self.box_of_screen(*self.HUB_PRIVATE_BOX),
                                time_out=2, after_sleep=0.6)
