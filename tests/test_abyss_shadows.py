@@ -115,6 +115,7 @@ def _fake_task():
     task = FakeAbyss()
     task.frame = FakeFrame()
     task._enabled = True
+    task._executor = SimpleNamespace(current_task=None)  # run() 停止接线读 owner，桩体无框架装配
     task.config = _default_config()
     task.default_config = _default_config()
     task.config_type = _PROTO.config_type

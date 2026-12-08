@@ -186,6 +186,31 @@ class DungeonRoundTest(unittest.TestCase):
         t = _make_task(TrueOrochiTask, **{'Preset Enable': True, 'Team Name': '蛇队'})
         self.assertFalse(t._apply_preset_souls())
 
+    def test_true_orochi_solo_applies_souls_before_entering(self):
+        """单人预设=庭院先套御魂再一次进真蛇：不再进真蛇→返回→重进一圈。"""
+        from unittest.mock import Mock
+
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        calls = []
+        t = _make_task(TrueOrochiTask, UserStatus='单人',
+                       **{'Preset Souls Enable': True, 'Team Name': '蛇队'})
+        t.in_home_and_back = lambda: calls.append('home')
+        t._apply_preset_souls = lambda: calls.append('souls') or True
+        t.dungeon_page = lambda: calls.append('dungeon') or True
+        t.Alone_battle = lambda: calls.append('battle') or True
+        self.assertTrue(t._run_impl())
+        self.assertEqual(calls, ['home', 'souls', 'dungeon', 'battle'])
+        # 预设关闭：不套御魂，直接进本
+        calls.clear()
+        t = _make_task(TrueOrochiTask, UserStatus='单人')
+        t.in_home_and_back = lambda: calls.append('home')
+        t._apply_preset_souls = Mock(side_effect=AssertionError('未开启预设不应套御魂'))
+        t.dungeon_page = lambda: calls.append('dungeon') or True
+        t.Alone_battle = lambda: calls.append('battle') or True
+        self.assertTrue(t._run_impl())
+        self.assertEqual(calls, ['home', 'dungeon', 'battle'])
+
 
 @_requires_ok
 class MroCompatTest(unittest.TestCase):

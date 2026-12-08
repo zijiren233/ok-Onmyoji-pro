@@ -38,6 +38,8 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     # 真蛇没有页面级换队入口：出战名单在副本配置页配好并由游戏记忆（业界脚本同口径，
     # 只在式神录应用御魂预设）。预设开关用御魂语义自有键，与共享「预设换队」标签区分
     PRESET_ENABLE_KEY = "Preset Souls Enable"
+    # 单人预设=庭院先套御魂再一次进本（免进真蛇→返回→重进一圈）
+    SOLO_PRESET_AT_HOME = True
 
     README = """## 真八岐大蛇
 一场包含十层挑战。默认完成 1 场，单场最多等待 30 分钟。战斗失败或结算超时会结束任务。
@@ -64,8 +66,7 @@ class TrueOrochiTask(BaseTeamDungeonTask):
                 ("step", "接受邀请，等待队长开战"),
             ]),
             ("单人", [
-                ("step", "按设置开启加成，从探索地图进入真蛇"),
-                ("step", "指定预设时返回庭院应用御魂，再进入副本"),
+                ("step", "按设置应用御魂和加成，从探索地图进入真蛇"),
                 ("step", "创建仅限邀请的房间，点击房间「挑战」"),
             ]),
         ]),
@@ -200,19 +201,8 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         return super()._wait_battle_result()
 
     # ---------- 单人模式 ----------
-
-    def _apply_alone_page_preset(self):
-        """单人从详情页返回式神录应用指定御魂，再进副本建房。"""
-        if not self.config.get(self.PRESET_ENABLE_KEY):
-            return True
-        if not self._preset_team_name():
-            # 无预设名时可以直接在当前详情页建房。
-            self.log_info("开启了预设换队但未填队伍名，跳过御魂应用，按当前配置战斗")
-            return True
-        self.in_home_and_back()
-        if not self._apply_preset_souls():
-            return False
-        return self.dungeon_page()
+    # 单人预设走 SOLO_PRESET_AT_HOME（庭院先套御魂再一次进本），无页面换队覆写；
+    # 协战房间内虽有「式神录」入口，但庭院式神录路径已在队长/队员路实测复用，不另起一套。
 
     def _enter_solo_battle(self):
         """单人首场建房，每场在房间点击「挑战」。"""

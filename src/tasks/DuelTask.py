@@ -1,8 +1,11 @@
 import re
 import time
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 
 DUEL_RANKS = ["一段", "二段", "三段", "四段", "五段", "六段", "七段", "八段", "九段", "名仕"]
 
@@ -210,6 +213,7 @@ class DuelTask(BaseBattleTask):
     def run(self):
         self._humanize_reset()
         t0 = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             self.in_home_and_back()
             # 斗技没有页面「队伍预设」面板，准备界面的预设也不会替换御魂：进战斗前先在式神录套御魂；
@@ -221,6 +225,9 @@ class DuelTask(BaseBattleTask):
             if self.duel_page() is False:
                 return False
             return self.battle()
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         finally:
             self.log_summary(t0, "斗技小结")
     def duel_page(self):

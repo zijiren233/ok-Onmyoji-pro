@@ -1,8 +1,11 @@
 import re
 import time
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 from src.tasks.feature_mask import apply_feature_masks
 
 _TITLE_RE = re.compile('罪狱试炼')
@@ -83,6 +86,7 @@ class GameEventsBattleTask(BaseBattleTask):
         self._humanize_reset()
         t0 = time.time()
         entered_battle = False
+        owner = getattr(self.executor, 'current_task', None)
         try:
             self.in_home_and_back()
             if not self.event_page():
@@ -91,6 +95,9 @@ class GameEventsBattleTask(BaseBattleTask):
                 return False
             entered_battle = True
             return self.battle()
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         finally:
             # battle() 自行返回庭院。
             if not entered_battle:

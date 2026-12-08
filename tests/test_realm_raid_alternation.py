@@ -30,6 +30,8 @@ def _fake(config=None, page_visible=True, tickets=20, ryou_attempts=6,
     pause_rounds=前 N 次个人战斗以「盘面打空且刷新冷却中」收尾（个人保持待打）。"""
     # frame=None 遮蔽任务的只读 frame 属性——FakePrimitives.__init__ 要给它赋值
     task = type('FakeTask', (FakePrimitives, RealmRaidTask), {'frame': None})()
+    from types import SimpleNamespace
+    task._executor = SimpleNamespace(current_task=None)  # run() 停止接线读 owner，桩体无框架装配
     task.config = {
         "Tickets": 1, "Raid Level": 58, "RealmRaid": True, "RyouToppa": True,
         "Ryou First": False, "Preset Enable": False, "Team Name": "", "Group Name": "",

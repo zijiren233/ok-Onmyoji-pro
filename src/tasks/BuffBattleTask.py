@@ -1,8 +1,11 @@
 import re
 import time
 
+from ok import TaskDisabledException
+
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.mixins.home_buff import HomeBuffMixin
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 
 
 class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
@@ -24,11 +27,16 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
     SUMMARY_TITLE = "战斗小结"
 
     def run(self):
-        """统一任务入口：重置拟人化时钟 → 执行子流程 → 收尾关加成 + 运行小结。"""
+        """统一任务入口：重置拟人化时钟 → 执行子流程 → 收尾关加成 + 运行小结。
+        手动停止时排队空闲回庭院（退出战斗/弹窗逐层退出），随停止异常上抛。"""
         self._humanize_reset()
         t0 = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             return self._run_impl()
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         finally:
             # 无论正常完成还是中途失败退出，统一关闭加成
             self.close_buff_after_task()

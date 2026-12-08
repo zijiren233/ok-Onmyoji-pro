@@ -1,8 +1,11 @@
 import re
 import time
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_active_hours, order_settings
 from src.tasks.ExplorationTask import ExplorationTask
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 from src.tasks.RealmRaidTask import RaidPresetError, RealmRaidTask
 
 
@@ -104,8 +107,12 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
         # 界面启动直接走 run()，在入口重置摸鱼与休息时钟
         self._humanize_reset()
         t0 = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             return self._run_impl()
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         except RaidPresetError as exc:
             self.log_warning(str(exc))
             return False

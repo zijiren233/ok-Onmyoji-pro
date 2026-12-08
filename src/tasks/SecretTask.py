@@ -1,8 +1,11 @@
 import re
 import time
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 from src.tasks.secret_realm import RACE_BACK_RECT, RACE_LAYER_STATUS_BOX
 
 
@@ -62,6 +65,7 @@ class SecretTask(BaseBattleTask):
     def run(self):
         self._humanize_reset()
         t0 = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             self.in_home_and_back()
             # 秘闻没有页面「队伍预设」面板，准备界面的预设也不会替换御魂：进战斗前先在式神录套御魂；
@@ -76,6 +80,9 @@ class SecretTask(BaseBattleTask):
                 self.log_warning("秘闻失败")
                 return False
             return True
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         finally:
             self.log_summary(t0, "秘闻小结")
 

@@ -1,8 +1,11 @@
 import re
 import time
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 
 
 class AreaBossTask(BaseBattleTask):
@@ -84,6 +87,7 @@ class AreaBossTask(BaseBattleTask):
     def run(self):
         self._humanize_reset()
         t0 = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             self.in_home_and_back()
             if not self.AreaBoss_page():
@@ -95,6 +99,9 @@ class AreaBossTask(BaseBattleTask):
             self.sleep(1)
             self.Back_Home()
             return True
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         finally:
             self.log_summary(t0, "鬼王小结")
 

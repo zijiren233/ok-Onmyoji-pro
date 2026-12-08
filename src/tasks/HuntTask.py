@@ -1,8 +1,11 @@
 import re
 import time
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_preset_settings, order_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 from src.tasks.battle_readings import ConsecutiveThreshold, read_battle_score
 
 
@@ -109,6 +112,7 @@ class HuntTask(BaseBattleTask):
     def run(self):
         self._humanize_reset()
         t0 = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             self.in_home_and_back()
 
@@ -120,6 +124,9 @@ class HuntTask(BaseBattleTask):
             if completed:
                 self.Back_Home()
             return completed
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         finally:
             self.log_summary(t0, "狩猎小结")
 

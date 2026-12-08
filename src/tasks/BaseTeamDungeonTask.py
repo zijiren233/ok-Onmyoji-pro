@@ -56,6 +56,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     # 页面级「队伍预设」面板尚未接入时告警用的页面名（子类按副本覆盖）
     PRESET_PAGE_NAME = "组队副本"
     TEAM_ROLES = ("队长", "队员", "单人")
+    # 单人预设形态：False=进副本选层页后在页面「队伍预设」面板换队（觉醒/魂土）；
+    # True=副本页面没有换队入口，庭院先套御魂再一次进本（真蛇，免进真蛇→返回→重进一圈）
+    SOLO_PRESET_AT_HOME: bool = False
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -130,10 +133,13 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             return bool(self.leader_battle())
 
         elif status == "单人":
+            if self.SOLO_PRESET_AT_HOME and self.config.get(self.PRESET_ENABLE_KEY) \
+                    and not self._apply_preset_souls():
+                return False
             if not self.dungeon_page():
                 self.log_warning("进入副本页面失败")
                 return False
-            if not self._apply_alone_page_preset():
+            if not self.SOLO_PRESET_AT_HOME and not self._apply_alone_page_preset():
                 return False
             return bool(self.Alone_battle())
 

@@ -6,12 +6,14 @@ from datetime import datetime
 
 import numpy as np
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_preset_settings, order_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 
 # 寮突破限次时段（左闭右开，单位：小时）：5:00~21:00 按剩余次数限制，21:00~次日 5:00 不限次数
 RAID_LIMITED_WINDOW = (5, 21)
-
 
 def _in_ryou_limited_window(now=None):
     """判断当前是否处于寮突破限次时段（5:00~21:00）。"""
@@ -179,8 +181,12 @@ class RealmRaidTask(BaseBattleTask):
         self.ryou_detoured = False
         self._raid_page_teams.clear()
         started = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             ret = self._raid_alternation()
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         except RaidPresetError as exc:
             self.log_warning(str(exc))
             ret = False

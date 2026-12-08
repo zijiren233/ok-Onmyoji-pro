@@ -6,6 +6,7 @@ from ok import TaskDisabledException
 from src.task_settings import configure_preset_settings, order_settings, show_when
 from src.tasks import abyss_guide, abyss_order
 from src.tasks.abyss_ledger import AbyssLedger
+from src.tasks.stop_navigation import default_return_action, queue_return_home
 from src.tasks.abyss_vision import bar_max_hp, hp_fill_ratio, region_label_selected, report_card_hp, seal_binary
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.battle_readings import ConsecutiveThreshold, read_battle_score
@@ -33,23 +34,18 @@ _GOTO_RE = re.compile('是否前往(.+?)挑战该怪物')
 _HP_PCT_RE = re.compile(r'([0-9]{1,3}\.[0-9]{1,2})\s*[%％]')
 _REGION_DONE_ZH = {'egg': '红蛋，奖励未领', 'sealed': '已封印，奖励已领'}
 
-
 def _pending_active(pending):
     return bool(pending and 'started' in pending and 'expires' in pending
                 and pending['started'] <= int(time.time()) <= pending['expires'])
 
-
 def _tier_estimates(bounds, multiplier):
     return [bounds[0], *(round(points / 10_000 * multiplier) * 10_000 for points in bounds[1:])]
-
 
 def _damage_text(points):
     return f'{points // 10_000} 万' if points >= 10_000 and points % 10_000 == 0 else f'{points:,} 点'
 
-
 def _tier_lines(bounds):
     return '、'.join(f'{i} 档 {_damage_text(points)}' for i, points in enumerate(bounds, 1))
-
 
 def _bounded_integer(raw, maximum):
     try:
@@ -59,7 +55,6 @@ def _bounded_integer(raw, maximum):
     if number >= 0 and (maximum is None or number <= maximum):
         return number
     return None
-
 
 def _after_round_stages(config):
     mode = config.get("Score Mode")
@@ -73,7 +68,6 @@ def _after_round_stages(config):
             return ("help",)
         return ("refight", "help") if after == "回打达标后帮打" else ("refight",)
     return ()
-
 
 def _tier_tables(damage, rewards, type_zh, extreme, defaults):
     rows = []
@@ -1106,6 +1100,7 @@ class AbyssShadowsTask(BaseBattleTask):
         self._invalid_numbers.clear()
         self._type_exhausted = set()
         t0 = time.time()
+        owner = getattr(self.executor, 'current_task', None)
         try:
             # 可恢复：已在狭间场景/战斗中（崩溃重启）直接续打，不绕主页
             resume = self._resume_state()
@@ -1134,6 +1129,9 @@ class AbyssShadowsTask(BaseBattleTask):
                     # 本任务刚开启=新一场活动：账本从空起步（不沿用同日旧账）
                     self._ledger_fresh = True
             return self._hunt_loop(resume)
+        except TaskDisabledException:
+            queue_return_home(self, owner, default_return_action, self.name)
+            raise
         finally:
             self.log_summary(t0, "狭间暗域小结")
 
