@@ -278,16 +278,19 @@ class ExploreChestClaimTest(unittest.TestCase):
 @_requires_ok
 class LodgeEntryFallbackTest(unittest.TestCase):
     """底栏「阴阳寮」换肤（336 实帧：模板 @0.7 失配、文案不变）：
-    enter_lodge 同帧模板+文案双识别，命中即点。"""
+    enter_lodge 同帧 mask 模板+文案双识别，命中即点并返回 True，双落空返回 False。"""
 
     def test_falls_back_to_dock_text_then_template_priority(self):
         task = _fake(ExplorationTask)
         task.texts = [(0.428, 0.913, '阴阳寮')]
-        task.enter_lodge()
+        self.assertTrue(task.enter_lodge())
         self.assertEqual(task.clicks, [('box', '阴阳寮')])
         task = _fake(ExplorationTask, features=[(0.45, 0.88, 'YinYang_Lodge')])
-        task.enter_lodge()
+        self.assertTrue(task.enter_lodge())
         self.assertEqual(task.clicks, [('box', 'YinYang_Lodge')])
+        task = _fake(ExplorationTask)
+        self.assertFalse(task.enter_lodge())
+        self.assertEqual(task.clicks, [])
 
 
 if __name__ == '__main__':

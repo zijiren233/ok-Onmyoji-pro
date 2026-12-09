@@ -297,7 +297,7 @@ class HomeNavMixin:
         v, s = hsv[..., 2], hsv[..., 1]
         return np.where((v > 70) | (s > 120), 255, 0).astype(np.uint8)[..., None]
 
-    def enter_lodge(self):
+    def enter_lodge(self) -> bool:
         """点「阴阳寮」进寮：mask 模板（活动主题改不了的结构）+ 同帧文案兜底；失败仅告警。"""
         def lodge_entry():
             frame = self.frame
@@ -314,9 +314,10 @@ class HomeNavMixin:
         hit = self.wait_until(lodge_entry, time_out=6, settle_time=0, raise_if_not_found=False)
         if not hit:
             self.log_warning("找不到阴阳寮入口")
-            return
+            return False
         self.click_box(hit, after_sleep=1)
         self.log_info("点击阴阳寮入口")
+        return True
 
     def enter_shrine(self):
         """点底栏「寮神社」进神社页。返回是否点击成功（失败告警，调用方决定兜底）。"""

@@ -131,10 +131,7 @@ class HuntTask(BaseBattleTask):
             self.log_summary(t0, "狩猎小结")
 
     def hunt_page(self):
-        if not self.wait_click_feature('YinYang_Lodge', threshold=0.7,
-                                       box=self.B('YinYang_Lodge'),
-                                       raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_warning("未找到阴阳寮入口")
+        if not self.enter_lodge():
             return False
         self.info_set("步骤", "进入狩猎战")
         if not self.wait_click_ocr(match=re.compile("狩猎"), time_out=3,

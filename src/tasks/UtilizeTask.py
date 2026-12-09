@@ -102,10 +102,7 @@ class UtilizeTask(BaseOmjTask):
             self.log_summary(t0, "结界小结")
 
     def Utilize_page(self):
-        if not self.wait_click_feature('YinYang_Lodge', threshold=0.7,
-                                        box=self.B('YinYang_Lodge'),
-                                        raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_warning("找不到阴阳寮入口")
+        self.enter_lodge()
 
         if not self.wait_click_feature('Utilize_Kekkai', threshold=0.7,
                                         box=self.box_of_screen(0.82, 0.84, 0.9, 0.99),
