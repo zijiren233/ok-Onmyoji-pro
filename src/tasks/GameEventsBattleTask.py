@@ -57,9 +57,9 @@ class GameEventsBattleTask(BaseBattleTask):
     LOCK_BOX = (0.60, 0.88, 0.66, 0.99)
     PRESET_ENTRY_BOX = (0.656, 0.77, 0.726, 0.88)
     PRESET_ENTRY_POINT = (0.685, 0.802)  # 图标中心；文字位置偏下，点击容易落空。
-    PRESET_GROUP_BOX = (0.395, 0.19, 0.49, 0.68)
-    PRESET_NAME_BOX = (0.49, 0.19, 0.83, 0.68)
-    PRESET_NOTE_BOX = (0.50, 0.68, 0.82, 0.76)
+    PRESET_GROUP_BOX = (0.395, 0.19, 0.49, 0.73)
+    PRESET_NAME_BOX = (0.49, 0.19, 0.83, 0.66)
+    PRESET_GO_BOX = (0.585, 0.66, 0.70, 0.75)  # 面板「出战」按钮（337 实帧 0.596-0.677, 0.674-0.731）
     MAX_LOSE_STREAK = 3
 
     def __init__(self, *args, **kwargs):
@@ -266,12 +266,13 @@ class GameEventsBattleTask(BaseBattleTask):
         if not team_name:
             return True
         self.info_set("步骤", "队伍预设")
-        # 试炼页点卡片即应用。OCR 有时将「队」读成「人」。
+        # 改版面板=玩家预设列表 + 「出战」按钮：开合判据用出战按钮（「才能出战」注释
+        # 只在预设不满足条件时出现，预设全有效时面板开着也判定不到）。OCR 有时将「队」读成「人」。
         return self.switch_team_by_page_panel(
             team_name, str(self.config.get("Group Name") or "").strip(),
             entry_box=self.PRESET_ENTRY_BOX, entry_point=self.PRESET_ENTRY_POINT,
             group_box=self.PRESET_GROUP_BOX, name_box=self.PRESET_NAME_BOX,
-            go_box=None, open_re=re.compile("才能出战"), open_box=self.PRESET_NOTE_BOX,
+            go_box=self.PRESET_GO_BOX,
             entry_text="队?伍预设",
         )
 

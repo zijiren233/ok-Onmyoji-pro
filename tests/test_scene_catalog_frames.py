@@ -235,11 +235,13 @@ class SceneCatalogFrameTest(VisionFrameTest):
                         self.assertIsNotNone(ratio)
                         self.assertAlmostEqual(ratio, endpoint, delta=0.05)
 
-    def test_trial_list_scrolls_from_first_team_to_sixth(self):
+    @requires_local_frames('337')
+    def test_trial_panel_preset_and_go_button(self):
+        """罪狱试炼改版面板（337 实帧）：分组列/预设卡/「出战」按钮落在各识别框内。"""
         task = self.task(GameEventsBattleTask)
-        for number, team in (('253', '队伍1'), ('254', '队伍3'), ('255', '队伍6')):
-            self.assert_ocr(task, number, team, task.PRESET_NAME_BOX)
-            self.assert_ocr(task, number, '才能出战', task.PRESET_NOTE_BOX)
+        self.assert_ocr(task, '337', '分组', task.PRESET_GROUP_BOX)
+        self.assert_ocr(task, '337', '葛叶土单', task.PRESET_NAME_BOX)
+        self.assert_ocr(task, '337', '^出战$', task.PRESET_GO_BOX)
 
     def test_abyss_schedule_and_closed_selection(self):
         task = self.task(AbyssShadowsTask)
