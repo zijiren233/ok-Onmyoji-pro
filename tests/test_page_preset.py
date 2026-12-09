@@ -107,13 +107,41 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
     def test_missing_team_card_is_not_clicked_again_at_its_old_position(self):
         t = self._task()
         t.add_text(.1, .9, '预设')
-        t.add_text(.6, .5, '才能出战')
+        t.add_text(.6, .5, '面板开')
         t.add_text(.35, .5, '金币')
         def click(kind, name):
             if name == '金币':
                 t.texts[:] = [row for row in t.texts if row[2] != '金币']
                 t.add_text(.35, .5, '另一队')
         t.on_click = click
+        self.assertFalse(t.switch_team_by_page_panel(
+            '金币', entry_text='预设', entry_box=(0, .8, .2, 1), group_box=(0, .4, .2, .6),
+            name_box=(.2, .4, .5, .6), open_box=(.5, .4, .7, .6), open_re='面板开'))
+        self.assertEqual(t.clicks.count(('box', '金币')), 1)
+        self.assertNotIn(('box', '另一队'), t.clicks)
+
+    def test_go_mode_stops_before_go_button_when_preset_unusable(self):
+        t = self._task()
+        t.add_text(.05, .94, '预设')
+        t.add_text(.33, .92, '出战')
+        t.add_text(.25, .50, '金币')
+        def click(kind, name):
+            if name == '金币':
+                t.add_text(.6, .5, '才能出战')
+        t.on_click = click
+        warns = []
+        t.log_warning = lambda *a, **k: warns.append((a, k))
+        self.assertFalse(t.switch_team_by_page_panel(
+            '金币', entry_text='预设', entry_box=(0, .8, .2, 1), group_box=(0, .4, .2, .6),
+            name_box=(.2, .4, .5, .6), go_box=(.3, .85, .4, .97)))
+        self.assertEqual(t.clicks[0], ('box', '金币'))
+        self.assertNotIn(('ocr', '出战'), t.clicks)   # 未点出战
+        self.assertTrue(any('才能出战' in a[0] and k.get('notify') for a, k in warns))
+
+    def test_card_mode_stops_without_reclick_when_preset_unusable(self):
+        t = self._task()
+        t.add_text(.6, .5, '才能出战')
+        t.add_text(.35, .5, '金币')
         self.assertFalse(t.switch_team_by_page_panel(
             '金币', entry_text='预设', entry_box=(0, .8, .2, 1), group_box=(0, .4, .2, .6),
             name_box=(.2, .4, .5, .6), open_box=(.5, .4, .7, .6), open_re='才能出战'))

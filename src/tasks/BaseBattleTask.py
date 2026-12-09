@@ -261,6 +261,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 if attempt:
                     if not panel_open():
                         return True
+                    if self._preset_unusable():
+                        close_panel()
+                        return False
                     target = self._preset_row(self.ocr(box=self.box_of_screen(*name_box)) or (), team_name)
                     if target is None:
                         self.log_warning(f"补点前未找到队伍「{team_name}」")
@@ -277,6 +280,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             return False
 
         self.click_box(target, after_sleep=0.6)
+        if self._preset_unusable():
+            close_panel()
+            return False
         for _ in range(2):
             if not self.wait_click_ocr(match=re.compile(f'^{go_text}$'), box=self.box_of_screen(*go_box),
                                        raise_if_not_found=False, time_out=3, after_sleep=0.5):
@@ -299,9 +305,21 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                                raise_if_not_found=False):
                 self.log_info(f"已在页面「{entry_text}」里选中「{team_name}」并出战")
                 return True
+            if self._preset_unusable():
+                close_panel()
+                return False
             self.log_warning("点了「出战」但面板没有收起，再试一次")
         close_panel()
         return False
+
+    def _preset_unusable(self):
+        """「才能出战」提示在场=预设不满足出战条件（如式神不足 5 人）：告警推送并返回 True，
+        由换队流程终止任务——沿用当前阵容硬打会浪费次数/段位。"""
+        unusable = bool(self.ocr(match=re.compile('才能出战'),
+                                 box=self.box_of_screen(0.25, 0.15, 0.95, 0.85)))
+        if unusable:
+            self.log_warning("预设不满足出战条件（才能出战），停止换队", notify=True)
+        return unusable
 
     def _apply_preset_souls(self, team_name=None):
         """在式神录应用预设御魂，保留现有出战阵容。"""
