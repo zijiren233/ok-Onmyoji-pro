@@ -183,7 +183,7 @@ class EventPageSettleLoopTest(unittest.TestCase):
 
         def sleep(seconds):
             self._advance(seconds)
-            if self.now == 1 and not visible["reward_shown"]:
+            if self.now >= 1 and not visible["reward_shown"]:
                 visible["reward_shown"] = True
                 task.add_text(0.5, 0.34, '获得奖励')
 
@@ -214,8 +214,31 @@ class EventPageSettleLoopTest(unittest.TestCase):
         task.on_click = lambda kind, key: task.features.clear()
         task.ENTRY_SETTLE_SECONDS = 2
         self.assertFalse(task.event_page())
-        self.assertLessEqual(self.now, task.ENTRY_SETTLE_SECONDS)
+        self.assertLessEqual(self.now, task.ENTRY_SETTLE_SECONDS + 1)   # 两轮消失确认多耗约一轮间隔
+        self.assertEqual([c for c in task.clicks if c[0] == 'feature'],
+                         [('feature', 'GameEvents_Entry')])             # 图标持续消失=转场，不补点
         self.assertIn('点了活动入口但没等到活动主界面', task.warnings)
+
+    def test_single_frame_icon_miss_keeps_reclick_alive(self):
+        task = self.task
+        real_find = task.find_one
+        probe = {"n": 0}
+
+        def find_one(names, box=None, threshold=0, **kw):
+            probe["n"] += 1
+            if probe["n"] == 1:          # 首轮误报图标消失（漂移/遮挡/窗口抖动）
+                return None
+            return real_find(names, box=box, threshold=threshold, **kw)
+
+        task.find_one = find_one
+
+        def on_click(kind, key):
+            if kind == 'feature' and task.clicks.count((kind, key)) == 2:
+                task.add_text(0.18, 0.65, '罪狱试炼（战斗）')
+
+        task.on_click = on_click
+        self.assertTrue(task.event_page())
+        self.assertEqual(task.clicks, [('feature', 'GameEvents_Entry')] * 2)   # 单帧误报不短路补点
 
     def test_event_and_trial_entries_retry_only_while_the_source_is_visible(self):
         task = self.task

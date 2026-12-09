@@ -120,11 +120,13 @@ class GameEventsBattleTask(BaseBattleTask):
                 clicked = True
 
         def transition_started():
-            if clicked and not self.find_one(feature, threshold=threshold, box=entry_box):
+            if self._event_entry_state() is not None:
                 return True
-            return self._event_entry_state() is not None
+            return clicked and not self.find_one(feature, threshold=threshold, box=entry_box)
 
-        if not self.click_entry_confirm(click_icon, transition_started, window=5):
+        # 图标消失是消失类信号：连续两轮不在场才认定已转场，单帧误报仍有补点机会
+        if not self.click_entry_confirm(click_icon, transition_started, window=5,
+                                        signal='gone', gone_rounds=2):
             self.log_warning("未能从庭院打开活动入口", screenshot=True)
             return False
         return self._wait_for_event_home()
