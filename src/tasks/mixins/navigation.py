@@ -288,11 +288,19 @@ class HomeNavMixin:
 
     # ---- 寮活动入口（阴界之门/狭间暗域等寮神社排期卡玩法共用：原子步 + 入口编排）----
     def enter_lodge(self):
-        """点「阴阳寮」入口进寮（失败仅告警不阻断——寮首页宽框直查仍可能命中）。"""
-        if not self.wait_click_feature('YinYang_Lodge', threshold=0.7,
-                                       box=self.B('YinYang_Lodge'),
-                                       raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_warning("找不到阴阳寮入口")
+        """点「阴阳寮」入口进寮。底栏图标随活动主题整块换肤（雪景等，庭院主体不变），
+        旧美术模板失配时按底栏文案 OCR 兜底（换肤不换文案，探索入口同款先例）；
+        失败仅告警不阻断——寮首页宽框直查仍可能命中。"""
+        if self.wait_click_feature('YinYang_Lodge', threshold=0.7,
+                                   box=self.B('YinYang_Lodge'),
+                                   raise_if_not_found=False, time_out=6, after_sleep=1):
+            return
+        if self.wait_click_ocr(match=re.compile('阴阳寮'),
+                               box=self.box_of_screen(0.38, 0.81, 0.52, 0.99),
+                               raise_if_not_found=False, time_out=3, after_sleep=1):
+            self.log_info("底栏模板未命中（活动换肤），已按文案点击阴阳寮")
+            return
+        self.log_warning("找不到阴阳寮入口")
 
     def enter_shrine(self):
         """点底栏「寮神社」进神社页。返回是否点击成功（失败告警，调用方决定兜底）。"""

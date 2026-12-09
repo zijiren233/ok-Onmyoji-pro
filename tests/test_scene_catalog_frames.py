@@ -127,6 +127,14 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.assert_ocr(task, '335', '^取消$', (0.34, 0.52, 0.50, 0.66))
         self.assert_ocr(task, '335', '^确认$', (0.50, 0.52, 0.66, 0.66))
 
+    @requires_local_frames('336')
+    def test_lodge_dock_text_survives_theme_skin(self):
+        """雪景换肤（336 实帧）：底栏 YinYang_Lodge 模板 @0.7 失配、文案「阴阳寮」仍在
+        ——enter_lodge OCR 兜底的锚点帧。"""
+        task = self.task(BaseBattleTask)
+        self.assert_template(task, '336', 'YinYang_Lodge', (0.40, 0.81, 0.50, 0.95), expected=False)
+        self.assert_ocr(task, '336', '阴阳寮', (0.38, 0.81, 0.52, 0.99))
+
     def test_team_invitation_tabs(self):
         task = self.task(SekijiTask)
         for number in ('52', '225'):

@@ -275,5 +275,20 @@ class ExploreChestClaimTest(unittest.TestCase):
             self.assertFalse(task._claim_explore_chest())
 
 
+@_requires_ok
+class LodgeEntryFallbackTest(unittest.TestCase):
+    """底栏「阴阳寮」随活动主题整块换肤（336 实帧：模板 @0.7 失配、文案不变）：
+    enter_lodge 模板未命中时按底栏文案 OCR 兜底，模板命中路径不受影响。"""
+
+    def test_falls_back_to_dock_text_then_template_priority(self):
+        task = _fake(ExplorationTask)
+        task.texts = [(0.428, 0.913, '阴阳寮')]
+        task.enter_lodge()
+        self.assertEqual(task.clicks, [('ocr', '阴阳寮')])
+        task = _fake(ExplorationTask, features=[(0.45, 0.88, 'YinYang_Lodge')])
+        task.enter_lodge()
+        self.assertEqual(task.clicks, [('feature', 'YinYang_Lodge')])
+
+
 if __name__ == '__main__':
     unittest.main()
