@@ -18,8 +18,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
     """战斗任务基类：统一管理阵容锁定、预设队伍切换等战斗配置。"""
     # 是否由「挑战次数/挑战时限」驱动战斗循环；非次数驱动任务置 False，初始化时移除无效的 Time Limit 配置项
     COUNT_DRIVEN = True
-    # 预设开关的持久化键：默认页面级「预设换队」语义；仅套御魂不换队的玩法（真蛇）
-    # 覆写为自有键（显示名与语义解耦，队伍名/分组名共享键保留不迁移）
+    # 预设开关的持久化键：缺省「预设换队」语义；仅套御魂的玩法（真蛇）覆写自有键
     PRESET_ENABLE_KEY = "Preset Enable"
     # 加成可能开启（收尾 close_buff_after_task 需要执行关闭）的记账标记：
     # 类属性默认 True（配置了加成的任务收尾一律尝试关闭）；确认关闭成功后置 False 去重。

@@ -8,11 +8,9 @@ from src.tasks.mixins.navigation import _get_kicked_offline
 
 
 def default_return_action(task, frame):
-    """手动停止后的通用退场识别（战斗任务族共享；契灵/悬赏用各自的细粒度版本）。
-
-    分层：退出确认弹窗点确定（退出游戏/消费类弹窗点取消，防退客户端误购）、
-    其他确认弹窗点取消、结算「点击屏幕继续」拍掉、战斗与准备页点左上退出、
-    庭院判到位，其余页面按 Home_Button/Back/右上红叉逐层退出。"""
+    """手动停止后的通用退场识别（契灵/悬赏另有细粒度版本）：退出弹窗确定
+    （退出游戏/消费类点取消）、其他确认取消、结算拍掉、战斗页退出、
+    庭院到位，其余按 Back/Home_Button/右上红叉退。"""
     def read(pattern, rect):
         hits = task.ocr(match=pattern, box=task.box_of_screen(*rect), frame=frame)
         return hits[0] if hits else None

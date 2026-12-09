@@ -127,12 +127,19 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.assert_ocr(task, '335', '^取消$', (0.34, 0.52, 0.50, 0.66))
         self.assert_ocr(task, '335', '^确认$', (0.50, 0.52, 0.66, 0.66))
 
-    @requires_local_frames('336')
-    def test_lodge_dock_text_survives_theme_skin(self):
-        """雪景换肤（336 实帧）：底栏 YinYang_Lodge 模板 @0.7 失配、文案「阴阳寮」仍在
-        ——enter_lodge OCR 兜底的锚点帧。"""
+    @requires_local_frames('335', '336')
+    def test_lodge_mask_match_survives_theme_skin(self):
+        """活动主题调亮底栏配色压模板分（336 实帧 0.501 < 0.7）：mask 遮掉会变色的
+        深色板后主题帧/活动前帧（335）双高分命中，文案「阴阳寮」同帧兜底。"""
+        from src.tasks.mixins.navigation import HomeNavMixin
         task = self.task(BaseBattleTask)
-        self.assert_template(task, '336', 'YinYang_Lodge', (0.40, 0.81, 0.50, 0.95), expected=False)
+        for number in ('335', '336'):
+            self.set_frame(number)
+            hit = task.find_one('YinYang_Lodge', threshold=0.93,
+                                box=task.box_of_screen(0.40, 0.81, 0.50, 0.95),
+                                mask_function=HomeNavMixin._lodge_template_mask,
+                                match_method=cv2.TM_CCORR_NORMED)
+            self.assertIsNotNone(hit, number)
         self.assert_ocr(task, '336', '阴阳寮', (0.38, 0.81, 0.52, 0.99))
 
     def test_team_invitation_tabs(self):

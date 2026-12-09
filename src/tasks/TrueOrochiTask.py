@@ -35,10 +35,9 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     AUTO_READY_FEATURE = 'Trueorochi_Auto_Ready'  # 准备页「自动准备」开关（333/334 模板两态同位命中）
     # 「自动准备」开关蓝勾色块：已勾选不补点（333 未勾 0.0 / 334 已勾 0.382，阈 0.30）
     AUTO_READY_CHECK_PATCH = (0.864, 0.646, 0.894, 0.694)
-    # 真蛇没有页面级换队入口：出战名单在副本配置页配好并由游戏记忆（业界脚本同口径，
-    # 只在式神录应用御魂预设）。预设开关用御魂语义自有键，与共享「预设换队」标签区分
+    # 无页面级换队入口：预设=式神录应用御魂，开关用御魂语义自有键
     PRESET_ENABLE_KEY = "Preset Souls Enable"
-    # 单人预设=庭院先套御魂再一次进本（免进真蛇→返回→重进一圈）
+    # 单人预设=庭院先套御魂再一次进本
     SOLO_PRESET_AT_HOME = True
 
     README = """## 真八岐大蛇
@@ -201,8 +200,7 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         return super()._wait_battle_result()
 
     # ---------- 单人模式 ----------
-    # 单人预设走 SOLO_PRESET_AT_HOME（庭院先套御魂再一次进本），无页面换队覆写；
-    # 协战房间内虽有「式神录」入口，但庭院式神录路径已在队长/队员路实测复用，不另起一套。
+    # 预设走 SOLO_PRESET_AT_HOME；房间内「式神录」入口不另起路径（庭院路已实测复用）
 
     def _enter_solo_battle(self):
         """单人首场建房，每场在房间点击「挑战」。"""

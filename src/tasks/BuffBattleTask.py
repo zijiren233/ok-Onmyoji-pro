@@ -81,20 +81,14 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
         return False
 
     # ---------- 创建队伍弹窗与协战房间共享链（大厅/两列建队弹窗/真蛇场景同口径） ----------
-    # 组队大厅「不公开」常量默认值见 TeamHubNavigator.PRIVATE_BOX/PRIVATE_CHECK_PATCH；
-    # 真蛇等场景建队弹窗用自有几何传参。
 
-    # 房间落位判据：左上「协战队伍」标题（大厅房间与真蛇场景房间同框同词；
-    # 石距房间同位实测，193 audit conf 1.0 center 0.122,0.057）
+    # 房间落位判据：左上「协战队伍」标题（大厅与真蛇场景房间同框同词）
     ROOM_TITLE_BOX = (0, 0, 0.18, 0.10)
     ROOM_TITLE_PATTERN = '协战|队伍'
 
     def _private_confirmed(self, box=None, patch=None):
-        """「不公开(仅邀请)」已勾复核：OCR ✅ 前缀为主（conf 0.982），
-        蓝勾像素占比兜底（选中 0.6354 / 「所有人」圆点 0.0，阈 0.30）。
-        box/patch 可传弹窗自有几何（如经验/金币妖怪 163 两列弹窗版式、真蛇 330
-        建队弹窗），缺省用三列弹窗类常量。已勾直接跳过补点——重复点击会把
-        勾选切回公开，已开启状态绝不补点。"""
+        """「不公开(仅邀请)」已勾复核：OCR ✅ 前缀为主，蓝勾像素占比兜底（阈 0.30）。
+        box/patch 传弹窗自有几何，缺省用大厅三列弹窗类常量。"""
         hits = self.ocr(match=re.compile('不公开|仅邀请'),
                         box=self.box_of_screen(*(box or self.PRIVATE_BOX))) or []
         if not hits:
@@ -104,9 +98,7 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
         return self._blue_patch_checked(patch)
 
     def _blue_patch_checked(self, patch=None):
-        """蓝勾色块占比判定（b>r+40 且 b>90；选中 0.6354 / 未选圆点 0.0）；
-        patch=归一化 (x1,y1,x2,y2)，缺省三列弹窗蓝勾色块类常量。
-        真蛇「自动准备」开关同款判定（实帧 333 未勾 0.0 / 334 已勾 0.382）。"""
+        """蓝勾色块占比判定（b>r+40 且 b>90 占比 > 0.30；选中 0.6354 / 未选圆点 0.0）。"""
         frame = getattr(self, 'frame', None)
         if frame is None:
             return False
@@ -119,10 +111,8 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
         return bool((((b > r + 40) & (b > 90)).mean()) > 0.30)
 
     def _set_private_checked(self, box, patch=None, *, checked=True, snapshot_prefix=''):
-        """把「不公开（仅邀请）」收敛到目标勾选态（checked=False=建公开房取消勾选）。
-        已达标零点击——选项是切换语义，重复点击会把已勾选切回公开；未达标补点一次
-        并二次复核，复核不过留证返回 False（未勾选态未实测 NEEDS LIVE：补点分支
-        只靠文字命中触发）。"""
+        """把「不公开」收敛到目标勾选态：已达标零点击（切换语义，重复点会切回公开），
+        未达标补点一次并复核，不过留证返回 False。"""
         if self._private_confirmed(box=box, patch=patch) == checked:
             return True
         if checked:
@@ -138,9 +128,7 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
         return True
 
     def _click_create_and_enter_room(self, create_btn_box, snapshot_prefix=''):
-        """点「创建」并以左上「协战队伍」标题确认进房（点创建未进房=失败归因
-        落在建队环节而非下游邀请）。OCR 可能将体力数字与「创建」读成一条，
-        因此按子串点击。"""
+        """点「创建」并以「协战队伍」标题确认进房（体力数字可能并进「创建」，按子串点）。"""
         if not self.ocr_and_click(['创建'], box=self.box_of_screen(*create_btn_box),
                                   time_out=4, after_sleep=1.5):
             self.snapshot(f'{snapshot_prefix}-找不到创建按钮')

@@ -239,8 +239,8 @@ class SelectPageNavTest(unittest.TestCase):
 
         task.on_click = on_click
         self.assertTrue(task.abyss_select_page())
-        self.assertIn(('feature', 'YinYang_Lodge'), task.clicks)
-        self.assertLess(task.clicks.index(('feature', 'YinYang_Lodge')),
+        self.assertIn(('box', 'YinYang_Lodge'), task.clicks)
+        self.assertLess(task.clicks.index(('box', 'YinYang_Lodge')),
                         task.clicks.index(('ocr', '狭间暗域')))
 
     def test_shrine_board_fallback(self):

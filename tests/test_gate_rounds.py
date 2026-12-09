@@ -266,8 +266,8 @@ class GateEntryTest(unittest.TestCase):
         task = self._task([self.LODGE], [self.ENTRY])
         self.assertTrue(task.gate_page())
         self.assertEqual(task.order, ['main'])
-        self.assertIn(('feature', 'YinYang_Lodge'), task.clicks)
-        self.assertLess(task.clicks.index(('feature', 'YinYang_Lodge')),
+        self.assertIn(('box', 'YinYang_Lodge'), task.clicks)
+        self.assertLess(task.clicks.index(('box', 'YinYang_Lodge')),
                         task.clicks.index(('ocr', '阴界之门')))
         self.assertNotIn(('feature', 'YinYang_Shrine'), task.clicks)
         self.assertEqual(task.swipes, 0)

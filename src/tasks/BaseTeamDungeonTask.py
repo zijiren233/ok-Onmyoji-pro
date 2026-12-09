@@ -56,8 +56,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     # 页面级「队伍预设」面板尚未接入时告警用的页面名（子类按副本覆盖）
     PRESET_PAGE_NAME = "组队副本"
     TEAM_ROLES = ("队长", "队员", "单人")
-    # 单人预设形态：False=进副本选层页后在页面「队伍预设」面板换队（觉醒/魂土）；
-    # True=副本页面没有换队入口，庭院先套御魂再一次进本（真蛇，免进真蛇→返回→重进一圈）
+    # 单人预设形态：False=进副本选层页后页面「队伍预设」换队；True=庭院先套御魂再一次进本
     SOLO_PRESET_AT_HOME: bool = False
 
     def __init__(self, *args, **kwargs):

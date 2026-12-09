@@ -3,6 +3,9 @@ import random
 import re
 import time
 
+import cv2
+import numpy as np
+
 from ok import TaskDisabledException
 
 
@@ -287,20 +290,33 @@ class HomeNavMixin:
         return False
 
     # ---- 寮活动入口（阴界之门/狭间暗域等寮神社排期卡玩法共用：原子步 + 入口编排）----
+    @staticmethod
+    def _lodge_template_mask(template):
+        """遮掉鸟居横梁间会随活动主题变色的深色板，只留红梁/金柱/绳结参与匹配。"""
+        hsv = cv2.cvtColor(template, cv2.COLOR_BGR2HSV)
+        v, s = hsv[..., 2], hsv[..., 1]
+        return np.where((v > 70) | (s > 120), 255, 0).astype(np.uint8)[..., None]
+
     def enter_lodge(self):
-        """点「阴阳寮」入口进寮。底栏图标随活动主题整块换肤（雪景等，庭院主体不变），
-        旧美术模板失配时按底栏文案 OCR 兜底（换肤不换文案，探索入口同款先例）；
-        失败仅告警不阻断——寮首页宽框直查仍可能命中。"""
-        if self.wait_click_feature('YinYang_Lodge', threshold=0.7,
+        """点「阴阳寮」进寮：mask 模板（活动主题改不了的结构）+ 同帧文案兜底；失败仅告警。"""
+        def lodge_entry():
+            frame = self.frame
+            button = self.find_one('YinYang_Lodge', threshold=0.93,
                                    box=self.B('YinYang_Lodge'),
-                                   raise_if_not_found=False, time_out=6, after_sleep=1):
+                                   mask_function=self._lodge_template_mask,
+                                   match_method=cv2.TM_CCORR_NORMED, frame=frame)
+            if button:
+                return button
+            hits = self.ocr(match=re.compile('阴阳寮'),
+                            box=self.box_of_screen(0.38, 0.81, 0.52, 0.99), frame=frame)
+            return hits[0] if hits else None
+
+        hit = self.wait_until(lodge_entry, time_out=6, settle_time=0, raise_if_not_found=False)
+        if not hit:
+            self.log_warning("找不到阴阳寮入口")
             return
-        if self.wait_click_ocr(match=re.compile('阴阳寮'),
-                               box=self.box_of_screen(0.38, 0.81, 0.52, 0.99),
-                               raise_if_not_found=False, time_out=3, after_sleep=1):
-            self.log_info("底栏模板未命中（活动换肤），已按文案点击阴阳寮")
-            return
-        self.log_warning("找不到阴阳寮入口")
+        self.click_box(hit, after_sleep=1)
+        self.log_info("点击阴阳寮入口")
 
     def enter_shrine(self):
         """点底栏「寮神社」进神社页。返回是否点击成功（失败告警，调用方决定兜底）。"""
@@ -400,14 +416,11 @@ class HomeNavMixin:
         return True
 
     def _dismiss_buff_expired_dialog(self):
-        """检测「15分钟未使用加成已自动关闭」询问弹窗：点「取消」不复开（实帧
-        manual_BuffExpiredPrompt：正文 (0.499,0.415)/(0.499,0.463)，取消 (0.417,0.588)）。
-        挂机后游戏自动关加成的询问，任务是否开加成由配置（Buff Enable）统一管，
-        这里只清场不代答；命中返回 True。"""
+        """「15分钟未使用加成已自动关闭」询问：点「取消」不复开（加成由任务配置管）。命中返回 True。"""
         if not self.ocr(match=re.compile('未使用加成|再次打开'),
                         box=self.box_of_screen(0.30, 0.35, 0.70, 0.55)):
             return False
-        self.log_info("检测到「加成已自动关闭」询问弹窗，点击取消（加成由任务配置管理）")
+        self.log_info("检测到加成自动关闭询问，点击取消")
         self.wait_click_ocr(match=re.compile('取消'),
                             box=self.box_of_screen(0.34, 0.52, 0.50, 0.66),
                             raise_if_not_found=False, time_out=2, after_sleep=0.6)
@@ -463,16 +476,12 @@ class HomeNavMixin:
         self.log_warning(f"{what}体力不足，干净收工（体力恢复后可再跑）")
         return True
 
-    # 门禁关键词单源（测试与真帧回放同引此常量）：宽框一次 OCR 全覆盖五类弹窗，
-    # 关键文本带全部落在框内——购买体力标题 y0.28-0.34 / 体力不足 toast y0.31-0.36 /
-    # 体力补给大标题 y0.08-0.18 / 加成自动关闭询问正文 y0.39-0.50（335 实帧）；
-    # 命中后由各自处理函数在紧凑区域复核再操作
+    # 门禁关键词单源（测试同引）：宽框一次 OCR 覆盖五类弹窗，命中后各自处理函数复核再操作
     COOP_GATE_RE = re.compile('协助悬赏封印|在其他设备.{0,2}登录|印记获得|体力不足|购买体力|体力补给|未使用加成|再次打开')
 
     def _coop_gate(self):
-        """通用弹窗拦截门禁（协作邀请、被挤下线、印记获得、体力、加成自动关闭询问），
-        挂载于点击、滑动及 OCR/找图原语。
-        采用 2.0 秒节流控制检测开销，通过 _coop_busy 防重入，并支持 _coop_gate_suspend 临时挂起。"""
+        """通用弹窗拦截门禁（协作/挤下线/印记/体力/加成询问），挂载于点击、滑动及
+        OCR/找图原语；2.0 秒节流 + _coop_busy 防重入，支持 _coop_gate_suspend 挂起。"""
         if getattr(self, '_coop_gate_suspend', False):
             return
         if getattr(self, '_coop_busy', False):
