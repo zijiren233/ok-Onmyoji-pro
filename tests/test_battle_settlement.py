@@ -4,11 +4,11 @@ from tests._vision_frames import VisionFrameTest
 
 
 class BattleSettlementFrameTest(VisionFrameTest):
-    def battle(self, first, clicks=()):
+    def battle(self, first, clicks=(), cls=None):
         from src.tasks.BaseBattleTask import BaseBattleTask
 
         self.set_frame(first)
-        task = self.task(BaseBattleTask)
+        task = self.task(cls or BaseBattleTask)
         task.sleep = task.snapshot = Mock()
 
         def replay(check, **_):
@@ -60,9 +60,17 @@ class BattleSettlementFrameTest(VisionFrameTest):
         self.assertEqual(task.click.call_count, 2)
 
     def test_stuck_reward_stops_without_recording_victory(self):
-        task = self.battle('194', ('194',) * 5)
+        task = self.battle('194', ('194',) * 3)
         self.assertEqual(task.Find_finish(1), 3)
-        self.assertEqual(task.click.call_count, 5)   # 同类页预算 5 次（扛动画锁定）
+        self.assertEqual(task.click.call_count, 3)   # 缺省同类页预算 3 次
+        self.assertEqual(task._stat_dict, {'timeout_fight': 1})
+
+    def test_raid_budget_rides_out_stuck_reward(self):
+        from src.tasks.RealmRaidTask import RealmRaidTask
+
+        task = self.battle('194', ('194',) * 5, cls=RealmRaidTask)
+        self.assertEqual(task.Find_finish(1), 3)
+        self.assertEqual(task.click.call_count, 5)   # 突破调高预算扛聚宝盆动画锁定
         self.assertEqual(task._stat_dict, {'timeout_fight': 1})
 
     def test_unrelated_continue_after_victory_is_left_for_its_owner(self):

@@ -108,6 +108,10 @@ class RealmRaidTask(BaseBattleTask):
     COUNT_DRIVEN = False  # 票数驱动（不启用按次数/时限截断的「挑战时限」配置）
     # 点击卡片后等待「进攻」按钮出现的超时（秒），个人/寮循环与退战共用
     _ATTACK_WAIT = 2
+    # 结算关闭器高预算：聚宝盆里程碑（3/6 胜）与打满 9/9 大动画有数秒点击锁定，
+    # 缺省 3 次曾全砸在锁里报「结算页面未关闭」（21:48/21:51 两场同因）
+    CLOSE_SAME_KIND_CAP = 5
+    CLOSE_MAX_ROUNDS = 8
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1284,11 +1288,8 @@ class RealmRaidTask(BaseBattleTask):
                 self._grind_rest("寮突破")
             elif res in (2, 3):
                 # 战败或超时的卡重试一次，再败则本轮跳过并记入今日失败名单
+                # （寮突破无胜场奖励碗，「点击屏幕继续」残留仅个人突破有，无需清理）
                 why = "挑战失败" if res == 2 else "挑战超时"
-                if res == 3:
-                    # 结算未关闭的残留会吞掉重试点卡：先点掉「点击屏幕继续」再重试
-                    self._dismiss_continue_screens(
-                        what=f"寮页结算残留(第{target}个)", probe_time_out=0.7)
                 self.trigger_count += 1
                 if target not in retried:
                     retried.add(target)

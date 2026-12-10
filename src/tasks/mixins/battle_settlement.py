@@ -7,6 +7,9 @@ class BattleSettlementMixin:
     _SECRET_RANK_TIME_BOX = (0.627, 0.597, 0.77, 0.699)
     _SECRET_RANK_TIME_RE = re.compile(r'本次通关时间[:：]?\d{1,2}[:：][0-5]\d')
     _SECRET_RANK_TAP_RECT = (0.46, 0.955, 0.54, 0.99)
+    # 结算关闭器同类页点击预算：普通结算链 3 次够用；带大动画的任务类调高
+    CLOSE_SAME_KIND_CAP = 3
+    CLOSE_MAX_ROUNDS = 6
 
     def _dismiss_continue_screens(self, max_rounds=3, probe_time_out=0.0,
                                   after_sleep=0.5, what="奖励弹窗",
@@ -123,12 +126,10 @@ class BattleSettlementMixin:
         """横幅、经验和通关时间后留出奖励动画窗口，奖励或失败页关闭后即可交还。"""
         previous = None
         attempts = 0
-        # 同类页预算 5 次：里程碑（3/6 胜）与打满 9/9 的聚宝盆大动画有数秒点击锁定，
-        # 3 次全砸在锁里曾致「结算页面未关闭」（21:48/21:51 两场同因），5 次约 7 秒可扛过
-        for _ in range(8):
+        for _ in range(self.CLOSE_MAX_ROUNDS):
             kind, target = page
             attempts = attempts + 1 if kind == previous else 1
-            if attempts > 5:
+            if attempts > self.CLOSE_SAME_KIND_CAP:
                 break
             previous = kind
             last_frame = self.frame
