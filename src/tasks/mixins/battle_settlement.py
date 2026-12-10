@@ -8,11 +8,11 @@ class BattleSettlementMixin:
     _SECRET_RANK_TIME_RE = re.compile(r'本次通关时间[:：]?\d{1,2}[:：][0-5]\d')
     _SECRET_RANK_TAP_RECT = (0.46, 0.955, 0.54, 0.99)
     # 结算关闭器：预算是上限非固定轮数，正常链 1-2 轮点穿即退、零开销。
-    # 同类页 5 次扛大动画点击锁定；每次点击后统一留 3 秒再判净空——退场与下一层
+    # 同类页 5 次扛大动画点击锁定；每次点击后统一留 1.5 秒再判净空——退场与下一层
     # 弹窗（如突破奖励碗）渲染需要时间，两帧净空可能只是渲染空窗而非真关
     CLOSE_SAME_KIND_CAP = 5
     CLOSE_MAX_ROUNDS = 8
-    CLOSE_HOLD_SECONDS = 3
+    CLOSE_HOLD_SECONDS = 1.5
 
     def _dismiss_continue_screens(self, max_rounds=3, probe_time_out=0.0,
                                   after_sleep=0.5, what="奖励弹窗",
