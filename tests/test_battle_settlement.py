@@ -60,9 +60,9 @@ class BattleSettlementFrameTest(VisionFrameTest):
         self.assertEqual(task.click.call_count, 2)
 
     def test_stuck_reward_stops_without_recording_victory(self):
-        task = self.battle('194', ('194',) * 3)
+        task = self.battle('194', ('194',) * 5)
         self.assertEqual(task.Find_finish(1), 3)
-        self.assertEqual(task.click.call_count, 3)
+        self.assertEqual(task.click.call_count, 5)   # 同类页预算 5 次（扛动画锁定）
         self.assertEqual(task._stat_dict, {'timeout_fight': 1})
 
     def test_unrelated_continue_after_victory_is_left_for_its_owner(self):

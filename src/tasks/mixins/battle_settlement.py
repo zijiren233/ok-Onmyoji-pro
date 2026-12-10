@@ -123,10 +123,12 @@ class BattleSettlementMixin:
         """横幅、经验和通关时间后留出奖励动画窗口，奖励或失败页关闭后即可交还。"""
         previous = None
         attempts = 0
-        for _ in range(6):
+        # 同类页预算 5 次：里程碑（3/6 胜）与打满 9/9 的聚宝盆大动画有数秒点击锁定，
+        # 3 次全砸在锁里曾致「结算页面未关闭」（21:48/21:51 两场同因），5 次约 7 秒可扛过
+        for _ in range(8):
             kind, target = page
             attempts = attempts + 1 if kind == previous else 1
-            if attempts > 3:
+            if attempts > 5:
                 break
             previous = kind
             last_frame = self.frame
