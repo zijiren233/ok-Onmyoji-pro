@@ -593,6 +593,7 @@ class RealmRaidTask(BaseBattleTask):
         9: (0.71, 0.60, 0.87, 0.73),
     }
     _PERSONAL_FINISH_BOX = (0.11, 0.20, 0.88, 0.73)
+    _REFRESH_CONFIRM_BOX = (0.35, 0.54, 0.70, 0.72)  # 刷新确认弹窗按钮行（正文行在框外，锚定不串）
 
     def _scan_personal_broken(self):
         """扫描个人突破盘面的「破」角标，返回归位后的卡号集合（1~9）。"""
@@ -634,21 +635,23 @@ class RealmRaidTask(BaseBattleTask):
         if not self.wait_click_ocr(match=re.compile(r'刷新(?!\s*[\d:])'), box=box,
                                    raise_if_not_found=False, time_out=4, after_sleep=1.2):
             return False
-        # 点刷新后先弹确认弹窗，正文含「确定」，搜索框收紧到按钮行并精确锚定 ^确定$
-        confirm_box = self.box_of_screen(0.35, 0.54, 0.70, 0.72)
-        confirmed = False
-        if self.wait_ocr(match='^确定$', box=confirm_box, raise_if_not_found=False, time_out=5):
+        # 点刷新后先弹确认弹窗，搜索框收紧到按钮行。锚定匹配必须 re.compile——框架
+        # ocr/wait_ocr 对裸 str 是全等语义，'^确定$' 曾永不命中，弹窗在屏仍报「未见」
+        confirm_box = self.box_of_screen(*self._REFRESH_CONFIRM_BOX)
+        if self.wait_ocr(match=re.compile('^确定$'), box=confirm_box, raise_if_not_found=False, time_out=5):
             # 确定点击落空时弹窗仍悬在屏上，后续九宫格卡点击区（y0.22-0.73 与弹窗带重叠）
             # 会在弹窗上盲点：以按钮行「确定」消失（连续 2 轮）为放行条件，被吞补点一次
-            confirmed = self.click_entry_confirm(
-                lambda: self.ocr_and_click('^确定$', box=confirm_box, time_out=1),
-                lambda: not self.ocr(match='^确定$', box=confirm_box),
-                window=3, signal='gone', pre_check=False)
-            if not confirmed:
+            if not self.click_entry_confirm(
+                    lambda: self.ocr_and_click('^确定$', box=confirm_box, time_out=1),
+                    lambda: not self.ocr(match=re.compile('^确定$'), box=confirm_box),
+                    window=3, signal='gone', pre_check=False):
+                self.ocr_and_click('^取消$', box=confirm_box, time_out=1)   # 模态别留给后续步骤
                 self.log_warning("刷新确认弹窗未关闭，放弃本次刷新")
                 return False
-        if not confirmed:
-            # 未见到确认弹窗时复核按钮是否已进入冷却倒计时，排除「未生效却误重置盘面」
+        else:
+            # 弹窗可能迟到渲染：先点一次「取消」收场，再复核是否已进冷却倒计时
+            # （冷却在场说明刷新已生效，直接按新盘落地），排除「未生效却误重置盘面」
+            self.ocr_and_click('^取消$', box=confirm_box, time_out=1)
             if not self.wait_ocr(match=re.compile(r'刷新\D*\d{1,2}[:：分]'), box=box,
                                  raise_if_not_found=False, time_out=1.5):
                 self.log_warning("点击刷新后未见到确认弹窗且未进入冷却，放弃本次刷新")

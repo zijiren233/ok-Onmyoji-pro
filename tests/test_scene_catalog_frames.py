@@ -243,6 +243,14 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.assert_ocr(task, '337', '葛叶土单', task.PRESET_NAME_BOX)
         self.assert_ocr(task, '337', '^出战$', task.PRESET_GO_BOX)
 
+    @requires_local_frames('338')
+    def test_refresh_confirm_dialog_buttons_in_row_box(self):
+        """结界突破刷新确认弹窗（338 实帧）：取消/确定按钮行落在收紧框内，正文行在框外。"""
+        task = self.task(RealmRaidTask)
+        self.assert_ocr(task, '338', '^取消$', task._REFRESH_CONFIRM_BOX)
+        self.assert_ocr(task, '338', '^确定$', task._REFRESH_CONFIRM_BOX)
+        self.assert_ocr(task, '338', '进度将重置', task._REFRESH_CONFIRM_BOX, expected=False)
+
     def test_abyss_schedule_and_closed_selection(self):
         task = self.task(AbyssShadowsTask)
         for number in ('91', '259'):

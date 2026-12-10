@@ -511,5 +511,47 @@ class RaidLineupTest(unittest.TestCase):
         task._apply_raid_team.assert_called_once_with(('name', '突破'), 'personal')
 
 
+@_requires_ok
+class RefreshConfirmDialogTest(unittest.TestCase):
+    """刷新确认弹窗门（338 实帧校准）：锚定匹配必须 re.compile——框架 ocr/wait_ocr
+    对裸 str 是全等语义，裸 '^确定$' 曾永不命中，弹窗在屏仍报「未见」→带模态切寮
+    页签卡死；弃刷新/弹窗未关路径先点「取消」收场，模态不留给切页签。"""
+
+    def _task(self, texts):
+        task = type('FakeTask', (FakePrimitives, RealmRaidTask), {'frame': None})()
+        task.texts = texts
+        task.ryou_may_have_work = False
+        task.ryou_detoured = False
+        return task
+
+    def test_confirmed_dialog_resets_board(self):
+        task = self._task([(0.80, 0.85, '刷新'), (0.55, 0.60, '确定')])
+        state = _RaidSessionState(attack_num=0)
+        state.dead_targets.add(1)
+
+        def on_click(kind, key):
+            if key == '确定':
+                task.remove_text('确定')
+
+        task.on_click = on_click
+        self.assertTrue(task._try_refresh_board(state))
+        self.assertIn(('ocr', '确定'), task.clicks)
+        self.assertEqual([c for c in task.clicks if c[1] == '取消'], [])
+        self.assertEqual(state.dead_targets, set())   # reset_board 已落地
+
+    def test_late_dialog_cancelled_before_giving_up(self):
+        task = self._task([(0.80, 0.85, '刷新'), (0.40, 0.60, '取消')])
+        state = _RaidSessionState(attack_num=0)
+        state.dead_targets.add(1)
+        self.assertFalse(task._try_refresh_board(state))
+        self.assertIn(('ocr', '取消'), task.clicks)    # 模态不留给切寮页签
+        self.assertEqual(state.dead_targets, {1})      # 未重置盘面
+
+    def test_silent_refresh_gives_up_without_extra_clicks(self):
+        task = self._task([(0.80, 0.85, '刷新')])
+        self.assertFalse(task._try_refresh_board(_RaidSessionState(attack_num=0)))
+        self.assertEqual([c for c in task.clicks if c[0] == 'ocr'], [('ocr', '刷新')])
+
+
 if __name__ == "__main__":
     unittest.main()
