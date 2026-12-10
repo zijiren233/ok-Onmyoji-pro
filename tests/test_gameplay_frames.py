@@ -1,5 +1,5 @@
 """用游戏截图回放组队、副本、探索和罪狱试炼的页面识别。"""
-
+import time
 from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE
@@ -401,11 +401,15 @@ class GameplayFrameTest(VisionFrameTest):
         task = self.task(SoulZonesTask)
         task._stamina_recent = lambda: False
         task.sleep = task.snapshot = task._bump = Mock()
-        def replay(check, **_):
-            for _ in range(4):
+
+        def replay(check, time_out=0, **_):
+            deadline = time.monotonic() + (time_out or 2)
+            while time.monotonic() < deadline:
                 self.executor.frame = self.executor.frame.copy()
                 if result := check():
                     return result
+
+        task.wait_until = replay
 
         task.wait_until = replay
         for number, expected in [('65', 2), ('67', 1), ('194', 1), ('211', 3), ('76', 3),

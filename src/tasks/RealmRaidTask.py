@@ -108,10 +108,6 @@ class RealmRaidTask(BaseBattleTask):
     COUNT_DRIVEN = False  # 票数驱动（不启用按次数/时限截断的「挑战时限」配置）
     # 点击卡片后等待「进攻」按钮出现的超时（秒），个人/寮循环与退战共用
     _ATTACK_WAIT = 2
-    # 结算关闭器高预算：聚宝盆里程碑（3/6 胜）与打满 9/9 大动画有数秒点击锁定，
-    # 缺省 3 次曾全砸在锁里报「结算页面未关闭」（21:48/21:51 两场同因）
-    CLOSE_SAME_KIND_CAP = 5
-    CLOSE_MAX_ROUNDS = 8
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
