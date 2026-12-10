@@ -584,5 +584,41 @@ class RaidPageSingleFrameProbeTest(unittest.TestCase):
         self.assertEqual(calls, ['wait_feature'])
 
 
+@_requires_ok
+class RaidTimeoutSettlementTest(unittest.TestCase):
+    """Find_finish==3（超时或结算未关闭）先清「点击屏幕继续」残留再重扫破标：
+    339 实证残留浮层盖住目标卡「破」角标（胜利误判为败）并吞掉后续点卡（连续未能开战）；
+    helper 探测到 tip 才点击，战斗未结束不会误点。"""
+
+    def _task(self):
+        task = type('FakeTask', (FakePrimitives, RealmRaidTask), {'frame': None})()
+        task.config = {"BattleTime": 15}
+        task.count = 1
+        return task
+
+    def test_timeout_settlement_dismissed_before_broken_rescan(self):
+        task = self._task()
+        state = _RaidSessionState(attack_num=1)
+        events = []
+        task.Find_finish = lambda *a: events.append('find') or 3
+        task._dismiss_continue_screens = lambda **k: events.append('dismiss') or True
+        task._scan_personal_broken = lambda: events.append('rescan') or {1}
+        self.assertEqual(task._settle_raid_battle(state, 1), 'done')
+        self.assertEqual(events, ['find', 'dismiss', 'rescan', 'dismiss'])   # 胜利路径补一次廉价探测
+        self.assertEqual(state.wins, 1)                                      # 残留清掉后破标可见，按胜利计
+
+    def test_timeout_without_broken_counts_loss_after_dismiss(self):
+        task = self._task()
+        state = _RaidSessionState(attack_num=1)
+        events = []
+        task.Find_finish = lambda *a: 3
+        task._dismiss_continue_screens = lambda **k: events.append('dismiss') or True
+        task._scan_personal_broken = lambda: events.append('rescan') or set()
+        self.assertEqual(task._settle_raid_battle(state, 1), 'done')
+        self.assertEqual(events, ['dismiss', 'rescan'])
+        self.assertEqual((state.wins, state.page_losses), (0, 1))
+        self.assertEqual(state.dead_targets, {1})
+
+
 if __name__ == "__main__":
     unittest.main()

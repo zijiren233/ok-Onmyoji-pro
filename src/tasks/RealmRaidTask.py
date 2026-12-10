@@ -905,7 +905,11 @@ class RealmRaidTask(BaseBattleTask):
             state.retry = 0
             self.log_warning(f"第 {target} 个重试后仍失败，跳过")
         elif res == 3:
-            # 战斗超时时重扫破标：目标已破说明实际获胜（如结算遮挡导致超时），按胜利计
+            # 「超时或结算未关闭」先清「点击屏幕继续」残留再重扫破标：残留浮层会盖住
+            # 目标卡「破」角标（胜利误判为败），也会吞掉后续点卡（连续未能开战）；
+            # helper 探测到 tip 才点击，战斗未结束不会误点
+            self._dismiss_continue_screens(
+                what=f"战斗超时结算残留(第{target}个)", probe_time_out=0.7)
             broken_rescan = self._scan_personal_broken()
             if target in broken_rescan:
                 res = 1
@@ -914,7 +918,7 @@ class RealmRaidTask(BaseBattleTask):
                 state.page_losses += 1  # 超时且未破按 1 场战败计入本盘败数
                 state.dead_targets.add(target)
                 state.retry = 0
-                self.log_warning(f"第 {target} 个战斗超时，跳过")
+                self.log_warning(f"第 {target} 个战斗超时或结算未关闭，跳过")
         if res == 1:
             state.wins += 1  # 获胜才耗券：场数预算按已耗票数结算，战败不占预算
             state.retry = 0
@@ -1281,6 +1285,10 @@ class RealmRaidTask(BaseBattleTask):
             elif res in (2, 3):
                 # 战败或超时的卡重试一次，再败则本轮跳过并记入今日失败名单
                 why = "挑战失败" if res == 2 else "挑战超时"
+                if res == 3:
+                    # 结算未关闭的残留会吞掉重试点卡：先点掉「点击屏幕继续」再重试
+                    self._dismiss_continue_screens(
+                        what=f"寮页结算残留(第{target}个)", probe_time_out=0.7)
                 self.trigger_count += 1
                 if target not in retried:
                     retried.add(target)

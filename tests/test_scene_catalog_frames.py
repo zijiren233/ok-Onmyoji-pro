@@ -251,6 +251,13 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.assert_ocr(task, '338', '^确定$', task._REFRESH_CONFIRM_BOX)
         self.assert_ocr(task, '338', '进度将重置', task._REFRESH_CONFIRM_BOX, expected=False)
 
+    @requires_local_frames('339')
+    def test_win_reward_residue_tip_in_probe_box(self):
+        """胜利奖励残留（339 实帧）：「点击屏幕继续」tip 落在探测条带内——
+        Find_finish 关闭失败返回 3 时，超时分支靠同一 tip 探测清残留。"""
+        task = self.task(RealmRaidTask)
+        self.assert_ocr(task, '339', '点击屏幕继续', task.CONTINUE_TIP_BOX)
+
     def test_abyss_schedule_and_closed_selection(self):
         task = self.task(AbyssShadowsTask)
         for number in ('91', '259'):
