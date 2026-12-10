@@ -338,9 +338,14 @@ class RealmRaidTask(BaseBattleTask):
         旁证二：右上票数 HUD「N/N」（41b/129c 实证横幅遮挡期间个人页仍稳定可读）；
         旁证三：右侧「个人」+「阴阳寮」页签组合（寮页无右上票数 HUD；横幅遮挡寮页标题时兜底，
         10/10 突破正样本 conf 0.999~1.0，跨页零误触）。"""
-        if self.wait_feature('RealmRaid_Feature', threshold=0.7,
-                             box=self.box_of_screen(0.40, 0, 0.65, 0.25),
-                             raise_if_not_found=False, time_out=time_out):
+        title_box = self.box_of_screen(0.40, 0, 0.65, 0.25)
+        # time_out<=0 是单帧探测：框架 wait_condition 会把 0 回退成 10 秒缺省，
+        # 探索地图首进曾因此空烧 10 秒才点突破——非阻塞场景改走 find_one
+        found = (self.wait_feature('RealmRaid_Feature', threshold=0.7, box=title_box,
+                                   raise_if_not_found=False, time_out=time_out)
+                 if time_out > 0 else
+                 self.find_one('RealmRaid_Feature', threshold=0.7, box=title_box))
+        if found:
             return True
         if self.ocr(match=re.compile('结界突破'), box=self.box_of_screen(0.40, 0, 0.65, 0.25),
                     threshold=0.6):

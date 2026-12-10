@@ -553,5 +553,36 @@ class RefreshConfirmDialogTest(unittest.TestCase):
         self.assertEqual([c for c in task.clicks if c[0] == 'ocr'], [('ocr', '刷新')])
 
 
+@_requires_ok
+class RaidPageSingleFrameProbeTest(unittest.TestCase):
+    """_raid_page_visible(0) 是单帧探测：框架 wait_condition 把 time_out=0 回退成
+    10 秒缺省，模板检查必须改走 find_one——探索地图首进不再空烧 10 秒才点突破。"""
+
+    def test_zero_timeout_probes_without_wait_feature(self):
+        task = type('FakeTask', (FakePrimitives, RealmRaidTask), {'frame': None})()
+        calls = []
+        real_find = task.find_one
+
+        def find_one(*a, **k):
+            calls.append('find_one')
+            return real_find(*a, **k)
+
+        task.find_one = find_one
+        task.wait_feature = lambda *a, **k: calls.append('wait_feature') or None
+        self.assertFalse(task._raid_page_visible(0))
+        self.assertEqual(calls, ['find_one'])
+        task.features = [(0.5, 0.1, 'RealmRaid_Feature')]
+        calls.clear()
+        self.assertTrue(task._raid_page_visible(0))
+        self.assertEqual(calls, ['find_one'])
+
+    def test_positive_timeout_still_waits_for_template(self):
+        task = type('FakeTask', (FakePrimitives, RealmRaidTask), {'frame': None})()
+        calls = []
+        task.wait_feature = lambda *a, **k: calls.append('wait_feature') or None
+        self.assertFalse(task._raid_page_visible(6))
+        self.assertEqual(calls, ['wait_feature'])
+
+
 if __name__ == "__main__":
     unittest.main()
