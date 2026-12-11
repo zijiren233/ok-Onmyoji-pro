@@ -8,10 +8,10 @@ class BattleSettlementMixin:
     _SECRET_RANK_TIME_RE = re.compile(r'本次通关时间[:：]?\d{1,2}[:：][0-5]\d')
     _SECRET_RANK_TAP_RECT = (0.46, 0.955, 0.54, 0.99)
     # 结算关闭器：预算是上限非固定轮数，正常链 1-2 轮点穿即退、零开销。
-    # 同类页 5 次扛大动画点击锁定；每次点击后刷新 1.5 秒观察窗，窗内出现结算页
-    # 立即接续关闭，观察窗走完即交还。更长的渲染空窗（突破奖励碗、延迟渲染的
-    # 经验页）由胜利路径耐性探测与各任务兜底层补漏
-    CLOSE_SAME_KIND_CAP = 5
+    # 每次点击后刷新 1.5 秒观察窗，窗内出现结算页立即接续关闭，观察窗走完即交还；
+    # 唯一失败判据是有帧仍见结算页（总预算用尽后扫描仍发现，或无有效扫描时复核
+    # 仍见）。更长的渲染空窗（突破奖励碗、延迟渲染的经验页）由胜利路径耐性探测
+    # 与各任务兜底层补漏
     CLOSE_MAX_ROUNDS = 8
     CLOSE_HOLD_SECONDS = 1.5
 
@@ -114,7 +114,7 @@ class BattleSettlementMixin:
                                          read_secret_rank=secret and polls % 4 == 2, frame=frame)
             return page
 
-        page = self.wait_until(observe, time_out=battle_time, settle_time=0, post_action=lambda: self.sleep(0.2))
+        page = self.wait_until(observe, time_out=battle_time, settle_time=0, post_action=lambda: self.sleep(0.4))
         if page:
             lost = page[0] == 'Battle_Failure'
             if self._close_battle_settlement(page, secret=secret):
@@ -130,18 +130,14 @@ class BattleSettlementMixin:
 
     def _close_battle_settlement(self, page, *, secret=False):
         """逐页点击关闭结算；每次点击后刷新观察窗，窗内出现下一层立即接续，
-        观察窗走完且扫描无发现即交还。"""
-        previous = None
-        attempts = 0
-        for _ in range(self.CLOSE_MAX_ROUNDS):
-            kind, target = page
-            attempts = attempts + 1 if kind == previous else 1
-            if attempts > self.CLOSE_SAME_KIND_CAP:
-                break
-            previous = kind
+        观察窗走完且扫描无发现即交还。总预算 CLOSE_MAX_ROUNDS 次点击，
+        用尽后仍有帧见结算页才算未关闭。"""
+        for i in range(self.CLOSE_MAX_ROUNDS):
+            _, target = page
             last_frame = self.frame
             close_after = time.monotonic() + self.CLOSE_HOLD_SECONDS
-            self.click_rect_random(target, after_sleep=0.65)
+            # 首点停 0.65 秒等画面响应，后续轮次 0.5 秒；观察窗自点击时刻起算
+            self.click_rect_random(target, after_sleep=0.65 if i == 0 else 0.5)
 
             def followup():
                 nonlocal last_frame
@@ -163,5 +159,9 @@ class BattleSettlementMixin:
             if page == 'closed':
                 return True
             if not page:
-                break
+                # 预算内没有任何一轮有效扫描（帧冻结、点击被吞画面未动）：按唯一
+                # 失败判据复核当前帧——仍见结算页则当作下一层继续点，否则净空交还
+                page = self._settlement_page(read_tip=True, read_time=True, read_secret_rank=secret)
+                if not page:
+                    return True
         return False
