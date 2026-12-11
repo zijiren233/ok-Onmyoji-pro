@@ -88,9 +88,10 @@ class BattleSettlementMixin:
         if read_tip:
             tip = self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX), frame=frame)
             if tip:
-                # 庭院也有同样的继续提示。至少两个式神等级才能确认是战斗经验页。
+                # 庭院也有同样的继续提示。至少两个式神等级才能确认是战斗经验页；
+                # 石距组队页的 LV 行比常规结算高约 8% 高度，框需上探到 0.36。
                 levels = self.ocr(match=re.compile(r'^LV\.?\s*\d+', re.I),
-                                  box=self.box_of_screen(0.26, 0.45, 0.89, 0.54), frame=frame)
+                                  box=self.box_of_screen(0.20, 0.36, 0.92, 0.60), frame=frame)
                 if len(levels) >= 2:
                     return 'experience', tip[0]
         return None

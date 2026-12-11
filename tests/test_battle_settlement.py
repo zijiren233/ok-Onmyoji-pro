@@ -61,6 +61,13 @@ class BattleSettlementFrameTest(VisionFrameTest):
         self.assertEqual(task.Find_finish(1), 1)
         self.assertEqual(task.click.call_count, 2)
 
+    def test_sekiji_team_victory_banner_higher_than_legacy_box(self):
+        """石距组队胜利页：横幅比常规结算高约 8% 高度（帧 340 实测模板 0.997 但
+        旧搜索框上缘裁掉），LV 行也整体上移——两路识别都必须接住。"""
+        task = self.battle('340', ('193',))
+        self.assertEqual(task.Find_finish(1), 1)
+        self.assertEqual(task.click.call_count, 1)
+
     def test_stuck_reward_stops_without_recording_victory(self):
         task = self.battle('194', ('194',) * 8)
         self.assertEqual(task.Find_finish(1), 3)
