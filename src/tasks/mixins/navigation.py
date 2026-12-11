@@ -297,8 +297,10 @@ class HomeNavMixin:
         v, s = hsv[..., 2], hsv[..., 1]
         return np.where((v > 70) | (s > 120), 255, 0).astype(np.uint8)[..., None]
 
-    def enter_lodge(self) -> bool:
-        """点「阴阳寮」进寮：mask 模板（活动主题改不了的结构）+ 同帧文案兜底；失败仅告警。"""
+    def _find_lodge_entry(self, time_out=6):
+        """定位底栏「阴阳寮」入口：mask 模板（活动主题改不了的结构）先查，未命中
+        同帧 OCR 文案兜底。换肤底栏（活动亮色、狐栖归处）模板分不可靠——主题帧
+        裸模板 0.501、狐栖归处实帧 mask 0.718，而文案「阴阳寮」恒 1.00。"""
         def lodge_entry():
             frame = self.frame
             button = self.find_one('YinYang_Lodge', threshold=0.93,
@@ -311,7 +313,11 @@ class HomeNavMixin:
                             box=self.box_of_screen(0.38, 0.81, 0.52, 0.99), frame=frame)
             return hits[0] if hits else None
 
-        hit = self.wait_until(lodge_entry, time_out=6, settle_time=0, raise_if_not_found=False)
+        return self.wait_until(lodge_entry, time_out=time_out, settle_time=0, raise_if_not_found=False)
+
+    def enter_lodge(self) -> bool:
+        """点「阴阳寮」进寮；失败仅告警，调用方决定兜底。"""
+        hit = self._find_lodge_entry()
         if not hit:
             self.log_warning("找不到阴阳寮入口")
             return False
@@ -857,14 +863,16 @@ class HomeNavMixin:
         )
 
     def reset(self):
-        """经阴阳寮重置庭院视角，确认返回庭院后才完成。"""
+        """经阴阳寮重置庭院视角，确认返回庭院后才完成。入口识别与 enter_lodge
+        同源（mask 模板+文案兜底）——狐栖归处换肤底栏裸模板持续失配，曾致
+        探索收尾「找不到阴阳寮入口」循环 3 小时（2026-12-11 实录 72 次）。"""
         self.log_info("尝试从阴阳寮返回主页")
-        if not self.wait_click_feature('YinYang_Lodge', threshold=0.7,
-                                       box=self.B('YinYang_Lodge'),
-                                       raise_if_not_found=False, time_out=6, after_sleep=1):
+        hit = self._find_lodge_entry()
+        if not hit:
             self.log_warning("找不到阴阳寮入口")
             return False
         self.info_set("步骤", "进入阴阳寮")
+        self.click_box(hit, after_sleep=1)
         if not self.wait_click_feature('Home_Button', threshold=0.8, box=self.B('Home_Button'),
                                        after_sleep=2, time_out=5, raise_if_not_found=False):
             return False
