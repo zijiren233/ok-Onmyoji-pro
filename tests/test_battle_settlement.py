@@ -53,7 +53,7 @@ class BattleSettlementFrameTest(VisionFrameTest):
             nonlocal reads
             if task.click.call_count == 1:
                 reads += 1
-                if reads == 3:
+                if reads == 2:   # 1.5 秒窗的契约：转场一拍即接续，下一拍必须接住奖励页
                     self.set_frame('67')
             return original(**kwargs)
 
@@ -66,6 +66,20 @@ class BattleSettlementFrameTest(VisionFrameTest):
         self.assertEqual(task.Find_finish(1), 3)
         self.assertEqual(task.click.call_count, 5)   # 同类页预算 5 次（扛动画锁定）
         self.assertEqual(task._stat_dict, {'timeout_fight': 1})
+
+    def test_frame_drift_does_not_block_close_verdict(self):
+        """检测期间画面推进（多段 OCR 慢于采集）不得阻断净空计数——探索经验结算
+        tip 页曾因此「净空两帧」凑不齐，误报结算未确认并中止探索段。"""
+        task = self.battle('195', ('194', '193'))
+        original = task._settlement_page
+
+        def drifting_read(**kwargs):
+            self.executor.frame = self.executor.frame.copy()   # 检测期间帧推进
+            return original(**kwargs)
+
+        task._settlement_page = drifting_read
+        self.assertEqual(task.Find_finish(1), 1)
+        self.assertEqual(task.click.call_count, 2)
 
     def test_unrelated_continue_after_victory_is_left_for_its_owner(self):
         task = self.battle('66', ('179',))

@@ -8,8 +8,9 @@ class BattleSettlementMixin:
     _SECRET_RANK_TIME_RE = re.compile(r'本次通关时间[:：]?\d{1,2}[:：][0-5]\d')
     _SECRET_RANK_TAP_RECT = (0.46, 0.955, 0.54, 0.99)
     # 结算关闭器：预算是上限非固定轮数，正常链 1-2 轮点穿即退、零开销。
-    # 同类页 5 次扛大动画点击锁定；每次点击后统一留 1.5 秒再判净空——退场与下一层
-    # 弹窗（如突破奖励碗）渲染需要时间，两帧净空可能只是渲染空窗而非真关
+    # 同类页 5 次扛大动画点击锁定；每次点击后刷新 1.5 秒观察窗，窗内出现结算页
+    # 立即接续关闭，观察窗走完即交还。更长的渲染空窗（突破奖励碗、延迟渲染的
+    # 经验页）由胜利路径耐性探测与各任务兜底层补漏
     CLOSE_SAME_KIND_CAP = 5
     CLOSE_MAX_ROUNDS = 8
     CLOSE_HOLD_SECONDS = 1.5
@@ -106,10 +107,12 @@ class BattleSettlementMixin:
             nonlocal polls
             polls += 1
             # 每轮查模板，经验提示、普通用时和秘闻排行分摊到不同帧。
+            # 不做帧恒等检查：一轮探测含多段 OCR，常慢于采集节奏，漂移即弃结果会让
+            # 结算页在场也读不到（「战斗结束超时」误报，探索经验结算 tip 页实测）
             frame = self.frame
             page = self._settlement_page(read_tip=polls % 4 == 1, read_time=polls % 4 == 3,
                                          read_secret_rank=secret and polls % 4 == 2, frame=frame)
-            return page if self.frame is frame else None
+            return page
 
         page = self.wait_until(observe, time_out=battle_time, settle_time=0, post_action=lambda: self.sleep(0.2))
         if page:
@@ -126,7 +129,8 @@ class BattleSettlementMixin:
         return 3
 
     def _close_battle_settlement(self, page, *, secret=False):
-        """逐页点击关闭结算；每次点击后留统一观察窗，净空两帧且过观察期才判交还。"""
+        """逐页点击关闭结算；每次点击后刷新观察窗，窗内出现下一层立即接续，
+        观察窗走完且扫描无发现即交还。"""
         previous = None
         attempts = 0
         for _ in range(self.CLOSE_MAX_ROUNDS):
@@ -138,21 +142,21 @@ class BattleSettlementMixin:
             last_frame = self.frame
             close_after = time.monotonic() + self.CLOSE_HOLD_SECONDS
             self.click_rect_random(target, after_sleep=0.65)
-            empty_frames = 0
 
             def followup():
-                nonlocal empty_frames, last_frame
+                nonlocal last_frame
                 frame = self.frame
                 if frame is None or frame is last_frame:
                     return None
                 last_frame = frame
                 found = self._settlement_page(read_tip=True, read_time=True, read_secret_rank=secret, frame=frame)
-                if self.frame is not frame:
-                    return None
+                # 不做帧恒等检查：一轮探测含多段 OCR，常慢于采集节奏，检测期间帧推进
+                # 是常态——漂移即弃结果会让观察窗永远等不到一次有效扫描（探索经验
+                # 结算 tip 页实测误报「普通怪结算未确认」）。命中框坐标轻微滞后无害，
+                # 下一轮会重新定位
                 if found:
                     return found
-                empty_frames += 1
-                return 'closed' if empty_frames >= 2 and time.monotonic() >= close_after else None
+                return 'closed' if time.monotonic() >= close_after else None
 
             page = self.wait_until(followup, time_out=self.CLOSE_HOLD_SECONDS + 2, settle_time=0,
                                    post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
