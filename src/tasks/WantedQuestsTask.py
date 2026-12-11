@@ -665,8 +665,9 @@ class WantedQuestsTask(BaseBattleTask):
 
     def _card_is_sealed(self, slot):
         # 搜索区含整枚印章，即使「感谢好友」遮住下部仍能匹配金色笔画。
-        return self.find_one('Wanted_Sealed', threshold=0.62, box=self.box_of_screen(slot[0], 0.28, slot[2], 0.73),
-                             mask_function=self._sealed_stamp_mask)
+        return self.find_best_feature('Wanted_Sealed', threshold=0.62,
+                                      box=self.box_of_screen(slot[0], 0.28, slot[2], 0.73),
+                                      mask_function=self._sealed_stamp_mask)
 
     def wanted_battle(self):
         self.count = 1          # 打到第几张卡

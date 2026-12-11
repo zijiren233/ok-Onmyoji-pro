@@ -301,14 +301,13 @@ class HomeNavMixin:
         """定位底栏「阴阳寮」入口：mask 模板（换肤改不了的结构）先查，未命中
         同帧 OCR 文案兜底。狐栖归处等换肤底栏下裸 CCOEFF 随光照/横幅波动不稳
         （0.50-0.95，实运行时低于 0.7 曾连败 72 次），mask CCORR 稳定 0.988+，
-        文案「阴阳寮」恒 1.00。注意 find_one 阈值必须给足（0.93）：框架 limit=1
-        分支按空间序截断而非置信度，低阈值会返回框角落的低分过阈点。"""
+        文案「阴阳寮」恒 1.00。"""
         def lodge_entry():
             frame = self.frame
-            button = self.find_one('YinYang_Lodge', threshold=0.93,
-                                   box=self.B('YinYang_Lodge'),
-                                   mask_function=self._lodge_template_mask,
-                                   match_method=cv2.TM_CCORR_NORMED, frame=frame)
+            button = self.find_best_feature('YinYang_Lodge', threshold=0.93,
+                                            box=self.B('YinYang_Lodge'),
+                                            mask_function=self._lodge_template_mask,
+                                            match_method=cv2.TM_CCORR_NORMED, frame=frame)
             if button:
                 return button
             hits = self.ocr(match=re.compile('阴阳寮'),

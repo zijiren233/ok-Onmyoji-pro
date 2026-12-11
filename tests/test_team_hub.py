@@ -134,6 +134,11 @@ class FakePrimitives:
         hits = self.find_feature(names, box=box, threshold=threshold)
         return hits[0] if hits else None
 
+    def find_best_feature(self, names, box=None, threshold=0, **kw):
+        # 与生产同口径：find_feature 不截断，取最高置信
+        return max(self.find_feature(names, box=box, threshold=threshold, **kw),
+                   key=lambda b: b.confidence, default=None)
+
     def ocr_and_click(self, match, sleep=0.5, time_out=6, box=None, **kw):
         if isinstance(match, re.Pattern):
             # 保真约束：直传 re.Pattern 曾被本桩宽容放行，掩蔽了生产

@@ -1003,10 +1003,9 @@ class RealmRaidTask(BaseBattleTask):
         """识别寮页阵容锁状态，返回 ('locked' | 'unlocked' | None, 命中框)。
         使用已锁/未锁成对模板配合菱形掩码匹配（阈值 0.8）；两者均未命中时返回 (None, None)。"""
         def scan():
-            hits = self.find_feature(['RealmRaid_Ryou_Lock', 'RealmRaid_Ryou_Not_Lock'], threshold=0.8,
-                                     box=self.box_of_screen(*self._RYOU_LOCK_BOX),
-                                     mask_function=self._ryou_lock_mask)
-            hit = max(hits, key=lambda b: b.confidence, default=None)
+            hit = self.find_best_feature(['RealmRaid_Ryou_Lock', 'RealmRaid_Ryou_Not_Lock'], threshold=0.8,
+                                         box=self.box_of_screen(*self._RYOU_LOCK_BOX),
+                                         mask_function=self._ryou_lock_mask)
             if hit and (not wait_for_lock or hit.name == 'RealmRaid_Ryou_Lock'):
                 return hit
 

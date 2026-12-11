@@ -130,15 +130,15 @@ class SceneCatalogFrameTest(VisionFrameTest):
     @requires_local_frames('335', '336')
     def test_lodge_mask_match_survives_fox_home_skin(self):
         """狐栖归处换肤底栏压裸模板分（336 实帧最低 0.501 < 0.7）：mask 遮掉会随
-        换肤变色的深色板后两帧双高分命中，文案「阴阳寮」同帧兜底。"""
-        from src.tasks.mixins.navigation import HomeNavMixin
+        换肤变色的深色板后两帧双高分命中，文案「阴阳寮」同帧兜底。走生产同款
+        find_best_feature（find_one 的 limit=1 对掩膜 CCORR 会按空间序截断）。"""
         task = self.task(BaseBattleTask)
         for number in ('335', '336'):
             self.set_frame(number)
-            hit = task.find_one('YinYang_Lodge', threshold=0.93,
-                                box=task.box_of_screen(0.40, 0.81, 0.50, 0.95),
-                                mask_function=HomeNavMixin._lodge_template_mask,
-                                match_method=cv2.TM_CCORR_NORMED)
+            hit = task.find_best_feature('YinYang_Lodge', threshold=0.93,
+                                         box=task.box_of_screen(0.40, 0.81, 0.50, 0.95),
+                                         mask_function=task._lodge_template_mask,
+                                         match_method=cv2.TM_CCORR_NORMED)
             self.assertIsNotNone(hit, number)
         self.assert_ocr(task, '336', '阴阳寮', (0.38, 0.81, 0.52, 0.99))
 

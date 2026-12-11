@@ -7,6 +7,10 @@
   进探索地图后空烧 10 秒才点突破。单帧请走 find_one 或 0<time_out<1。
 两类字面量模式再现即失败；确需等值匹配带元字符的字面量（玩家名等）时加入
 ALLOWLIST 并注释原因。
+③find_one 默认 limit=1 只对 CCOEFF 走 minMaxLoc 全局最大；掩膜 CCORR 等其余
+  方法走 NMS 后按空间序截断——丢弃最高分命中、留下最靠左上的过阈点（掩膜
+  CCORR 地板分高，阈给低必踩框角落，阴阳寮入口探针 0.78 假象事故）。带
+  mask_function/match_method 的调用一律走 BaseOmjTask.find_best_feature。
 """
 import ast
 import re
@@ -19,6 +23,8 @@ SRC = REPO_ROOT / 'src'
 EQ_CALLS = {'ocr', 'wait_ocr', 'wait_click_ocr', 'find_one', 'find_feature',
             'find_features', 'wait_feature', 'wait_click_feature'}
 WAIT_CALLS = {'wait_ocr', 'wait_feature', 'wait_click_feature', 'wait_click_ocr', 'wait_until'}
+MASKY_CALLS = {'find_one'}
+MASKY_KWARGS = {'mask_function', 'match_method'}
 REGEXY = re.compile(r'[\\^$|*+?()\[\]{}]')
 
 # (相对路径, 行号, 调用名)：等值匹配/零超时的已审豁免项，新增需注释依据
@@ -59,6 +65,11 @@ def _audit():
                         and where not in ALLOWLIST:
                     issues.append(('阻塞等待位置超时0（框架回退10秒）',
                                    rel, node.lineno, name, ''))
+            if name in MASKY_CALLS:
+                for kw in node.keywords:
+                    if kw.arg in MASKY_KWARGS:
+                        issues.append(('find_one 带掩膜/非常规方法（须走 find_best_feature）',
+                                       rel, node.lineno, name, kw.arg))
     return issues
 
 
@@ -69,6 +80,10 @@ class FrameworkMatchSemanticsTest(unittest.TestCase):
 
     def test_no_zero_timeout_into_blocking_waits(self):
         issues = [i for i in _audit() if '回退10秒' in i[0]]
+        self.assertEqual(issues, [], '\n'.join(map(str, issues)))
+
+    def test_no_mask_or_custom_method_into_find_one(self):
+        issues = [i for i in _audit() if i[0].startswith('find_one 带掩膜')]
         self.assertEqual(issues, [], '\n'.join(map(str, issues)))
 
 

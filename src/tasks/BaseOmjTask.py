@@ -32,6 +32,19 @@ class BaseOmjTask(HomeNavMixin, StatsMixin, DailyCapMixin, DailyStateMixin, Huma
         nums = re.findall(r'\d+', (text or '').replace(',', '').replace('，', ''))
         return int(nums[0]) if nums else default
 
+    def find_best_feature(self, names, **kwargs):
+        """掩膜/非常规匹配方法的统一入口：find_feature 不截断（强制 limit=0），
+        全局取最高置信框。
+
+        find_one 的默认 limit=1 只对 CCOEFF 走 minMaxLoc 全局最大；其余方法
+        （掩膜 CCORR 等）走 NMS 后按空间序截断——丢弃最高分命中、留下最靠左上
+        的过阈点。掩膜 CCORR 的地板分高（实测搜索区内最低 0.69），阈给低时必然
+        踩中框角落。需要掩膜或非默认 match_method 时一律走本方法，不要直接
+        find_one（AST 契约 tests/test_framework_match_semantics.py ③）。"""
+        kwargs['limit'] = 0
+        return max(self.find_feature(names, **kwargs),
+                   key=lambda box: box.confidence, default=None)
+
     def _drop_config_keys(self, *keys):
         """裁剪本任务用不到的继承配置键（默认值/描述/类型三处同步移除）。
 
