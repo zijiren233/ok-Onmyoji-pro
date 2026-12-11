@@ -168,7 +168,7 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         权限勾选与创建进房走共享链（BuffBattleTask，与大厅建队弹窗同口径）。"""
         if not self.wait_click_feature('Trueorochi_Attack_Ocr', threshold=0.7,
                                        box=self.box_of_screen(*self.DETAIL_ATTACK_BOX),
-                                       raise_if_not_found=False, time_out=6, after_sleep=1):
+                                       raise_if_not_found=False, time_out=2, after_sleep=1):
             self.log_warning("真蛇详情页找不到「挑战」按钮")
             return False
         self.log_info("点击挑战")

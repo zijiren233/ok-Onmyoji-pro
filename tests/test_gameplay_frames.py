@@ -118,6 +118,7 @@ class GameplayFrameTest(VisionFrameTest):
             with self.subTest(task=cls.__name__, role=role):
                 task = self.task(cls)
                 task.config.update(UserStatus=role, AttackNumber=2)
+                task.sleep = Mock()
                 room = '25c' if cls is AwakeTask and role == '单人' else '55'
                 self.set_frame(room)
                 task._time_up = task._stamina_recent = lambda: False

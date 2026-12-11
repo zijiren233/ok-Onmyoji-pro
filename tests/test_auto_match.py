@@ -330,6 +330,7 @@ class SekijiTaskTest(unittest.TestCase):
         seen = []
         t.wait_room_start_clickable = lambda wait: seen.append(wait) or 'clickable'
         t.wait_click_feature = lambda *a, **kw: True
+        t.find_one = lambda *a, **kw: None   # 挑战钮消失=进战确认
         t._prepare_and_start_battle()
         self.assertEqual(seen, [t.PUBLIC_JOIN_WAIT])
         t.config['UserStatus'] = '队长'

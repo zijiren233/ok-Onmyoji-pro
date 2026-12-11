@@ -221,7 +221,7 @@ class HeroTask(BuffBattleTask):
             else:
                 self.ensure_lineup_locked((0.56, 0.86, 0.76, 0.99))
                 if not self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.87, 0.79, 0.97, 0.95),
-                                           time_out=6, raise_if_not_found=False):
+                                           time_out=2, raise_if_not_found=False):
                     self._no_challenge += 1
                     if self._no_challenge >= 3:
                         self.log_warning("连续 3 次找不到「挑战」按钮，结束英杰试炼")

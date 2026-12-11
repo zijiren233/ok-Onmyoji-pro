@@ -212,14 +212,28 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         self.click_relative(0.84, 0.87, after_sleep=1)  # 组队
 
     def _click_room_challenge(self) -> bool:
-        """从协战房间点击右下「挑战」，点击落空返回 False 供调用方归因。"""
-        if self.wait_click_feature('Challenge_Featrue', threshold=0.7,
-                                   box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
-                                   raise_if_not_found=False, time_out=6, after_sleep=0.5):
+        """从协战房间点击右下「挑战」：按钮消失（连续 2 轮）确认进战，落空补点一次。
+        点击落空返回 False 供调用方归因。"""
+        clicked = False
+
+        def click_once():
+            nonlocal clicked
+            if self.wait_click_feature('Challenge_Featrue', threshold=0.7,
+                                       box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
+                                       raise_if_not_found=False,
+                                       time_out=1.5 if clicked else 2, after_sleep=0.5):
+                clicked = True
+
+        started = self.click_entry_confirm(
+            click_once,
+            lambda: clicked and not self.find_one('Challenge_Featrue', threshold=0.7,
+                                                  box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX)),
+            window=3, signal='gone', pre_check=False)
+        if started:
             self.log_info("已点击房间挑战")
-            return True
-        self.log_warning("协战房间找不到「挑战」按钮")
-        return False
+        else:
+            self.log_warning("协战房间找不到「挑战」按钮")
+        return started
 
     def _prepare_and_start_battle(self):
         """在协战房间点击挑战。"""
@@ -249,7 +263,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         if self.SOLO_LOCK_BOX:
             self.ensure_lineup_locked(self.SOLO_LOCK_BOX, scope='solo')
         if self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.88, 0.8, 0.98, 0.96),
-                               raise_if_not_found=False, time_out=6):
+                               raise_if_not_found=False, time_out=2):
             self.log_info("进入挑战")
             return True
         self.snapshot("单人-找不到挑战按钮")

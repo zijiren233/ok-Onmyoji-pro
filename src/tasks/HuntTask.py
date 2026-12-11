@@ -180,7 +180,7 @@ class HuntTask(BaseBattleTask):
             if not self.switch_team_by_page_preset(team_name, group_name=group_name):
                 self.log_warning("狩猎战「队伍预设」面板换队失败（找不到队伍或面板未响应），结束任务")
                 return False
-            buttons = self.wait_ocr(match="挑战", box=button_box, time_out=4, raise_if_not_found=False)
+            buttons = self.wait_ocr(match="挑战", box=button_box, time_out=2, raise_if_not_found=False)
             if not buttons:
                 self.log_warning("换队后未找到麒麟挑战按钮", screenshot=True)
                 return False

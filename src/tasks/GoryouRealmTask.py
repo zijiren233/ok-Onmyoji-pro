@@ -168,7 +168,7 @@ class GoryouRealmTask(BuffBattleTask):
             else:
                 self.ensure_lineup_locked((0.53, 0.9, 0.63, 1.0))
                 if not self.wait_click_ocr(match=re.compile("挑战"), box=self.box_of_screen(0.79, 0.75, 0.93, 0.98),
-                                           raise_if_not_found=False, time_out=6, after_sleep=1):
+                                           raise_if_not_found=False, time_out=2, after_sleep=1):
                     self.log_warning("未找到御灵挑战按钮，结束本轮")
                     return False
                 self.log_info("进入战斗")

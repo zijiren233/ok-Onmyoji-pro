@@ -286,7 +286,7 @@ class GameEventsBattleTask(BaseBattleTask):
         def click_button():
             nonlocal clicked
             if not self._stamina_recent() and self.wait_click_ocr(
-                    match=_CHALLENGE_RE, box=box, time_out=1 if clicked else 6,
+                    match=_CHALLENGE_RE, box=box, time_out=1 if clicked else 2,
                     raise_if_not_found=False, after_sleep=1):
                 clicked = True
 

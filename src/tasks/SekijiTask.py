@@ -189,12 +189,7 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
             return
         if state == 'limit':
             return
-        if self.wait_click_feature('Challenge_Featrue', threshold=0.7,
-                                   box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX),
-                                   raise_if_not_found=False, time_out=6, after_sleep=1):
-            self.log_info("点击挑战")
-        else:
-            self.log_warning("石距房间找不到「挑战」按钮")
+        self._click_room_challenge()
 
     # ---------- 大厅「自动轮换」开关 ----------
 

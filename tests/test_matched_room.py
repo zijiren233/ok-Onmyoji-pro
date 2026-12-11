@@ -332,6 +332,64 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertEqual(t.in_home_calls, 1)
 
 
+@_requires_ok
+class RoomChallengeReclickTest(unittest.TestCase):
+    """房间「挑战」点击确认与补点：按钮消失（连续 2 轮）=进战；落空补点一次；
+    找不到按钮=False 交调用方归因（不再单发后交给 8 秒战斗等待超时）。"""
+
+    def _task(self, with_button=True):
+        t = _make_task()
+        t.add_text(0.122, 0.057, "协战队伍")
+        if with_button:
+            t.features.append((0.95, 0.89, "Challenge_Featrue"))
+        return t
+
+    @staticmethod
+    def _fast_clock():
+        class _Clock:
+            def __init__(self):
+                self.now = 1000.0
+
+            def time(self):
+                t = self.now
+                self.now += 0.5
+                return t
+
+        return _Clock()
+
+    def test_click_confirmed_by_button_disappear(self):
+        t = self._task()
+
+        def on_click(kind, key):
+            t.features.clear()
+
+        t.on_click = on_click
+        with patch("src.tasks.mixins.navigation.time", self._fast_clock()):
+            self.assertTrue(t._click_room_challenge())
+        self.assertEqual(t.clicks, [("feature", "Challenge_Featrue")])
+
+    def test_swallowed_click_is_retried_once(self):
+        t = self._task()
+
+        def on_click(kind, key):
+            if len(t.clicks) >= 2:
+                t.features.clear()
+
+        t.on_click = on_click
+        with patch("src.tasks.mixins.navigation.time", self._fast_clock()):
+            self.assertTrue(t._click_room_challenge())
+        self.assertEqual(t.clicks.count(("feature", "Challenge_Featrue")), 2)
+
+    def test_missing_button_reports_false(self):
+        t = self._task(with_button=False)
+        warns = []
+        t.log_warning = lambda *a, **k: warns.append(a[0] if a else "")
+        with patch("src.tasks.mixins.navigation.time", self._fast_clock()):
+            self.assertFalse(t._click_room_challenge())
+        self.assertEqual(t.clicks, [])
+        self.assertTrue(any("挑战" in w for w in warns))
+
+
 class MatchedRoomFramesTest(VisionFrameTest):
     def test_same_room_reuses_the_lock_and_rematching_confirms_a_new_room(self):
         from src.tasks.SoulZonesTask import SoulZonesTask

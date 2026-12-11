@@ -189,7 +189,7 @@ class GateTask(BaseBattleTask):
                     self.log_warning("阴界之门「队伍预设」面板换队失败（找不到队伍或面板未响应），结束任务")
                     return False
             if not self.wait_click_ocr(match=re.compile('挑战'), box=self.box_of_screen(*self.MAIN_CHALLENGE_BOX),
-                                       raise_if_not_found=False, time_out=4, after_sleep=1):
+                                       raise_if_not_found=False, time_out=2, after_sleep=1):
                 self.log_warning("找不到主界面「挑战」按钮", screenshot=True)
                 return False
             # 轮数确认弹窗（寮进度>1 时出现）：按配置点 确定/取消，两者都会进组队
