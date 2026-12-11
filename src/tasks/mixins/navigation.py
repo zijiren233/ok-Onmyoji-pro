@@ -299,8 +299,10 @@ class HomeNavMixin:
 
     def _find_lodge_entry(self, time_out=6):
         """定位底栏「阴阳寮」入口：mask 模板（活动主题改不了的结构）先查，未命中
-        同帧 OCR 文案兜底。换肤底栏（活动亮色、狐栖归处）模板分不可靠——主题帧
-        裸模板 0.501、狐栖归处实帧 mask 0.718，而文案「阴阳寮」恒 1.00。"""
+        同帧 OCR 文案兜底。狐栖归处等换肤底栏下裸 CCOEFF 随光照/横幅波动不稳
+        （0.50-0.95，实运行时低于 0.7 曾连败 72 次），mask CCORR 稳定 0.988+，
+        文案「阴阳寮」恒 1.00。注意 find_one 阈值必须给足（0.93）：框架 limit=1
+        分支按空间序截断而非置信度，低阈值会返回框角落的低分过阈点。"""
         def lodge_entry():
             frame = self.frame
             button = self.find_one('YinYang_Lodge', threshold=0.93,
@@ -864,7 +866,7 @@ class HomeNavMixin:
 
     def reset(self):
         """经阴阳寮重置庭院视角，确认返回庭院后才完成。入口识别与 enter_lodge
-        同源（mask 模板+文案兜底）——狐栖归处换肤底栏裸模板持续失配，曾致
+        同源（mask 模板+文案兜底）——裸模板 0.7 在换肤底栏下持续失配，曾致
         探索收尾「找不到阴阳寮入口」循环 3 小时（2026-12-11 实录 72 次）。"""
         self.log_info("尝试从阴阳寮返回主页")
         hit = self._find_lodge_entry()

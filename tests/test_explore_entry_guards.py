@@ -293,8 +293,8 @@ class LodgeEntryFallbackTest(unittest.TestCase):
         self.assertEqual(task.clicks, [])
 
     def test_reset_shares_lodge_dual_detection(self):
-        """reset（视角偏位恢复）此前是裸模板 0.7 单识别，狐栖归处换肤底栏持续
-        失配致探索收尾死循环——必须与 enter_lodge 同源双识别。"""
+        """reset（视角偏位恢复）此前是裸模板 0.7 单识别，换肤底栏下裸 CCOEFF
+        随光照波动持续失配致探索收尾死循环——必须与 enter_lodge 同源双识别。"""
         task = _fake(ExplorationTask)
         task.texts = [(0.428, 0.913, '阴阳寮')]
         task.features = [(0.5, 0.5, 'Home_Button')]
