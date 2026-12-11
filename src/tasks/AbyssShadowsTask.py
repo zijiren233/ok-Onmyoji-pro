@@ -884,8 +884,8 @@ class AbyssShadowsTask(BaseBattleTask):
                 window=3.0, attempts=2, signal='appear', pre_check=False)
             reply = self._challenge_reply() if confirmed else None
             if reply is None:
-                # 补点后仍无标准锚点：战斗页锚点可能渲染慢，给 12 秒宽限窗再收尾
-                reply = self._wait_challenge_reply(12)
+                # 补点后仍无标准锚点：战斗页锚点最多 5 秒必然就绪，宽限后再收尾
+                reply = self._wait_challenge_reply(5)
             if reply == 'no_reward':
                 result = self._answer_no_reward(card_type, require_reward)
                 if result != 'confirmed':
