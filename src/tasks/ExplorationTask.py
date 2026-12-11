@@ -49,6 +49,9 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
     # 卡死，Boss 在另一侧时永无出手机会——2026-12-11 困28 空扫 255 次直到章节预算
     # 耗尽事故）。起始右→左，每 5 次反转一次
     _sweep_swipes = 0
+    # 章节推进总预算：单圈正常 60-75s（4 场战斗 + 滑动找怪），120s 约 1.6 倍余量。
+    # 超时多为「目标不在视野」——及时放弃回主页重开；原缺口 600s 曾空扫 9 分钟才自愈
+    _CHAPTER_BUDGET = 120
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -499,7 +502,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 return 'limit' if self._stamina_recent() else 'failed'
             return None
 
-        return self.wait_until(advance, time_out=600, settle_time=0, raise_if_not_found=False,
+        return self.wait_until(advance, time_out=self._CHAPTER_BUDGET, settle_time=0,
+                               raise_if_not_found=False,
                                post_action=lambda: self.sleep(0.5))
 
     def Leader_battle(self):
