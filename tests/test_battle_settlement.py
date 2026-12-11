@@ -53,7 +53,7 @@ class BattleSettlementFrameTest(VisionFrameTest):
             nonlocal reads
             if task.click.call_count == 1:
                 reads += 1
-                if reads == 2:   # 1.5 秒窗的契约：转场一拍即接续，下一拍必须接住奖励页
+                if reads == 2:   # 观察窗的契约：转场一拍即接续，下一拍必须接住奖励页
                     self.set_frame('67')
             return original(**kwargs)
 

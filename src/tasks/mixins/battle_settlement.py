@@ -8,12 +8,12 @@ class BattleSettlementMixin:
     _SECRET_RANK_TIME_RE = re.compile(r'本次通关时间[:：]?\d{1,2}[:：][0-5]\d')
     _SECRET_RANK_TAP_RECT = (0.46, 0.955, 0.54, 0.99)
     # 结算关闭器：预算是上限非固定轮数，正常链 1-2 轮点穿即退、零开销。
-    # 每次点击后刷新 1.5 秒观察窗，窗内出现结算页立即接续关闭，观察窗走完即交还；
+    # 每次点击后刷新 1.8 秒观察窗，窗内出现结算页立即接续关闭，观察窗走完即交还；
     # 唯一失败判据是有帧仍见结算页（总预算用尽后扫描仍发现，或无有效扫描时复核
     # 仍见）。更长的渲染空窗（突破奖励碗、延迟渲染的经验页）由胜利路径耐性探测
     # 与各任务兜底层补漏
     CLOSE_MAX_ROUNDS = 8
-    CLOSE_HOLD_SECONDS = 1.5
+    CLOSE_HOLD_SECONDS = 1.8
 
     def _dismiss_continue_screens(self, max_rounds=3, probe_time_out=0.0,
                                   after_sleep=0.5, what="奖励弹窗",
