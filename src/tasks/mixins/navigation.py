@@ -292,13 +292,13 @@ class HomeNavMixin:
     # ---- 寮活动入口（阴界之门/狭间暗域等寮神社排期卡玩法共用：原子步 + 入口编排）----
     @staticmethod
     def _lodge_template_mask(template):
-        """遮掉鸟居横梁间会随活动主题变色的深色板，只留红梁/金柱/绳结参与匹配。"""
+        """遮掉鸟居横梁间会随换肤变色的深色板，只留红梁/金柱/绳结参与匹配。"""
         hsv = cv2.cvtColor(template, cv2.COLOR_BGR2HSV)
         v, s = hsv[..., 2], hsv[..., 1]
         return np.where((v > 70) | (s > 120), 255, 0).astype(np.uint8)[..., None]
 
     def _find_lodge_entry(self, time_out=6):
-        """定位底栏「阴阳寮」入口：mask 模板（活动主题改不了的结构）先查，未命中
+        """定位底栏「阴阳寮」入口：mask 模板（换肤改不了的结构）先查，未命中
         同帧 OCR 文案兜底。狐栖归处等换肤底栏下裸 CCOEFF 随光照/横幅波动不稳
         （0.50-0.95，实运行时低于 0.7 曾连败 72 次），mask CCORR 稳定 0.988+，
         文案「阴阳寮」恒 1.00。注意 find_one 阈值必须给足（0.93）：框架 limit=1

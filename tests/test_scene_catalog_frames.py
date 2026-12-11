@@ -128,9 +128,9 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.assert_ocr(task, '335', '^确认$', (0.50, 0.52, 0.66, 0.66))
 
     @requires_local_frames('335', '336')
-    def test_lodge_mask_match_survives_theme_skin(self):
-        """活动主题调亮底栏配色压模板分（336 实帧 0.501 < 0.7）：mask 遮掉会变色的
-        深色板后主题帧/活动前帧（335）双高分命中，文案「阴阳寮」同帧兜底。"""
+    def test_lodge_mask_match_survives_fox_home_skin(self):
+        """狐栖归处换肤底栏压裸模板分（336 实帧最低 0.501 < 0.7）：mask 遮掉会随
+        换肤变色的深色板后两帧双高分命中，文案「阴阳寮」同帧兜底。"""
         from src.tasks.mixins.navigation import HomeNavMixin
         task = self.task(BaseBattleTask)
         for number in ('335', '336'):
