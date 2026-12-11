@@ -862,8 +862,8 @@ class AbyssShadowsTask(BaseBattleTask):
 
         state = self.wait_until(reply, time_out=seconds, settle_time=0, raise_if_not_found=False)
         if state is None:
-            # 点挑战后详情页先关闭、挑战页随后才打开：转场期间血条/准备鼓等锚点
-            # 尚未渲染，统一延长观察窗等页面出现，而不是按「点击未生效」快速收尾
+            # 点挑战会直接进入战斗页面：战斗页血条等锚点加载完成前应答为空，
+            # 统一延长观察窗等战斗页出现，而不是按「点击未生效」快速收尾
             state = self.wait_until(reply, time_out=12, settle_time=0, raise_if_not_found=False)
         return state
 
