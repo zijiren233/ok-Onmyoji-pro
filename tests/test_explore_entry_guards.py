@@ -297,6 +297,71 @@ class ExploreSweepDirectionTest(unittest.TestCase):
         task._fight_chapter()
         self.assertEqual(task._sweep_swipes, 0)
 
+    def test_find_target_dry_spell_ends_chapter_in_two_minutes(self):
+        """扫描连续 120 秒无目标即放弃本阶段（返回 failed → 调用方回主页重开），
+        不再空扫到整体预算耗尽。"""
+        task = _fake(ExplorationTask)
+        task._swipe = mock.Mock()
+        task._explore_limit_reached = lambda by_laps: False
+        task._explore_scan = lambda: None
+        task.find_one = lambda *a, **kw: None
+        task.ocr = lambda **kw: []
+        task._explore_battle_once = lambda *a, **kw: None
+        clock = {'now': 0.0}
+
+        def fake_monotonic():
+            clock['now'] += 30.0
+            return clock['now']
+
+        captured = {}
+
+        def fake_wait_until(fn, **kw):
+            captured['advance'] = fn
+            return 'done'
+
+        task.wait_until = fake_wait_until
+        task._fight_chapter()
+        advance = captured['advance']
+        with mock.patch('src.tasks.ExplorationTask.time.monotonic',
+                        side_effect=fake_monotonic):
+            results = [advance() for _ in range(8)]
+        self.assertEqual([r for r in results[:7]], [None] * 7)   # 前 3 轮盲点怪 + 4 轮干等
+        self.assertEqual(results[7], 'failed')                    # 干等满 120 秒
+
+    def test_find_target_resets_dry_spell(self):
+        """干等期间扫到目标即重置计时，不会累积旧账。"""
+        task = _fake(ExplorationTask)
+        task._swipe = mock.Mock()
+        task._explore_limit_reached = lambda by_laps: False
+        task.find_one = lambda *a, **kw: None
+        task.ocr = lambda **kw: []
+        task._explore_battle_once = lambda *a, **kw: None
+        clock = {'now': 0.0}
+
+        def fake_monotonic():
+            clock['now'] += 60.0
+            return clock['now']
+
+        captured = {}
+
+        def fake_wait_until(fn, **kw):
+            captured['advance'] = fn
+            return 'done'
+
+        task.wait_until = fake_wait_until
+        task._fight_chapter()
+        advance = captured['advance']
+        with mock.patch('src.tasks.ExplorationTask.time.monotonic',
+                        side_effect=fake_monotonic):
+            for _ in range(4):        # 3 轮盲点怪 + 1 轮干等（起表 60）
+                advance()
+            task._explore_scan = lambda: 'monster'   # 扫到目标，重置干等计时
+            self.assertIsNone(advance())
+            task._explore_scan = lambda: None
+            self.assertIsNone(advance())              # 重置后重新起表
+            self.assertIsNone(advance())              # 干等 60s 未到判据
+            self.assertEqual(advance(), 'failed')     # 干等满 120s 触发
+
 
 @_requires_ok
 class LodgeEntryFallbackTest(unittest.TestCase):

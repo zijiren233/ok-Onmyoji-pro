@@ -46,12 +46,14 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
     # 连续「点怪后按钮仍在（战斗未开始）」计数：达阈值触发留证/推送并放弃本阶段，成功进战即清零
     _entry_fail_streak = 0
     # 找怪滑动计数：同一方向最多连滑 5 次即反转（单向扫到地图边缘会被 rubber band
-    # 卡死，Boss 在另一侧时永无出手机会——2026-12-11 困28 空扫 255 次直到章节预算
-    # 耗尽事故）。起始右→左，每 5 次反转一次
+    # 卡死，Boss 在另一侧时永无出手机会——曾空扫 255 次直到章节预算耗尽）。
+    # 起始右→左，每 5 次反转一次
     _sweep_swipes = 0
-    # 章节推进总预算：单圈正常 60-75s（4 场战斗 + 滑动找怪），120s 约 1.6 倍余量。
-    # 超时多为「目标不在视野」——及时放弃回主页重开；原缺口 600s 曾空扫 9 分钟才自愈
-    _CHAPTER_BUDGET = 120
+    # 找怪干等预算：连续 120 秒扫描无目标即放弃本阶段回主页重开（扫到目标即重置）。
+    # 与整体推进预算分层——干等只可能越来越空，战斗慢则交给下面的宽网
+    _FIND_TARGET_BUDGET = 120
+    # 章节推进总预算（含战斗与转场）：单圈正常 60-75s，600s 只兜病态循环
+    _CHAPTER_BUDGET = 600
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -476,9 +478,10 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         initial_fights = 2 if leader else 3
         self._empty_scans = 0
         self._sweep_swipes = 0
+        dry_since = None
 
         def advance():
-            nonlocal initial_fights
+            nonlocal initial_fights, dry_since
             if self._explore_limit_reached(by_laps):
                 return 'limit'
             if self._entry_fail_streak >= 5:
@@ -489,7 +492,13 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             else:
                 kind = self._explore_scan()
                 if kind is None:
+                    if dry_since is None:
+                        dry_since = time.monotonic()
+                    elif time.monotonic() - dry_since >= self._FIND_TARGET_BUDGET:
+                        self.log_warning(f"连续 {self._FIND_TARGET_BUDGET:.0f} 秒未发现任何目标，放弃本阶段")
+                        return 'failed'
                     return 'done' if self._empty_scan_fallback() == 'landing' else None
+                dry_since = None
                 self._empty_scans = 0
                 if kind == 'boss':
                     result = self._explore_final_battle()

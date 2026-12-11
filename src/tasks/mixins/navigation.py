@@ -866,7 +866,7 @@ class HomeNavMixin:
     def reset(self):
         """经阴阳寮重置庭院视角，确认返回庭院后才完成。入口识别与 enter_lodge
         同源（mask 模板+文案兜底）——裸模板 0.7 在换肤底栏下持续失配，曾致
-        探索收尾「找不到阴阳寮入口」循环 3 小时（2026-12-11 实录 72 次）。"""
+        探索收尾「找不到阴阳寮入口」连败 72 次、空转 3 小时。"""
         self.log_info("尝试从阴阳寮返回主页")
         hit = self._find_lodge_entry()
         if not hit:

@@ -84,15 +84,19 @@ class InHomeTransientTest(unittest.TestCase):
         self.assertEqual(task.home_ui, 2)
 
     def test_lodge_reset_confirms_arrival_after_the_home_button(self):
+        """reset 入口走 _find_lodge_entry（mask+文案双识别），点完阴阳寮再点
+        Home_Button，最后以 _home_visible 确认回庭院。"""
         from unittest.mock import Mock
 
-        for clicked, arrived in ((False, False), (True, False), (True, True)):
-            with self.subTest(clicked=clicked, arrived=arrived):
+        for found, clicked, arrived in ((False, False, False), (True, False, False), (True, True, True)):
+            with self.subTest(found=found, clicked=clicked, arrived=arrived):
                 task = self._task([[]])
-                task.wait_click_feature = Mock(side_effect=[True, clicked])
+                task._find_lodge_entry = Mock(return_value=_Box('阴阳寮', 850, 930) if found else None)
+                task.wait_click_feature = Mock(return_value=clicked)
                 task._home_visible = Mock(return_value=arrived)
                 self.assertEqual(HomeNavMixin.reset(task), arrived)
                 self.assertEqual(task._home_visible.called, clicked)
+                self.assertEqual(task.clicks, [('box', '阴阳寮')] if found else [])
 
     def test_home_recovery_failure_does_not_run_courtyard_actions(self):
         from unittest.mock import Mock
