@@ -52,8 +52,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
     # 找怪干等预算：连续 120 秒扫描无目标即放弃本阶段回主页重开（扫到目标即重置）。
     # 与整体推进预算分层——干等只可能越来越空，战斗慢则交给下面的宽网
     _FIND_TARGET_BUDGET = 120
-    # 章节推进总预算（含战斗与转场）：单圈正常 60-75s，600s 只兜病态循环
-    _CHAPTER_BUDGET = 600
+    # 章节推进总预算（含战斗与转场）：单圈正常 60-75s，300s 只兜病态循环
+    _CHAPTER_BUDGET = 300
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

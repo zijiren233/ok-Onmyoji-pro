@@ -278,7 +278,7 @@ class ExploreChestClaimTest(unittest.TestCase):
 @_requires_ok
 class ExploreSweepDirectionTest(unittest.TestCase):
     """找怪滑动每 5 次反转一次方向：单向扫到地图边缘会被 rubber band 卡死，
-    目标在另一侧时永无出手机会（2026-12-11 困28 空扫 255 次直到章节预算耗尽）。"""
+    目标在另一侧时永无出手机会（曾空扫 255 次直到章节预算耗尽）。"""
 
     def test_sweep_reverses_every_five_swipes(self):
         task = _fake(ExplorationTask)
