@@ -276,6 +276,29 @@ class ExploreChestClaimTest(unittest.TestCase):
 
 
 @_requires_ok
+class ExploreSweepDirectionTest(unittest.TestCase):
+    """找怪滑动每 5 次反转一次方向：单向扫到地图边缘会被 rubber band 卡死，
+    目标在另一侧时永无出手机会（2026-12-11 困28 空扫 255 次直到章节预算耗尽）。"""
+
+    def test_sweep_reverses_every_five_swipes(self):
+        task = _fake(ExplorationTask)
+        task._swipe = mock.Mock()
+        for _ in range(12):
+            task._sweep_swipe()
+        dirs = [(c.args[0], c.args[2]) for c in task._swipe.call_args_list]
+        self.assertEqual(dirs[:5], [(0.82, 0.28)] * 5)    # 起始右→左
+        self.assertEqual(dirs[5:10], [(0.28, 0.82)] * 5)  # 反转左→右
+        self.assertEqual(dirs[10:], [(0.82, 0.28)] * 2)   # 再反转
+
+    def test_sweep_counter_resets_per_chapter(self):
+        task = _fake(ExplorationTask)
+        task._sweep_swipes = 7
+        task.wait_until = mock.Mock(return_value='done')
+        task._fight_chapter()
+        self.assertEqual(task._sweep_swipes, 0)
+
+
+@_requires_ok
 class LodgeEntryFallbackTest(unittest.TestCase):
     """底栏「阴阳寮」换肤（336 实帧：模板 @0.7 失配、文案不变）：
     enter_lodge 同帧 mask 模板+文案双识别，命中即点并返回 True，双落空返回 False。"""

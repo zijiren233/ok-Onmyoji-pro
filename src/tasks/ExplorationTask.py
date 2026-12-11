@@ -45,6 +45,10 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
     HARD_TAB_RED_RATIO = 0.08
     # 连续「点怪后按钮仍在（战斗未开始）」计数：达阈值触发留证/推送并放弃本阶段，成功进战即清零
     _entry_fail_streak = 0
+    # 找怪滑动计数：同一方向最多连滑 5 次即反转（单向扫到地图边缘会被 rubber band
+    # 卡死，Boss 在另一侧时永无出手机会——2026-12-11 困28 空扫 255 次直到章节预算
+    # 耗尽事故）。起始右→左，每 5 次反转一次
+    _sweep_swipes = 0
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -384,9 +388,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             self.trigger_count += 1
             self.sleep(after_win_sleep)
         else:
-            self._swipe(0.82, 0.45, 0.28, 0.45, 0.5)  # 大距离滑动找怪
-            self.sleep(random.uniform(0.2, 0.4))  # 等待滑动动画落定
-            self.log_info("移动")
+            self._sweep_swipe()
 
     def _empty_scan_fallback(self):
         """空扫描兜底阶梯：
@@ -414,10 +416,18 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             self.wait_until(lambda: self._explore_scan() is not None, time_out=1.2, settle_time=0,
                             raise_if_not_found=False)
             return None
-        self._swipe(0.82, 0.45, 0.28, 0.45, 0.5)  # 大距离滑动找怪
+        self._sweep_swipe()
+        return None
+
+    def _sweep_swipe(self):
+        """大距离滑动找怪：起始右→左，每 5 次反转一次方向。"""
+        if (self._sweep_swipes // 5) % 2:
+            self._swipe(0.28, 0.45, 0.82, 0.45, 0.5)  # 反向：左→右
+        else:
+            self._swipe(0.82, 0.45, 0.28, 0.45, 0.5)  # 起始：右→左
+        self._sweep_swipes += 1
         self.sleep(random.uniform(0.2, 0.4))  # 等待滑动动画落定
         self.log_info("移动")
-        return None
 
     def _explore_block_reason(self, time_out=1):
         """通过单次合并区域 OCR 识别无法进战的原因。
@@ -462,6 +472,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         """按章寻找目标，每次开战前复查场数、时限和体力。"""
         initial_fights = 2 if leader else 3
         self._empty_scans = 0
+        self._sweep_swipes = 0
 
         def advance():
             nonlocal initial_fights
