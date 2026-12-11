@@ -861,18 +861,31 @@ class AbyssShadowsTask(BaseBattleTask):
             return None if state == 'no_reward' and after_confirm else state
 
         state = self.wait_until(reply, time_out=seconds, settle_time=0, raise_if_not_found=False)
-        if state is None and not self._monster_page_open():
+        if state is None:
+            # 详情页开着不代表点击失败（前往快时详情页常驻、转场慢时页面也迟迟不关），
+            # 统一延长观察窗等转场，而不是按「点击未生效」快速收尾
             state = self.wait_until(reply, time_out=12, settle_time=0, raise_if_not_found=False)
         return state
 
     def _start_challenge(self, button, card_type, require_reward):
-        """点挑战后短暂观察提示。遇到限频时等待一次，再核对怪物页与活动时间。"""
+        """点挑战后用统一补点机制确认响应（click_entry_confirm：首点无响应自动
+        补点一次），再给足转场宽限窗读状态。零奖励/限频/结束等状态沿用原分叉。"""
+        def click_button():
+            # 补点时重新定位入口：走图/转场后按钮可能位移或变换文字
+            hits = self.ocr(match=_CHALLENGE_BTN_RE, box=self.box_of_screen(*self.GO_BOX))
+            self.click_box(hits[0] if hits else button, after_sleep=0.2)
+
         for attempt in range(2):
             self._check_finish()
             if self._finish:
                 return 'finish'
-            self.click_box(button, after_sleep=0.2)
-            reply = self._wait_challenge_reply(3)
+            confirmed = self.click_entry_confirm(
+                click_button, lambda: self._challenge_reply() is not None,
+                window=3.0, attempts=2, signal='appear', pre_check=False)
+            reply = self._challenge_reply() if confirmed else None
+            if reply is None:
+                # 补点后仍无标准锚点：战斗页锚点可能渲染慢，给 12 秒宽限窗再收尾
+                reply = self._wait_challenge_reply(12)
             if reply == 'no_reward':
                 result = self._answer_no_reward(card_type, require_reward)
                 if result != 'confirmed':

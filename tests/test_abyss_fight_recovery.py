@@ -3,6 +3,8 @@
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE, requires_ok
@@ -105,6 +107,57 @@ class FightRecoveryTest(unittest.TestCase):
                 self.assertEqual(restored._ledger.monsters[self.key]['dmg'], [])
                 self.assertEqual(restored._ledger.used('elite'), 0)
 
+    def test_challenge_confirms_on_first_click_reply(self):
+        """狭间挑战接入统一补点机制：点击后应答（battle/prepare 等任一状态）出现
+        即确认进战斗。"""
+        with tempfile.TemporaryDirectory() as folder:
+            task = self.task(folder)
+            del task._start_challenge
+            task._check_finish = lambda: None
+            task._challenge_reply = Mock(side_effect=[None, 'battle', 'battle'])
+            ticks = iter(range(100, 200))
+            clicks = []
+            task.click_box = lambda b, **kw: clicks.append(b.name)
+            with mock.patch('src.tasks.mixins.navigation.time.time',
+                            side_effect=lambda: next(ticks)):
+                entry = task._start_challenge(SimpleNamespace(name='挑战'), 'elite', False)
+            self.assertEqual(entry, 'battle')
+            self.assertEqual(clicks, ['挑战'])
+
+    def test_challenge_reclicks_once_when_first_click_silent(self):
+        """首点无响应（转场锚点未出现）：补点一次后确认，不再直接收尾退出。"""
+        with tempfile.TemporaryDirectory() as folder:
+            task = self.task(folder)
+            del task._start_challenge
+            task._check_finish = lambda: None
+            task._challenge_reply = Mock(side_effect=[None, None, 'battle', 'battle'])
+            ticks = iter(range(100, 300))
+            clicks = []
+            task.click_box = lambda b, **kw: clicks.append(b.name)
+            with mock.patch('src.tasks.mixins.navigation.time.time',
+                            side_effect=lambda: next(ticks)):
+                entry = task._start_challenge(SimpleNamespace(name='挑战'), 'elite', False)
+            self.assertEqual(entry, 'battle')
+            self.assertEqual(clicks, ['挑战', '挑战'])
+
+    def test_silent_challenge_gives_up_after_grace_window(self):
+        """补点后观察窗与 12 秒宽限窗全静默：按进场未响应收尾。"""
+        with tempfile.TemporaryDirectory() as folder:
+            task = self.task(folder)
+            del task._start_challenge
+            task._check_finish = lambda: None
+            task._ending = lambda: False
+            task._wait_challenge_reply = lambda *a, **kw: None
+            task._challenge_reply = Mock(return_value=None)
+            ticks = iter(range(100, 500))
+            clicks = []
+            task.click_box = lambda b, **kw: clicks.append(b.name)
+            with mock.patch('src.tasks.mixins.navigation.time.time',
+                            side_effect=lambda: next(ticks)):
+                entry = task._start_challenge(SimpleNamespace(name='挑战'), 'elite', False)
+            self.assertEqual(entry, 'failed')
+            self.assertEqual(clicks, ['挑战', '挑战'])
+
     def test_unknown_transition_can_only_recover_during_the_original_fight(self):
         for delay, event_end, expected in ((10, None, [129]), (1_800, None, []),
                                            (80, 60, []), (-1, None, [])):
@@ -116,7 +169,10 @@ class FightRecoveryTest(unittest.TestCase):
                 task._deadline = start + event_end if event_end is not None else None
                 task._check_finish = lambda: None
                 task._ending = lambda: False
-                with patch('src.tasks.AbyssShadowsTask.time.time', return_value=start):
+                # 时钟必须前进：click_entry_confirm 的观察窗按 time.time 判截止，
+                # 常量时钟会让补点轮询死循环
+                with patch('src.tasks.AbyssShadowsTask.time.time',
+                           side_effect=iter(range(start, start + 600))):
                     self.assertFalse(task._fight_once('神龙暗域', task.CARDS[0], require_reward=True))
                 restored = self.task(folder)
                 self.assertIn('pending', restored._ledger.data)
