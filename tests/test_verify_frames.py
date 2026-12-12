@@ -35,7 +35,7 @@ class VerifyPageFrameTest(VisionFrameTest):
             'VerifyPageGoryou': ('06', '124', '125'),
             'VerifyPageHero': ('10', '62'),
             'VerifyPageSoulZones': ('29', '29b', '29c', '157', '补4', '补5'),
-            'VerifyPageSougenbi': ('补4',),
+            'VerifyPageSougenbi': ('补4', '341'),
             'VerifyPageAreaBoss': ('01', '121', '122', '123', '补1', '补2', '补3'),
             'VerifyPageDelegation': ('138',),
             'VerifyPageKekkai': ('140',),

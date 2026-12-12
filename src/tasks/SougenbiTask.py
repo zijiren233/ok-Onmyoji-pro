@@ -66,9 +66,11 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
         "嗔之阵": (0.594, 0.02, 0.675, 0.09),
         "痴之阵": (0.741, 0.02, 0.80, 0.09),
     }
-    # 之卷不足时点「挑战」的屏幕中央提示（与「才可以再次进入」同槽位；措辞 NEEDS LIVE）
+    # 之卷不足时点「挑战」的屏幕提示，原文
+    # 「需要痴念之卷才能进行挑战，痴念之卷可以在御魂副本的挑战中获得」。
+    # 与「才可以再次进入」同槽位（文字行 y 0.31-0.36），只是整行更宽（x 0.17-0.85）
     NO_TICKET_TOAST_RE = re.compile('之卷才能进行挑战')
-    NO_TICKET_TOAST_BOX = (0.14, 0.27, 0.88, 0.40)
+    NO_TICKET_TOAST_BOX = (0.16, 0.29, 0.86, 0.37)
     # 「挑战」钮：无「组队」钮时左移，八岐大蛇的框（x0 0.87）只罩到「战」字右缘读不出
     SOLO_CHALLENGE_BOX = (0.78, 0.78, 0.96, 0.92)
     SOLO_LOCK_BOX = (0.53, 0.90, 0.59, 0.97)
@@ -80,7 +82,8 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
                             "按挑战次数与时限连战，之卷用完自动结束")
         self.default_config[self.ZONE_KEY] = "痴之阵"
         self.config_description.update({
-            self.ZONE_KEY: "选择挑战的业原火之阵：贪之阵/嗔之阵/痴之阵，消耗对应的贪之卷/嗔之卷/痴之卷",
+            self.ZONE_KEY: "选择挑战的业原火之阵：贪之阵/嗔之阵/痴之阵，"
+                           "每次挑战消耗 1 张对应的之卷（贪念之卷/嗔念之卷/痴念之卷）",
             "Preset Enable": "预设换队：进入业原火页后在底部「队伍预设」面板按队伍名选队出战"
                              "（同时替换御魂和队伍），换队失败即结束任务；"
                              "未开启或队伍名留空时按当前锁定阵容挑战",
@@ -100,6 +103,11 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
     @property
     def _layer(self):
         return self.config[self.ZONE_KEY]
+
+    @property
+    def _ticket(self):
+        """对应之卷的正式名：提示原文写作「痴念之卷」（实帧），贪/嗔按同一构词。"""
+        return f"{self._layer[0]}念之卷"
 
     # ---------- 进入页面 ----------
 
@@ -159,7 +167,7 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
     def _solo_entry_veto(self):
         if hits := self.ocr(match=self.NO_TICKET_TOAST_RE,
                             box=self.box_of_screen(*self.NO_TICKET_TOAST_BOX)):
-            return f"{self._layer[0]}之卷不足（{hits[0].name}）"
+            return f"{self._ticket}不足（{hits[0].name}）"
         return None
 
     # ---------- 单场 ----------
@@ -174,7 +182,7 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
             if not self.dungeon_page():
                 return False
         if self._sougenbi_tickets() == 0:
-            self.log_info(f"{self._layer[0]}之卷已用完，结束挑战")
+            self.log_info(f"{self._ticket}已用完，结束挑战")
             return 'done'
         self.ensure_lineup_locked(self.SOLO_LOCK_BOX, scope='solo')
         return super()._alone_round()

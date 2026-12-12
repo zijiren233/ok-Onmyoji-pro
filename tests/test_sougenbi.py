@@ -1,9 +1,10 @@
 """业原火（御魂页单人副本）：进页、选阵、入场券与收尾口径。
 
-实帧回放（素材 补4：痴之阵选中，顶栏贪/嗔/痴之卷 1/1/0）：
+实帧回放（素材 补4：痴之阵选中，顶栏贪/嗔/痴之卷 1/1/0；341：同页点「挑战」后的之卷不足提示）：
 - 右侧标题区分业原火与同页的八岐大蛇/日轮之陨；左列竖排页签可 OCR 定位；
 - 「挑战」钮位置与八岐大蛇不同，八岐大蛇的框读不出；
-- 之阵选中态（行内红底）与顶栏之卷余量按所选之阵读取。
+- 之阵选中态（行内红底）与顶栏之卷余量按所选之阵读取，压着提示行也照读；
+- 之卷不足提示按游戏原文识别，同框在无提示的页面上读不出别的提示。
 
 桩单测：之卷用完按完成收尾（余量预检与提示否决两路，不计入场次）、读不到余量不拦截、
 结算后离开页面时重新进入、纯单人的配置面与任务入口。
@@ -20,7 +21,7 @@ if OK_AVAILABLE:
     from src.tasks.mixins.soul_page_solo import SoulPageSoloMixin
 
 
-@requires_local_frames('补4', '157', '补5', '49')
+@requires_local_frames('补4', '157', '补5', '49', '29b', '29c', '341')
 class SougenbiFrameTest(VisionFrameTest):
     def _task(self, layer='痴之阵'):
         task = self.task(SougenbiTask)
@@ -49,10 +50,39 @@ class SougenbiFrameTest(VisionFrameTest):
         return frame
 
     def test_ticket_count_follows_the_selected_layer(self):
-        for layer, left in (('痴之阵', 0), ('贪之阵', 1), ('嗔之阵', 1)):
-            with self.subTest(layer=layer):
-                self.set_frame('补4')
-                self.assertEqual(self._task(layer)._sougenbi_tickets(), left)
+        for number in ('补4', '341'):       # 341 压着提示行，顶栏读数不受影响
+            for layer, left in (('痴之阵', 0), ('贪之阵', 1), ('嗔之阵', 1)):
+                with self.subTest(frame=number, layer=layer):
+                    self.set_frame(number)
+                    self.assertEqual(self._task(layer)._sougenbi_tickets(), left)
+
+    def test_no_ticket_prompt_is_read_as_written(self):
+        task = self._task()
+        self.set_frame('341')
+        height = self.executor.frame.shape[0]
+        hit = task.ocr(match=task.NO_TICKET_TOAST_RE, box=task.box_of_screen(*task.NO_TICKET_TOAST_BOX))[0]
+        self.assertTrue(hit.name.startswith('需要痴念之卷才能进行挑战'))
+        # 槽位：文字行居中 y≈0.33，与「才可以再次进入」同槽位
+        self.assertAlmostEqual((hit.y + hit.height / 2) / height, 0.332, delta=0.005)
+        reason = task._solo_entry_veto()
+        self.assertIn('痴念之卷不足', reason)
+        self.assertEqual(task._solo_wait_target(entering=True), ('aborted', reason))
+        self.assertIsNone(task._solo_wait_target(entering=False))     # 结算段不查提示
+        for number in ('补4', '157', '补5', '29b', '29c'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertIsNone(task._solo_entry_veto())
+
+    def test_selection_page_is_not_mistaken_for_a_battle(self):
+        # 抹掉提示行后只剩选层页（页内也有「自动」钮）：提示漏读时也不该当成已开战
+        page = self._load('341')
+        page[322:396, :] = 0
+        task = self._task()
+        for number, image in (('补4', self._load('补4')), ('341', page)):
+            with self.subTest(frame=number):
+                self._use_image(image)
+                self.assertIsNone(task._solo_entry_veto())
+                self.assertIsNone(task._solo_wait_target(entering=True))
 
     def test_only_the_highlighted_layer_reads_as_selected(self):
         self.set_frame('补4')
@@ -187,7 +217,7 @@ class SougenbiSoloTest(unittest.TestCase):
         task._sougenbi_tickets = lambda: None          # 余量读不到：靠点挑战后的提示兜底
         task._solo_result = lambda: None
         task.add_text(0.855, 0.86, '挑战')
-        task.add_text(0.5, 0.33, '需要痴之卷才能进行挑战')
+        task.add_text(0.5, 0.33, '需要痴念之卷才能进行挑战')
         self.assertTrue(task.Alone_battle())
         task._wait_battle_result.assert_not_called()
         self.assertEqual((task.count, task.trigger_count - task.fought), (1, 0))
@@ -196,7 +226,7 @@ class SougenbiSoloTest(unittest.TestCase):
 
     def test_settlement_wait_does_not_poll_the_no_ticket_prompt(self):
         task = self._task()
-        task.add_text(0.5, 0.33, '需要痴之卷才能进行挑战')
+        task.add_text(0.5, 0.33, '需要痴念之卷才能进行挑战')
         task._solo_entry_veto = Mock(side_effect=AssertionError('结算段不应逐拍查提示'))
         task._solo_result = lambda: 'settled'
         self.assertEqual(task._solo_wait_target(entering=False), 'settled')
