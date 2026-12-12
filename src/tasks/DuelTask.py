@@ -16,7 +16,7 @@ class DuelTask(BaseBattleTask):
     # ── 任务说明与流程图：GUI「流程」页签渲染 ──
     README = """## 任务说明
 挂机打斗技：目标段位选「一段」时按挑战次数收尾，其它段位一直打到该段位即停。
-每场自动点「自动上阵」与「自动战斗」（高段位轮换选式神模式），绿标按配置集火。
+每场自动点「自动上阵」，开场是手动时切到「自动战斗」（高段位轮换选式神模式），绿标按配置集火。
 ## 要点
 - 斗技没有页面「队伍预设」面板，准备界面的预设也不换御魂：开启预设御魂时，
   任务开始先在式神录按队伍名套好御魂再进町中。
@@ -39,7 +39,7 @@ class DuelTask(BaseBattleTask):
             ]),
         ]),
         ("loop", "战斗循环（挑战时限统一生效）", [
-            ("step", "点「战」开战（弹被动阴阳术点忽略）→ 确定鼓 → 点「自动上阵」「自动战斗」", "检测不到只告警不中断"),
+            ("step", "点「战」开战（弹被动阴阳术点忽略）→ 确定鼓 → 自动上阵 → 手动时切自动", "检测不到只告警不中断"),
             ("step", "绿标集火（按绿标配置）"),
             ("step", "等结算（斗技专用：胜利/失败横幅+点击屏幕继续）", "战败继续下一场；超时/异常 → Back_Home → return False"),
             ("step", "_grind_rest 短休（时间制）"),
@@ -157,21 +157,18 @@ class DuelTask(BaseBattleTask):
     def _wait_confirm_then_battle(self):
         """点「战」后到开战的过渡等待（33b 匹配 → 118 进攻阵容确认 → 战斗内）：
         轮询中出现「确定」鼓（ (0.919,0.835) conf 1.0；大厅战/练鼓与匹配页均无「确定」，
-        33/33b 负样本实测）即点击确认开战；左下「自动战斗」徽标出现（已开战）即点击并返回 True。
-        超时（120s）返回 False，由调用方按原语义告警继续。"""
-        def confirm_or_auto():
+        33/33b 负样本实测）即点击确认开战；战斗界面可见（左下模式钮，343 实帧）即返回 True，
+        切自动交给随后的 change_auto。超时（120s）返回 False，由调用方告警继续。"""
+        def confirm_or_enter():
             # 单帧探测：内层 wait(1s)×2 会把外层 0.3s 节流击穿到 ~87% 满速占空比
             if hit := self.ocr(match=re.compile('^确定$'),
                                box=self.box_of_screen(0.87, 0.78, 0.99, 0.98)):
                 self.click_box(hit[0], after_sleep=0.8)
                 self.log_info("已点确定鼓确认进攻阵容")
                 return False
-            if auto := self.find_one('Duel_Auto_Battle', threshold=0.8,
-                                     box=self.box_of_screen(0.0, 0.74, 0.13, 0.99)):
-                self.click(auto, after_sleep=0.8)
-                return True
-            return False
-        return bool(self.wait_until(confirm_or_auto, time_out=120, settle_time=0,
+            return self.battle_entry_state()
+
+        return bool(self.wait_until(confirm_or_enter, time_out=120, settle_time=0,
                                     raise_if_not_found=False,
                                     post_action=lambda: self.sleep(0.3)))
 
@@ -303,9 +300,9 @@ class DuelTask(BaseBattleTask):
             self.sleep(1)
             self._start_match_drum()
             if not self._wait_confirm_then_battle():
-                self.log_warning("没有检测到自动战斗")
-            elif target_slot := self.GreenNum:
-                self.click_rect_random(self.green_rects[target_slot])
+                self.log_warning("没有进入斗技战斗")
+            # 斗技开场可能是手动：每场都确认，手动则点「手动」切自动，绿标在确认自动后点一次
+            self.change_auto()
             res = self._duel_find_finish(self.BattleTime)
             if res == 2:
                 # 正常战败：记录后继续下一场

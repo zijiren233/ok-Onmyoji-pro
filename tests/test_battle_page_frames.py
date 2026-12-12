@@ -1,6 +1,6 @@
 from unittest.mock import Mock
 
-from tests._vision_frames import VisionFrameTest
+from tests._vision_frames import VisionFrameTest, requires_local_frames
 
 
 class BattlePageFrameTest(VisionFrameTest):
@@ -340,14 +340,42 @@ class BattlePageFrameTest(VisionFrameTest):
                 self.replay_wait_ocr(task)
                 task._time_up = Mock(return_value=False)
                 task._dismiss_passive_popup = task.wait_click_feature = Mock(return_value=True)
-                task._wait_confirm_then_battle = Mock(return_value=False)
+                task._wait_confirm_then_battle = Mock(return_value=True)
+                task.change_auto = Mock(return_value=True)
                 task._duel_find_finish = Mock(return_value=1)
                 task.click_rect_random = Mock()
                 task.sleep = task.Back_Home = task._grind_rest = Mock()
                 self.assertEqual(task.battle(), bool(expected_matches))
                 taps = [c.args[0] for c in task.click_rect_random.call_args_list]
                 self.assertEqual(taps.count((0.92, 0.81, 0.95, 0.88)), expected_matches)
+                # 每场开战后都确认一次自动（开场可能沿用上一场的手动）；绿标由它在确认自动后点
+                self.assertEqual(task.change_auto.call_count, expected_matches)
                 self.assertNotIn(task.green_rects[1], taps)
+
+    @requires_local_frames('343', '321', '118')
+    def test_duel_manual_opening_switches_to_auto(self):
+        """斗技开场 343 实帧左下读「手动」：连续三张新帧一致才点「手动」，读回「自动」才算切换成功；
+        开战瞬间一闪而过的「手动」不够三帧，不点。进攻阵容确认页 118 读不到战斗控件。"""
+        from src.tasks.DuelTask import DuelTask
+
+        for frames, expected in ((('343', '343', '343', '321'), ['手动']), (('343', '343', '321'), [])):
+            with self.subTest(frames=frames):
+                task = self.task(DuelTask)
+                clicks = []
+                self.set_frame('118')
+                self.assertFalse(task.battle_controls_visible())
+                task.click = lambda button, **_: clicks.append(button.name)
+
+                def replay(check, **_):
+                    for page in frames:
+                        self.set_frame(page)
+                        self.executor.frame = self.executor.frame.copy()
+                        if state := check():
+                            return state
+
+                task.wait_until = replay
+                self.assertTrue(task.change_auto())
+                self.assertEqual(clicks, expected)
 
     def test_login_button_and_announcement(self):
         from src.tasks.AutoLoginTask import AutoLoginTask
