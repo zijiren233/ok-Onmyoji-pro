@@ -155,8 +155,11 @@ class BattleSettlementMixin:
                     return found
                 return 'closed' if time.monotonic() >= close_after else None
 
+            # 观察窗拍距 0.4s：与 Find_finish 等结算页出现的节奏一致、贴近点击间隙。
+            # 每个新帧的全量扫描含 3 模板 + 2-3 次 OCR，更快只会对转场空帧反复烧
+            # OCR，下一层结算的拾取延迟最多多 0.2s（1.8s 窗里可忽略）
             page = self.wait_until(followup, time_out=self.CLOSE_HOLD_SECONDS + 2, settle_time=0,
-                                   post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
+                                   post_action=lambda: self.sleep(0.4))
             if page == 'closed':
                 return True
             if not page:
