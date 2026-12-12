@@ -2,11 +2,12 @@ import re
 
 from src.task_settings import order_settings, show_when
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
+from src.tasks.mixins.soul_page_solo import SoulPageSoloMixin
 from src.tasks.mixins.team_hub import TeamHubNavigator
 
 
-class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
-    """八岐大蛇的选层、组队和宝藏结算。"""
+class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
+    """八岐大蛇的选层与组队；进御魂页、单人挑战与宝藏结算走 SoulPageSoloMixin。"""
     SUMMARY_TITLE = "御魂小结"
     MATCH_ROOM_ENTER_TIMEOUT = 30
     MATCH_ROOM_AUTO_START_TIMEOUT = 336  # 房间约五分钟自动开战，另留加载时间
@@ -144,75 +145,10 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
         if self.wait_ocr(match=re.compile('发现宝藏'), time_out=1, box=self.box_of_screen(0.36, 0.18, 0.65, 0.33)):
             self.click_relative(0.1, 0.1, after_sleep=0.5)
 
-    def _alone_round(self):
-        """从选层页挑战，领取宝藏或关闭本场结算。"""
-        if not self.ocr_and_click(['挑战'], box=self.box_of_screen(0.87, 0.79, 0.98, 0.90)):
-            self.log_warning('选层页未找到「挑战」')
-            return False
-
-        def entered():
-            if self._stamina_recent():
-                return 'stamina'
-            return self._solo_result() or ('battle' if self.battle_controls_visible() else None)
-
-        result = self.prepare_battle(first_battle=self.count == 1, observe=entered)
-        if not result or result == 'battle':
-            result = self.wait_until(lambda: 'stamina' if self._stamina_recent() else self._solo_result(),
-                                     time_out=self.BattleTime + 15, settle_time=0,
-                                     raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
-        if result == 'stamina':
-            return False
-        if result == 'treasure':
-            self.click_relative(0.1, 0.1, after_sleep=0.5)
-            self.log_info("战斗结算：发现宝藏")
-            return True
-        if result == 'settled':
-            return self._wait_battle_result()
-        if result:
-            self.click_box(result, after_sleep=1)
-            return True
-        self.log_warning('等待御魂战斗结算超时')
-        self.snapshot('御魂单人-战斗结束未确认')
-        return False
-
-    def _alone_exit(self):
-        """单人模式结束：Home_Button → 回主页。"""
-        self.wait_click_feature("Home_Button", box=self.B("Home_Button"), threshold=0.8,
-                                raise_if_not_found=False, time_out=6, after_sleep=2)
-        self.in_home_and_back()
-        return True
-
-    # ---------- 副本导航与结算识别 ----------
+    # ---------- 副本导航 ----------
 
     def SoulZones_page(self):
-        # buff 主页化：进探索前此刻仍在主页（庭院），加成在此开启，探索路径不碰加成
-        self._open_buff_logged()
-        if not self.into_explore():
-            self.log_warning("未进入探索地图")
-            return False
-
-        def click_soul():
-            if self.wait_click_feature('Exploration_Soul', threshold=0.7,
-                                       box=self.B('bottom'),
-                                       raise_if_not_found=False, time_out=6, after_sleep=1):
-                self.log_info("探索 Soul")
-            elif self.ocr_and_click(['御魂', '御', '魂'], 1, box=self.box_of_screen(0.02, 0.86, 0.14, 0.99)):
-                # 兜底框覆盖底栏「御魂」文字（48 号截图实测 x≈0.055-0.105；旧框 0.18-0.26
-                # 罩在「觉醒材料」上，永远兜不住「御魂」）
-                self.log_info("已点击「御魂」入口")
-            else:
-                # 补点会重走闭包，此处只记日志不重复留证；失败留证统一在下方出口
-                self.log_warning('找不到探索底栏「御魂」入口')
-
-        # 29 号截图：御魂标题在左上 (0.11-0.17, 0-0.1)；以标题确认到达（点击被吞补点一次），
-        # 未确认页面前不盲点八岐大蛇坐标
-        if self.click_entry_confirm(
-                click_soul,
-                lambda: self.ocr(match=re.compile("御魂"), box=self.box_of_screen(0.11, 0, 0.17, 0.1)),
-                window=6):
-            self.info_set("步骤", "进入御魂页")
-        else:
-            self.log_warning("未确认御魂页标题，进入御魂失败", screenshot=True)
+        if not self._enter_soul_page():
             return False
         self.click_relative(0.2,0.5,after_sleep=1)  # 29：八岐大蛇塔卡 x≈0.03-0.29，(0.2,0.5) 在卡内
         self.log_info('点击八岐大蛇')
@@ -232,19 +168,6 @@ class SoulZonesTask(TeamHubNavigator, BaseTeamDungeonTask):
                 return True
         self.log_warning(f"找不到{zone}", screenshot=True)
         return False
-
-    def _solo_result(self):
-        """首场先找结算按钮，续场先找宝藏。通用胜负画面交给结算流程。"""
-        def finished():
-            return self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish'))
-
-        if self.count == 1 and (button := finished()):
-            return button
-        if self.ocr(match=re.compile('发现宝藏'), box=self.box_of_screen(0.36, 0.18, 0.65, 0.33)):
-            return 'treasure'
-        if self.count != 1 and (button := finished()):
-            return button
-        return 'settled' if self.battle_result_visible() else None
 
     # ---------- 队长大厅建队 / 自动匹配身份分流 ----------
 

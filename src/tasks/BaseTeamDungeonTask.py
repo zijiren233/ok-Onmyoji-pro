@@ -108,7 +108,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     def _run_impl(self):
         self.in_home_and_back()
 
-        status = self.config["UserStatus"]
+        # 未声明身份键的子类是纯单人副本（页面无组队入口，如业原火），按单人走
+        status = self.config.get("UserStatus", "单人")
         if status != "单人" and self.config.get(self.PRESET_ENABLE_KEY):
             # 队长/队员/自动匹配：组队房间内没有换队入口（房间换队是伪需求），预设=任务
             # 开始时在式神录按队伍名应用御魂（与斗技/妖气/秘闻同口径）；失败即收尾，
@@ -248,7 +249,10 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
     def _alone_round(self):
         """单人模式单场战斗：进场（钩子）→ 首场检测自动/后续绿标 → 结算 →
-        首场结算弹窗（钩子），失败返回 False。"""
+        首场结算弹窗（钩子），失败返回 False。
+
+        返回 'done' 表示本圈未开战、按完成收尾（如入场券用完）：循环不再开新场，
+        也不把这一圈计入已完成场次。"""
         if not self._enter_solo_battle():
             return False
         if not self._prepare_dungeon_round() or not self._wait_battle_result():
@@ -504,11 +508,14 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             if self._stamina_recent():
                 self._stamina_quit("单人副本")
                 break
-            if not self._alone_round():
+            played = self._alone_round()
+            if not played:
                 if self._stamina_recent():
                     self._stamina_quit("单人副本")
                     break
                 return False
+            if played == 'done':
+                break
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
             self.trigger_count += 1
