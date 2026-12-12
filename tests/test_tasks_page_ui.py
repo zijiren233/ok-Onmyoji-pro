@@ -1,0 +1,142 @@
+"""任务页搜索与收藏补丁的离屏回归（真实 TasksPage + 真实任务 + 打桩任务集）：
+
+- 搜索框：子串 / 全拼（kun28）/ 首字母（sj）；跨 tab 过滤；清空恢复
+- 收藏切换走轻量刷新：行对象复用（不重建控件树）、置顶重排、徽标同步
+- Config 与收藏文件重定向到临时目录，测试互不污染
+"""
+import os
+import sys
+import unittest
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
+
+from tests._support import requires_ok as _requires_ok
+
+
+@_requires_ok
+class TasksPageUiTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from tests.test_instances import _qapp
+
+        cls.app = _qapp()
+        cls.state_dir = TemporaryDirectory()
+        cls.enterClassContext(cls.state_dir)
+        from ok.util.config import Config
+        cls._config_folder = patch.object(Config, 'config_folder', cls.state_dir.name, create=True)
+        cls._config_folder.start()
+        from src.ui.favorite_patch import install_favorite_patch
+        from src.ui.search_patch import install_search_patch
+        install_favorite_patch()
+        install_search_patch()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._config_folder.stop()
+
+    def _tasks(self):
+        from src.tasks.CourtyardAffairTask import CourtyardAffairTask
+        from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
+        from src.tasks.SekijiTask import SekijiTask
+
+        return [task_type(SimpleNamespace(scene=None), None)
+                for task_type in (ExploreRaidLoopTask, SekijiTask, CourtyardAffairTask)]
+
+    def _page(self, tasks):
+        from ok.ui.qt.tasks.tasks_page import TasksPage
+
+        with patch.object(TasksPage, 'collect_tasks', return_value=(tasks, [])):
+            page = TasksPage(title='测试')
+        self.addCleanup(page.deleteLater)
+        self.addCleanup(page.close)
+        return page
+
+    def _row(self, page, task):
+        return page.rows[task]
+
+    def _visible_tasks(self, page, tasks):
+        return [t for t in tasks if not self._row(page, t).isHidden()]
+
+    def test_search_matches_substring_pinyin_and_initials(self):
+        tasks = self._tasks()
+        page = self._page(tasks)
+        from src.ui.search_patch import _pinyin_keys, _state
+
+        for query in ('kun28', 'shiju', 'sj', '庭院'):
+            with self.subTest(query=query):
+                _state['text'] = query
+                page._apply_filter()
+                hit = self._visible_tasks(page, tasks)
+                self.assertTrue(hit, f'{query} 应至少命中一个任务')
+                for name in (t.name for t in hit):
+                    _full, initial = _pinyin_keys(name)
+                    self.assertTrue(
+                        query in name.lower().replace(' ', '') or query in _full or query in initial,
+                        f'{query} 应命中 {name}')
+        _state['text'] = ''
+        page._apply_filter()
+        self.assertEqual(self._visible_tasks(page, tasks), tasks)   # 清空恢复全部
+
+    def test_search_covers_group_pinyin(self):
+        tasks = self._tasks()
+        self._page(tasks)
+        from src.ui.search_patch import _pinyin_keys, _state, search_match
+
+        group = tasks[0].group_name
+        _state['text'] = 'zzz无可匹配'
+        full, _initial = _pinyin_keys(group)
+        self.assertTrue(search_match(tasks[0], full[:3]))
+        _state['text'] = ''
+
+    def test_favorite_toggle_uses_lightweight_refresh_and_reuses_rows(self):
+        from src.ui.favorites_store import FAVORITE_KEY, load_favorites, toggle_favorite
+
+        tasks = self._tasks()
+        task = tasks[0]
+        toggle_favorite(task)                    # 预置一颗收藏：建页时收藏 tab 已存在
+        page = self._page(tasks)
+        self.assertIn(FAVORITE_KEY, page.filter_tabs.keys())
+        before_rows = {t: self._row(page, t) for t in tasks}
+
+        with patch.object(type(page), 'refresh_tasks') as rebuild:
+            toggle_favorite(task)                # 取消收藏
+            page.refresh_favorite_state()
+            toggle_favorite(task)                # 重新收藏
+            page.refresh_favorite_state()
+            rebuild.assert_not_called()          # 轻量路径：全程不重建行
+        self.assertIs(self._row(page, task), before_rows[task])   # 行对象复用
+        self.assertTrue(task.name in load_favorites())
+        order = [row.task for section in (page.onetime_section, page.trigger_section)
+                 for row in section.rows if not row.isHidden()]
+        self.assertEqual(order[0], task)         # 收藏置顶
+
+        toggle_favorite(task)                    # 清空收藏：收藏 tab 隐藏
+        page.refresh_favorite_state()
+        item = page.filter_tabs.item(FAVORITE_KEY)
+        self.assertTrue(item is None or not item.isVisible())
+
+    def test_row_reuse_across_refresh(self):
+        """task_list_updated 触发的全量刷新复用行对象（不再 deleteLater 全部行），
+        任务集变化时只增删差异行。"""
+        from src.tasks.UtilizeTask import UtilizeTask
+
+        tasks = self._tasks()
+        page = self._page(tasks)
+        removed = UtilizeTask(SimpleNamespace(scene=None), None)   # 任务集之外的第 4 个任务
+        before = {t: page.rows[t] for t in tasks}
+        with patch.object(type(page), 'collect_tasks', return_value=(tasks, [])):
+            page.refresh_tasks()
+        for t in tasks:
+            self.assertIs(page.rows[t], before[t])   # 同任务集刷新：行对象复用
+        with patch.object(type(page), 'collect_tasks', return_value=([removed], [])):
+            page.refresh_tasks()
+        self.assertIn(removed, page.rows)
+        self.assertNotIn(tasks[0], page.rows)        # 换任务集：只增删差异行
+
+
+if __name__ == '__main__':
+    unittest.main()

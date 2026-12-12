@@ -71,12 +71,13 @@ def install_favorite_patch():
     def _toggle_favorite(self):
         toggle_favorite(self.task)
         self._sync_favorite_icon()
-        # 刷新左侧列表排序（向上找宿主 TasksPage）
+        # 轻量刷新左侧列表（向上找宿主 TasksPage）：refresh_tasks 会全量重建
+        # ~120 行 Qt 控件树，是点击收藏卡顿数秒的根因
         parent = self.parent()
         while parent is not None and not isinstance(parent, TasksPage):
             parent = parent.parent()
         if parent is not None:
-            parent.refresh_tasks()
+            parent.refresh_favorite_state()
 
     def _sync_favorite_icon(self):
         star = self.favorite_button
@@ -119,9 +120,39 @@ def install_favorite_patch():
     TP.TaskRow.refresh = task_row_refresh_with_badge
 
     original_refresh_tasks = TasksPage.refresh_tasks
+    original_make_row = TasksPage._make_row
     original_matches_filter = TP.matches_filter
     original_build_filters = TasksPage._build_filters
     original_apply_filter = TasksPage._apply_filter
+
+    def make_row_with_reuse(self, task, is_trigger):
+        """复用上一轮的同任务行：task_list_updated 每次触发都全量重建 ~120 行
+        控件树（deleteLater+新建），是任务页各种卡顿的根因。复用行不走
+        picked 重连（已连接），refresh 同步状态与收藏徽标。"""
+        row = getattr(self, '_stale_rows', {}).get(task)
+        if row is not None and row.is_trigger == is_trigger:
+            row.refresh()
+            self.rows[task] = row
+            return row
+        return original_make_row(self, task, is_trigger)
+
+    def set_rows_keep_alive(self, rows):
+        """set_rows 的保活版：仍被新列表引用的行不 deleteLater，仅从布局摘除后
+        按新顺序放回（配合 make_row 复用）。"""
+        keep = set(map(id, rows))
+        for row in self.rows:
+            if id(row) not in keep:
+                self.rows_layout.removeWidget(row)
+                row.setParent(None)
+                row.deleteLater()
+        self.rows = list(rows)
+        for row in self.rows:
+            self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
+        self.shown = len(self.rows)
+        self.count_label.setText(str(len(self.rows)))
+
+    TasksPage._make_row = make_row_with_reuse
+    TP.TaskSection.set_rows = set_rows_keep_alive
 
     def apply_filter_with_reorder(self):
         """每次过滤应用后都重排一次：收藏永远在各分区最上面，
@@ -135,6 +166,7 @@ def install_favorite_patch():
         # 框架 refresh_tasks 在收藏重排「之前」就把默认选中指到原始任务表第一个
         # （=非收藏的第一个）；fresh 标记「本次是框架默认选中」，重排后改指显示顺序
         # 第一行（收藏置顶后的最顶部）。仅全新会话生效，绝不覆盖用户已点的选择。
+        self._stale_rows = dict(self.rows)   # 供 make_row 复用上一轮的行
         fresh = self.selected_task is None
         original_refresh_tasks(self)
         favorites = load_favorites()
@@ -224,3 +256,44 @@ def install_favorite_patch():
     TP.matches_filter = matches_filter_with_fav
     TasksPage._build_filters = build_filters_with_fav
     TasksPage._apply_filter = apply_filter_with_reorder
+
+    def refresh_favorite_state(self):
+        """收藏切换后的轻量刷新：只重排现有行、同步徽标与收藏角标，不重建行
+        （refresh_tasks 全量重建控件树是收藏点击卡顿的根因）。首次出现收藏
+        需要新建收藏 tab 时才走一次完整刷新。"""
+        favorites = load_favorites()
+        for section in (self.onetime_section, self.trigger_section):
+            _reorder_rows(section, favorites)
+            for row in section.rows:
+                badge = getattr(row, 'favorite_badge', None)
+                if badge is not None:
+                    badge.setVisible(_countable(row.task, favorites))
+        tasks = self.onetime_tasks + self.trigger_tasks
+        n_fav = len([t for t in tasks if _countable(t, favorites)])
+        if FAVORITE_KEY not in self.filter_tabs.keys():
+            if n_fav:
+                self.refresh_tasks()   # 首颗收藏：需新建收藏 tab，走完整刷新（低频）
+            return
+        self.filter_tabs.set_count(FAVORITE_KEY, n_fav)
+        item = self.filter_tabs.item(FAVORITE_KEY)
+        if item is not None:
+            item.setVisible(n_fav > 0)
+        if self.filter_tabs.current_key() == FAVORITE_KEY:
+            if n_fav == 0:
+                self.set_filter(KIND_ALL)   # 收藏清空且正停在收藏页 → 切回 All
+            else:
+                self._apply_filter()
+
+    TasksPage.refresh_favorite_state = refresh_favorite_state
+
+    def tick_visible_rows_only(self):
+        """每秒的行状态刷新只处理可见行（被过滤隐藏的行先跳过，恢复可见时
+        下一拍即同步）——页面上通常只有 1/3 的行可见，省掉大半逐行开销。"""
+        if not self.isVisible():
+            return
+        for row in self.rows.values():
+            if not row.isHidden():
+                row.refresh()
+        self.detail.refresh()
+
+    TasksPage._tick = tick_visible_rows_only

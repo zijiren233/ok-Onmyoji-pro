@@ -74,6 +74,7 @@ def install_ui_patches():
         ("src.ui.task_settings_patch", "install_task_settings_patch", "任务设置显隐"),
         ("src.ui.profile_patch", "install_profile_patch", "配置档案"),
         ("src.ui.favorite_patch", "install_favorite_patch", "任务收藏"),
+        ("src.ui.search_patch", "install_search_patch", "任务搜索"),
         ("src.ui.flow_patch", "install_flow_patch", "任务流程图"),
         ("src.ui.log_patch", "install_log_patches", "日志显示"),
         ("src.ui.diagnosis_patch", "install_diagnosis_patch", "诊断页复制路径"),
