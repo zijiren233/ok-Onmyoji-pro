@@ -336,7 +336,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         self.log_info("最后一次战斗结束")
         self.count += 1
         self.trigger_count += 1
-        self.sleep(random.uniform(1.2, 2.2))  # 等战斗结算窗口关闭
+        self.sleep(random.uniform(1.2, 1.4))  # 等战斗结算窗口关闭（结算关闭流程末轮已有 1.8s 观察窗）
         if self.config.get("手动领取小纸人宝箱"):
             self._claim_sweep_chests()
         else:
@@ -347,13 +347,14 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         """Boss 战后不点小纸人，直接退出章节（默认收尾路径）。
 
         退出时游戏自动领取未点的小纸人清扫奖励（无逐个领取动画，奖励不丢）。
-        先短等 1 秒看场景是否自动退出，未退出走 _exit_via_back_confirm 快速退出
-        （突破退四同款：短停点钮、确认弹窗同帧识别即点、全程暂挂协作邀请门禁），
-        以章节落地页（「探索」/「二十八」）可见为成功判据，未确认落地页留证，
-        交调用方的既有恢复路径。"""
+        先短等 0.5 秒看场景是否自动退出（无宝箱章节约 2 秒自动关，错过观察窗也
+        无妨——Back 照点，退出/落地由助手并轮询兜住），未退出走
+        _exit_via_back_confirm 快速退出（突破退四同款：短停点钮、确认弹窗同帧
+        识别即点、全程暂挂协作邀请门禁），以章节落地页（「探索」/「二十八」）
+        可见为成功判据，未确认落地页留证，交调用方的既有恢复路径。"""
         landing_box = self.box_of_screen(0.68, 0.62, 0.93, 0.94)
         if self.wait_ocr(match=_RE_EXPLORE_LANDING, box=landing_box,
-                         raise_if_not_found=False, time_out=1):
+                         raise_if_not_found=False, time_out=0.5):
             return
         self.log_info("场景未自动退出，点击退出章节（清扫奖励由游戏在退出时自动领取）")
 
