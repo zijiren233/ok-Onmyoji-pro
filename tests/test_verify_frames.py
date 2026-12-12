@@ -35,6 +35,7 @@ class VerifyPageFrameTest(VisionFrameTest):
             'VerifyPageGoryou': ('06', '124', '125'),
             'VerifyPageHero': ('10', '62'),
             'VerifyPageSoulZones': ('29', '29b', '29c', '157', '补4', '补5'),
+            'VerifyPageSougenbi': ('补4',),
             'VerifyPageAreaBoss': ('01', '121', '122', '123', '补1', '补2', '补3'),
             'VerifyPageDelegation': ('138',),
             'VerifyPageKekkai': ('140',),
@@ -53,6 +54,8 @@ class VerifyPageFrameTest(VisionFrameTest):
             negatives = ('49', '175', '141', '127', '34')
             if name == 'VerifyPageSecret':
                 negatives += ('34b', '34c', '34d', '216', '217')
+            if name == 'VerifyPageSougenbi':
+                negatives += ('29', '29b', '29c', '157', '补5')   # 同处御魂页的其他页签
             for number in samples[name] + negatives:
                 with self.subTest(target=name, frame=number):
                     self.set_frame(number)

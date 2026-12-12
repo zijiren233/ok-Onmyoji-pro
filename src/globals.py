@@ -21,6 +21,7 @@ from src.tasks.DailyTask import DailyTask
 from src.tasks.ExplorationTask import ExplorationTask
 from src.tasks.DelegationTask import DelegationTask
 from src.tasks.SoulZonesTask import SoulZonesTask
+from src.tasks.SougenbiTask import SougenbiTask
 from src.tasks.AreaBossTask import AreaBossTask
 from src.tasks.RealmRaidTask import RealmRaidTask
 from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
@@ -58,6 +59,7 @@ TASK_MAP = {
     "日常-寮内-阴界之门": GateTask,
     "日常-寮内-狭间暗域": AbyssShadowsTask,
     "战斗-八岐大蛇": SoulZonesTask,
+    "战斗-业原火": SougenbiTask,
     "战斗-困难二十八": ExplorationTask,
     "战斗-困28突破循环": ExploreRaidLoopTask,
     "战斗-御灵": GoryouRealmTask,

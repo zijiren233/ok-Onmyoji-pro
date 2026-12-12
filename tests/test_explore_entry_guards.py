@@ -23,6 +23,7 @@ if OK_AVAILABLE:
     from src.tasks.GoryouRealmTask import GoryouRealmTask
     from src.tasks.SecretTask import SecretTask
     from src.tasks.SoulZonesTask import SoulZonesTask
+    from src.tasks.SougenbiTask import SougenbiTask
     from src.tasks.TrueOrochiTask import TrueOrochiTask
     from src.tasks.HeroTask import HeroTask
     from src.tasks.DelegationTask import DelegationTask
@@ -58,7 +59,7 @@ def _fake(base, **attrs):
 
 @_requires_ok
 class ExploreEntryGuardTest(unittest.TestCase):
-    """into_explore() 失败后：九个任务页面导航立即 False，不再点底栏入口/展开手柄。"""
+    """into_explore() 失败后：十个任务页面导航立即 False，不再点底栏入口/展开手柄。"""
 
     def _assert_guarded(self, base, page, prepare=None):
         task = _fake(base)
@@ -80,6 +81,10 @@ class ExploreEntryGuardTest(unittest.TestCase):
 
     def test_soul_zones(self):
         self._assert_guarded(SoulZonesTask, 'SoulZones_page',
+                             prepare=lambda t: setattr(t, '_open_buff_logged', lambda: None))
+
+    def test_sougenbi(self):
+        self._assert_guarded(SougenbiTask, 'Sougenbi_page',
                              prepare=lambda t: setattr(t, '_open_buff_logged', lambda: None))
 
     def test_true_orochi(self):

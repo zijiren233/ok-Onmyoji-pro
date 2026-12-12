@@ -162,6 +162,7 @@ config = {
 
         # ── 战斗 ──
         ["src.tasks.SoulZonesTask", "SoulZonesTask"],
+        ["src.tasks.SougenbiTask", "SougenbiTask"],
         ["src.tasks.ExplorationTask", "ExplorationTask"],
         ["src.tasks.ExploreRaidLoopTask", "ExploreRaidLoopTask"],
         ["src.tasks.AwakeTask", "AwakeTask"],

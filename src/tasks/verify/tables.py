@@ -21,6 +21,7 @@ from src.tasks.MailTask import MailTask
 from src.tasks.OrchidsTask import OrchidsTask
 from src.tasks.SecretTask import SecretTask
 from src.tasks.SoulZonesTask import SoulZonesTask
+from src.tasks.SougenbiTask import SougenbiTask
 from src.tasks.UtilizeTask import UtilizeTask
 from src.tasks.WantedQuestsTask import WantedQuestsTask
 from src.tasks.verify.mixin import VerifyMixin
@@ -29,7 +30,7 @@ from src.tasks.verify.mixin import VerifyMixin
 OWNERS = {c.__name__: c for c in (
     AreaBossTask, AwakeTask, BaseOmjTask, DailyTask, DelegationTask, DuelTask, ExperienceYoukaiTask,
     GoldYoukaiTask, GoryouRealmTask, HeroTask, HuntTask, MailTask, OrchidsTask, SecretTask, SoulZonesTask,
-    UtilizeTask, WantedQuestsTask)}
+    SougenbiTask, UtilizeTask, WantedQuestsTask)}
 
 # 主页底栏一排入口特征：都不见了 = 已离开主页
 HOME_BOTTOM = ['Home_Shikigami_Chronicles', 'Home_Team', 'Home_Friend', 'Home_Store', 'YinYang_Lodge',
@@ -49,6 +50,8 @@ PAGE_ITEMS = [
      SecretTask._LAYER_STATUS_BOX, "进入秘闻竞速层表，确认楼层的通关状态或完成用时。"),
     ("VerifyPageSoulZones", "SoulZonesTask", "SoulZones_page", "御魂副本页", [], "御魂",
      TOP_LEFT_TITLE, "进入御魂副本并选层，核对左上角标题。"),
+    ("VerifyPageSougenbi", "SougenbiTask", "Sougenbi_page", "业原火页", [], "业原火",
+     SougenbiTask.TITLE_BOX, "进入御魂页并切到业原火、选中所选之阵，核对右侧标题。"),
     ("VerifyPageYoukai", "GoldYoukaiTask", "youkai_page", "妖气探索页", [], "妖气|探索",
      (0.05, 0, 0.25, 0.12), "主页→探索→妖气探索（金币/经验妖怪共用入口）：核对左上角页标题。"),
     ("VerifyPageAreaBoss", "AreaBossTask", "AreaBoss_page", "地域鬼王页", [], "地域最强",
@@ -96,6 +99,7 @@ ONCE_ITEMS = [
     ("VerifyOnceSecret", "SecretTask", "秘闻副本：跑一遍未通关章节",
      "按正式「周常-秘闻竞速」任务跑一遍：正式任务不看挑战次数，会逐个打未通关章节直到打完（最多 10 场），消耗体力较多。"),
     ("VerifyOnceSoulZones", "SoulZonesTask", "八岐大蛇打一场", "按正式「战斗-八岐大蛇」任务单人模式打 1 场。消耗体力。"),
+    ("VerifyOnceSougenbi", "SougenbiTask", "业原火打一场", "按正式「战斗-业原火」任务打 1 场。消耗所选之阵的之卷与体力。"),
     ("VerifyOnceGold", "GoldYoukaiTask", "金币妖怪打一场", "按正式「日常-战斗-金币妖怪」任务单人模式打 1 场。消耗体力/挑战券。"),
     ("VerifyOnceExp", "ExperienceYoukaiTask", "经验妖怪打一场", "按正式「日常-战斗-经验妖怪」任务单人模式打 1 场。消耗体力/挑战券。"),
     ("VerifyOnceDuel", "DuelTask", "斗技打一场", "按正式「周常-斗技」任务打 1 场（挑战次数为 1）。消耗斗技券。"),
@@ -207,6 +211,7 @@ def _build(spec, section, icon):
         page_fields = {
             AwakeTask: ("Awake", "Awake Zones"), GoryouRealmTask: ("GoryouRealm",),
             HeroTask: ("Hero",), SoulZonesTask: ("Soul Zones",),
+            SougenbiTask: (SougenbiTask.ZONE_KEY,),
         }
         settings = (*page_fields.get(owner, ()), "Buff Enable")
     else:

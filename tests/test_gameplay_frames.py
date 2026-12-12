@@ -33,7 +33,8 @@ class GameplayFrameTest(VisionFrameTest):
     def test_exploration_dock_and_dungeon_titles(self):
         for cls, entry, title, title_box, numbers in [
                 (AwakeTask, 'Exploration_Awake', '觉醒|之塔', (0.11, 0, 0.24, 0.1), ['25', '25c', '72']),
-                (SoulZonesTask, 'Exploration_Soul', '御魂', (0.11, 0, 0.17, 0.1), ['29', '29c', '157']),
+                # 御魂页标题是八岐大蛇/业原火共用的到达判据：业原火(补4)与日轮之陨(补5)页同框可读
+                (SoulZonesTask, 'Exploration_Soul', '御魂', (0.11, 0, 0.17, 0.1), ['29', '29c', '157', '补4', '补5']),
                 (GoryouRealmTask, 'Exploration_GoryouRealm', '御灵|之境', (0.11, 0, 0.24, 0.1), ['06', '061', '125'])]:
             task = self.task(cls)
             for number in ['48', '49', '175']:

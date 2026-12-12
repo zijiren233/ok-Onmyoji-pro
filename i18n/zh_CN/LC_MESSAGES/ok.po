@@ -276,6 +276,9 @@ msgstr "秘闻队伍分组名"
 msgid "Secret Team Name"
 msgstr "秘闻队伍名"
 
+msgid "Sougenbi Zone"
+msgstr "挑战之阵"
+
 msgid "Soul Zones"
 msgstr "挑战层"
 
