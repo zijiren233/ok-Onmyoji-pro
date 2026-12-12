@@ -25,7 +25,7 @@ if OK_AVAILABLE:
     from src.tasks.mixins import navigation
     from src.tasks.BaseBattleTask import BaseBattleTask
     from src.tasks.ExplorationTask import ExplorationTask
-    from tests.test_team_hub import FakePrimitives
+    from tests.test_team_hub import FakeFrame, FakePrimitives
 
 
 class _Box:
@@ -423,8 +423,8 @@ class ExploreEntryConfirmTest(unittest.TestCase):
 @_requires_ok
 class PostBossFinishTest(unittest.TestCase):
     """Boss 战后收尾分叉：默认不点小纸人，退出章节由游戏自动领取清扫奖励
-    （短等自动退出，未退出点 Back + 确认，以落地页可见为判据）；
-    开启「手动领取小纸人宝箱」才走逐个领取。"""
+    （短等自动退出，未退出走退四同款快速退出 _exit_via_back_confirm，以落地页
+    可见为判据）；开启「手动领取小纸人宝箱」才走逐个领取。"""
 
     def _task(self, claim=False):
         class FakeExplore(FakePrimitives, ExplorationTask):
@@ -432,6 +432,7 @@ class PostBossFinishTest(unittest.TestCase):
             _attack_total_text = 'x1'
 
         task = FakeExplore()
+        task.frame = FakeFrame()
         task.count = 1
         task.trigger_count = 0
         task.config = {"BattleTime": 300, "手动领取小纸人宝箱": claim}
@@ -448,16 +449,24 @@ class PostBossFinishTest(unittest.TestCase):
              mock.patch.object(navigation, 'time', clock):
             return task._explore_final_battle()
 
-    def test_default_exits_via_back_when_no_auto_exit(self):
-        """默认路径：场景未自动退出时点 Back，退出确认弹窗兜底点击，全程不碰小纸人。"""
+    def test_default_exits_via_back_and_confirms_landing(self):
+        """默认路径：场景未自动退出时点 Back，确认弹窗同帧识别点确定后见到落地页，
+        全程不碰小纸人。"""
         task = self._task()
         task.features = [(0.05, 0.06, 'Back')]
-        task.texts = [(0.6, 0.57, '确认')]
+        task.texts = [(0.5, 0.40, '确认退出副本吗？'), (0.56, 0.61, '确定')]
+
+        def on_click(kind, name):
+            if name == '确定':        # 点确认后退出动画完成，落地页出现
+                task.texts.append((0.8, 0.8, '探索'))
+
+        task.on_click = on_click
         self.assertTrue(self._run_final_battle(task))
         self.assertIn(('feature', 'Back'), task.clicks)
-        self.assertIn(('ocr', '确认'), task.clicks)
+        self.assertIn(('box', '确定'), task.clicks)
         chest = [c for c in task.clicks if c[1] == 'Exploration_Finish_Treasure']
         self.assertEqual(chest, [])
+        self.assertEqual(task.snapshots, [])
 
     def test_default_skips_exit_when_landing_visible(self):
         """场景已自动退出（落地页可见）：不点任何东西直接收尾。"""
@@ -468,8 +477,7 @@ class PostBossFinishTest(unittest.TestCase):
         self.assertNotIn(('feature', 'Back'), task.clicks)
 
     def test_exit_unconfirmed_leaves_evidence(self):
-        """Back 与落地页都不可得（截图/点击全失败）：告警留证但不影响返回值，
-        交调用方既有恢复路径。"""
+        """Back 与落地页都不可得：留证但不影响返回值，交调用方既有恢复路径。"""
         task = self._task()
         self.assertTrue(self._run_final_battle(task))
         self.assertEqual(task.snapshots, ['退出后未确认章节落地页'])

@@ -347,20 +347,22 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         """Boss 战后不点小纸人，直接退出章节（默认收尾路径）。
 
         退出时游戏自动领取未点的小纸人清扫奖励（无逐个领取动画，奖励不丢）。
-        先短等 1 秒看场景是否自动退出，未退出再点左上角 Back 退出，退出确认弹窗
-        兜底点击（退出本身不弹窗时该点击静默落空）；两段都以章节落地页（「探索」/
-        「二十八」）可见为成功判据，最终未确认落地页告警留证，交调用方的既有恢复路径。"""
+        先短等 1 秒看场景是否自动退出，未退出走 _exit_via_back_confirm 快速退出
+        （突破退四同款：短停点钮、确认弹窗同帧识别即点、全程暂挂协作邀请门禁），
+        以章节落地页（「探索」/「二十八」）可见为成功判据，未确认落地页留证，
+        交调用方的既有恢复路径。"""
         landing_box = self.box_of_screen(0.68, 0.62, 0.93, 0.94)
         if self.wait_ocr(match=_RE_EXPLORE_LANDING, box=landing_box,
                          raise_if_not_found=False, time_out=1):
             return
         self.log_info("场景未自动退出，点击退出章节（清扫奖励由游戏在退出时自动领取）")
-        if self.wait_click_feature('Back', threshold=0.7, box=self.B('Back'),
-                                   raise_if_not_found=False, time_out=4, after_sleep=1):
-            self.ocr_and_click(["确认", "确定"], time_out=1,
-                               box=self.box_of_screen(0.4, 0.5, 0.68, 0.66))
-        if not self.wait_ocr(match=_RE_EXPLORE_LANDING, box=landing_box,
-                             raise_if_not_found=False, time_out=6):
+
+        def landed():
+            return self.ocr(match=_RE_EXPLORE_LANDING, box=landing_box)
+
+        if not self._exit_via_back_confirm(landed=landed) and not self.wait_until(
+                landed, time_out=4, settle_time=0, raise_if_not_found=False,
+                post_action=lambda: self.sleep(0.4)):
             self.snapshot("退出后未确认章节落地页")
 
     def _explore_battle_once(self, after_win_sleep):
@@ -578,13 +580,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             if result != 'done':
                 return False
 
-            if self.wait_click_feature('Back', threshold=0.7,
-                                                box=self.B('Back'),
-                                                raise_if_not_found=False, time_out=4, after_sleep=1):
-                self.log_info("找到Back")
-                self.ocr_and_click("确认", 1, box=self.box_of_screen(0.53, 0.5, 0.68, 0.62))
-            else:
-                self.log_warning("找不到Back")
+            if not self._exit_via_back_confirm(time_out=2):
+                self.log_warning("找不到Back或未检出退出确认弹窗")
 
             if self.AttackNumber <= 0 or self.count <= self.AttackNumber:
                 if self.ocr_and_click(["邀请","继续"],box=self.box_of_screen(0.34, 0.39, 0.67, 0.66)):
@@ -661,16 +658,8 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                     break
                 if battle_failed:
                     return False
-                if self.wait_click_feature('Back', threshold=0.7,
-                                           box=self.B('Back'),
-                                           raise_if_not_found=False, time_out=4, after_sleep=1):
-                    self.log_info("找到Back")
-                    self.wait_click_ocr(match=re.compile("确认"),
-                                        time_out=3,
-                                        box=self.box_of_screen(0.53, 0.5, 0.68, 0.62),
-                                        raise_if_not_found=False,)
-                else:
-                    self.log_warning("找不到Back")
+                if not self._exit_via_back_confirm(time_out=2):
+                    self.log_warning("找不到Back或未检出退出确认弹窗")
             else:
                 self.log_warning("等待邀请超时")
                 return False

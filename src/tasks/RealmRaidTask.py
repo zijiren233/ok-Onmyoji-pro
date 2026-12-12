@@ -484,14 +484,14 @@ class RealmRaidTask(BaseBattleTask):
                 return self.Find_finish(self.BattleTime) == 2
             if entry != 'battle':
                 return False
-            if not self.wait_click_feature('Battle_Back', threshold=0.7, box=self.box_of_screen(0, 0, 0.1, 0.1),
-                                           raise_if_not_found=False, time_out=8, after_sleep=0.1):
+            # 退战走共享快速退出（点钮短停 + 确认弹窗同帧识别即点 + 门禁暂挂）；
+            # 战斗页锚点加载需完整等待窗，back_time_out 放宽到 8；确认弹窗沿用
+            # 战斗版识别器（正文限战斗/挑战问法）
+            if not self._exit_via_back_confirm(back='Battle_Back',
+                                               back_box=self.box_of_screen(0, 0, 0.1, 0.1),
+                                               back_time_out=8, time_out=3,
+                                               dialog=self._exit_confirmation):
                 return False
-            button = self.wait_until(self._exit_confirmation, time_out=3, settle_time=0,
-                                     post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
-            if not button:
-                return False
-            self.click_box(button, after_sleep=0.5)
             if self.wait_click_feature('Battle_Failure', threshold=0.7, box=self.B('Battle_Failure'),
                                        raise_if_not_found=False, time_out=10, after_sleep=0.5):
                 self._bump('retreat')

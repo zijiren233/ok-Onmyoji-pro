@@ -727,6 +727,64 @@ class HomeNavMixin:
             self._coop_gate_suspend = saved
         return True
 
+    def _exit_confirm_button(self):
+        """通用退出确认弹窗单帧识别：确定/确认钮与退出/离开/返回类正文同帧在场
+        才返回按钮（排除游戏级与消费类弹窗，帧一致性口径与战斗版
+        _exit_confirmation 相同——战斗正文的场景由调用方传自己的识别器）。"""
+        frame = self.frame
+        if frame is None:
+            return None
+        buttons = self.ocr(match=re.compile('^(?:确定|确认)$'),
+                           box=self.box_of_screen(0.35, 0.51, 0.85, 0.78), frame=frame)
+        if not buttons or self.frame is not frame:
+            return None
+        prompt = ''.join(hit.name for hit in
+                         self.ocr(box=self.box_of_screen(0.29, 0.33, 0.73, 0.54), frame=frame))
+        if not re.search(r'退出|离开|返回', prompt) or re.search(r'游戏|客户端|消耗|购买', prompt):
+            return None
+        return buttons[0]
+
+    def _exit_via_back_confirm(self, landed=None, *, back='Back', back_box=None,
+                               back_time_out=2, time_out=3, dialog=None):
+        """点左上角返回钮快速退出当前页面（突破退四同款节奏）：模板定位点钮短停
+        0.1s，确认弹窗与落地谓词并轮询，谁先出现走谁——退出不弹窗的页面不空烧
+        等待窗。全程暂挂协作邀请门禁（邀请弹窗会顶掉确认框拖慢退出，退四实测）。
+
+        dialog 缺省用通用退出问法识别器 _exit_confirm_button；战斗内退出的
+        正文更严格（_exit_confirmation），由调用方传入。landed 传落地谓词时
+        返回 True 表示落地页已确认；缺省返回 True 表示已点确认钮。返回钮不可见
+        或到点两者都未出现返回 False，收尾由调用方处置。"""
+        if dialog is None:
+            dialog = self._exit_confirm_button
+        saved = getattr(self, '_coop_gate_suspend', False)
+        self._coop_gate_suspend = True
+        try:
+            if not self.wait_click_feature(back, threshold=0.7,
+                                           box=back_box or self.B(back),
+                                           raise_if_not_found=False,
+                                           time_out=back_time_out, after_sleep=0.1):
+                return False
+
+            def observe():
+                if landed and landed():
+                    return 'landed'
+                return dialog()
+
+            hit = self.wait_until(observe, time_out=time_out, settle_time=0,
+                                  post_action=lambda: self.sleep(0.4))
+            if not hit:
+                return False
+            if hit == 'landed':
+                return True
+            self.click_box(hit, after_sleep=0.5)
+            if landed:
+                return bool(self.wait_until(landed, time_out=4, settle_time=0,
+                                            raise_if_not_found=False,
+                                            post_action=lambda: self.sleep(0.4)))
+            return True
+        finally:
+            self._coop_gate_suspend = saved
+
     def _dismiss_top_right_cancel(self):
         """点击右上角红叉关闭弹窗（命中 True）。
 
