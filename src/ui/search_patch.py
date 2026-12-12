@@ -1,6 +1,6 @@
 """任务页搜索框：任务名/分组/描述的子串与全拼/首字母模糊匹配。
 
-搜索生效时跨所有分组 tab 过滤（清空即恢复当前 tab 过滤）；收藏置顶排序与
+搜索在当前 tab 的任务集内进行（叠加 tab 过滤，清空即恢复）；收藏置顶排序与
 徽标由收藏补丁的过滤链自动叠加。拼音数据来自 src/ui/pinyin_data.py（静态表，
 语料外的字退化为子串匹配）。
 """
@@ -49,7 +49,10 @@ def _pinyin_keys(name):
 
 
 def search_match(task, query):
-    """任务名 / 分组 / 描述的子串、全拼、首字母匹配（大小写与空格不敏感）。"""
+    """任务名 / 分组 / 描述的子串、全拼、首字母匹配（大小写与空格不敏感）。
+
+    描述只参与子串与全拼（长文首字母易产生噪声命中）。
+    """
     query = ''.join(query.split()).lower()
     if not query:
         return True
@@ -67,7 +70,13 @@ def search_match(task, query):
         if query in g_full or query in g_initial:
             return True
     description = getattr(task, 'description', None) or ''
-    return bool(description and query in description.lower())
+    if description:
+        if query in description.lower():
+            return True
+        d_full, _d_initial = _pinyin_keys(description)
+        if query in d_full:
+            return True
+    return False
 
 
 def install_search_patch():
@@ -86,9 +95,11 @@ def install_search_patch():
     previous_matches = TP.matches_filter   # 安装顺序在收藏补丁之后 → 其叠加版
 
     def matches_filter_with_search(task, key, is_trigger):
+        if not previous_matches(task, key, is_trigger):
+            return False
         if _state['text']:
             return search_match(task, _state['text'])
-        return previous_matches(task, key, is_trigger)
+        return True
 
     TP.matches_filter = matches_filter_with_search
 

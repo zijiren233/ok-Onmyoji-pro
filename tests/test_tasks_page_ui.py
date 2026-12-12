@@ -1,6 +1,6 @@
 """任务页搜索与收藏补丁的离屏回归（真实 TasksPage + 真实任务 + 打桩任务集）：
 
-- 搜索框：子串 / 全拼（kun28）/ 首字母（sj）；跨 tab 过滤；清空恢复
+- 搜索框：子串 / 全拼（kun28）/ 首字母（sj）；叠加当前 tab 过滤；清空恢复
 - 收藏切换走轻量刷新：行对象复用（不重建控件树）、置顶重排、徽标同步
 - Config 与收藏文件重定向到临时目录，测试互不污染
 """
@@ -42,9 +42,10 @@ class TasksPageUiTest(unittest.TestCase):
         from src.tasks.CourtyardAffairTask import CourtyardAffairTask
         from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
         from src.tasks.SekijiTask import SekijiTask
+        from src.tasks.SoulZonesTask import SoulZonesTask
 
         return [task_type(SimpleNamespace(scene=None), None)
-                for task_type in (ExploreRaidLoopTask, SekijiTask, CourtyardAffairTask)]
+                for task_type in (ExploreRaidLoopTask, SekijiTask, CourtyardAffairTask, SoulZonesTask)]
 
     def _page(self, tasks):
         from ok.ui.qt.tasks.tasks_page import TasksPage
@@ -64,22 +65,46 @@ class TasksPageUiTest(unittest.TestCase):
     def test_search_matches_substring_pinyin_and_initials(self):
         tasks = self._tasks()
         page = self._page(tasks)
-        from src.ui.search_patch import _pinyin_keys, _state
+        from src.ui.search_patch import _state, search_match
 
-        for query in ('kun28', 'shiju', 'sj', '庭院'):
+        for query, expect in (('kun28', '战斗-困28突破循环'), ('shiju', '战斗-石距'),
+                              ('sj', None), ('庭院', None), ('yuhun', '战斗-八岐大蛇'),
+                              ('huntu', '战斗-八岐大蛇')):
             with self.subTest(query=query):
                 _state['text'] = query
                 page._apply_filter()
                 hit = self._visible_tasks(page, tasks)
                 self.assertTrue(hit, f'{query} 应至少命中一个任务')
-                for name in (t.name for t in hit):
-                    _full, initial = _pinyin_keys(name)
-                    self.assertTrue(
-                        query in name.lower().replace(' ', '') or query in _full or query in initial,
-                        f'{query} 应命中 {name}')
+                if expect is not None:
+                    self.assertIn(expect, [t.name for t in hit], f'{query} 应命中 {expect}')
+                for task in hit:   # 每个显示的行都应真被搜索匹配（含描述拼音命中）
+                    self.assertTrue(search_match(task, query), f'{query} 应命中 {task.name}')
         _state['text'] = ''
         page._apply_filter()
         self.assertEqual(self._visible_tasks(page, tasks), tasks)   # 清空恢复全部
+
+    def test_search_scopes_to_current_tab(self):
+        """搜索叠加当前 tab 过滤：收藏 tab 内搜索只会命中收藏里的任务。"""
+        from src.ui.favorites_store import FAVORITE_KEY, load_favorites, toggle_favorite
+        from src.ui.search_patch import _state
+
+        tasks = self._tasks()
+        favorited, other = tasks[0], tasks[1]
+        toggle_favorite(favorited)
+        page = self._page(tasks)
+        page.set_filter(FAVORITE_KEY)
+        self.assertIn(FAVORITE_KEY, page.filter_tabs.keys())
+        _state['text'] = other.name[-2:]          # 未收藏任务的尾字（只在它自己名内命中）
+        page._apply_filter()
+        self.assertEqual(self._visible_tasks(page, tasks), [])
+        _state['text'] = favorited.name[-2:]      # 收藏任务尾字 → 在收藏 tab 内可见
+        page._apply_filter()
+        self.assertIn(favorited, self._visible_tasks(page, tasks))
+        _state['text'] = ''
+        page._apply_filter()
+        page.set_filter('all')
+        toggle_favorite(favorited)
+        self.assertNotIn(favorited.name, load_favorites())
 
     def test_search_covers_group_pinyin(self):
         tasks = self._tasks()
