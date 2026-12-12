@@ -17,7 +17,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
 ## 阵容与次数
 - 需要自动轮换时，请先在游戏里设置轮换队伍。启用任务的「自动轮换」后，首圈会打开游戏内的轮换开关。关闭此设置会保留游戏当前状态。
 - 独立运行时按战斗场数计数，达到次数或时限便结束。「困28突破循环」按通关圈数推进，在章节之间检查突破券和剩余时间。
-- 单人和队长先挑战普通怪，再寻找首领。击败首领后领取小纸人奖励。体力不足或达到每日上限时停止挑战，连续五次点怪未能开战也会结束本段。"""
+- 单人和队长先挑战普通怪，再寻找首领。击败首领后默认直接退出章节，退出时游戏自动领取清扫奖励（不会丢失）；开启「手动领取小纸人宝箱」则逐个点击领取。体力不足或达到每日上限时停止挑战，连续五次点怪未能开战也会结束本段。"""
 
     FLOW_CHART = [
         ("start", "在庭院开启所选加成"),
@@ -29,7 +29,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         ("step", "首圈按设置开启自动轮换"),
         ("loop", "逐场战斗", [
             ("step", "队长和单人寻找目标，队员跟随战斗"),
-            ("step", "击败首领后领取小纸人奖励"),
+            ("step", "击败首领后退出章节，清扫奖励自动领取（可开启手动领取）"),
             ("step", "达到次数、时限或体力不足时结束，仍可挑战时继续"),
         ]),
         ("end", "返回庭院"),
@@ -64,6 +64,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             "Friend 1": "",
             "FindMode": "好友",
             "Auto Rotation": "开",
+            "手动领取小纸人宝箱": False,
         })
         self.config_description.update({
             "UserStatus": "队伍角色：队长创建队伍，队员加入队伍，单人独自挑战",
@@ -72,6 +73,9 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             "Auto Rotation": "游戏内「自动轮换」开关（困28队伍轮换由游戏管理）：开启时任务在首圈确保"
                              "该开关已打开（左下角白度检测，需先在游戏里设置好轮换队伍）；"
                              "选「关」则完全跳过轮换检测点击（不会主动关闭轮换）",
+            "手动领取小纸人宝箱": "击败首领后逐个点击小纸人领取清扫奖励。默认关闭：打完首领直接退出"
+                                 "章节，退出时游戏自动领取未点的清扫奖励（无逐个领取动画），"
+                                 "奖励不会丢失",
         })
         self.config_type.update({
             "FindMode": {
@@ -86,10 +90,10 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         self._configure_team_roles(["队长", "队员", "单人"])
         if "Preset Enable" not in self.default_config:
             self.config_type["翻页上限"]["hidden"] = True
-        # 显示顺序：场数/时限 → 战斗/加成参数 → 大厅轮换 → 身份邀请（拟人缩进在「单人」下）
+        # 显示顺序：场数/时限 → 战斗/加成参数 → 大厅轮换 → 首领战后行为 → 身份邀请（拟人缩进在「单人」下）
         order_settings(self.default_config,
                        "AttackNumber", "Time Limit", "BattleTime", "Green Enable", "翻页上限",
-                       "Evidence Shots", "Buff Enable", "Auto Rotation",
+                       "Evidence Shots", "Buff Enable", "Auto Rotation", "手动领取小纸人宝箱",
                        "UserStatus", "Friend 1", "FindMode",
                        "Humanize Enable", "Humanize Min", "Humanize Max")
         # 探索队伍由游戏内「自动轮换」管理，点怪进战也没有准备界面，「预设换队」不成立（不声明相关配置）
@@ -259,7 +263,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         return False
 
     def _claim_sweep_chests(self):
-        """Boss 战后领取小纸人清扫奖励。
+        """Boss 战后逐个领取小纸人清扫奖励（「手动领取小纸人宝箱」开启时的收尾路径）。
 
         小纸人逐个出现（点完一个才出下一个），不预判数量；点击最后一个后场景自动
         退出到落地页（探索/二十八），以落地页可见为唯一终止条件。点击次数上限
@@ -301,9 +305,10 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                                       box=self.box_of_screen(0.16, 0.22, 1.0, 0.88)))
 
     def _explore_final_battle(self):
-        """点击并完成 Boss 战，结算后领取小纸人清扫奖励（三模式共用）。
+        """点击并完成 Boss 战，结算后按「手动领取小纸人宝箱」收尾（三模式共用）。
 
-        未确认进战时返回 None，战败或超时返回 False，胜利并完成清扫返回 True。
+        未确认进战时返回 None，战败或超时返回 False，胜利并完成收尾返回 True。
+        默认直接退出章节（退出时游戏自动领取清扫奖励）；开启选项才逐个点小纸人。
         点 Boss 后校验入口消失走基类 click_entry_confirm 单源（反向口径：连续 2 轮
         不再出现才算进入，被吞补点一次），仍不消失快速失败交外层 600s 轮询重试——
         点击可能未生效未开战（Boss 不移动，具体机理待观察），不校验会空烧一个
@@ -332,8 +337,31 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         self.count += 1
         self.trigger_count += 1
         self.sleep(random.uniform(1.2, 2.2))  # 等战斗结算窗口关闭
-        self._claim_sweep_chests()
+        if self.config.get("手动领取小纸人宝箱"):
+            self._claim_sweep_chests()
+        else:
+            self._exit_after_boss()
         return True
+
+    def _exit_after_boss(self):
+        """Boss 战后不点小纸人，直接退出章节（默认收尾路径）。
+
+        退出时游戏自动领取未点的小纸人清扫奖励（无逐个领取动画，奖励不丢）。
+        先短等场景自动退出，未退出再点左上角 Back 退出，退出确认弹窗兜底点击
+        （退出本身不弹窗时该点击静默落空）；两段都以章节落地页（「探索」/「二十八」）
+        可见为成功判据，最终未确认落地页告警留证，交调用方的既有恢复路径。"""
+        landing_box = self.box_of_screen(0.68, 0.62, 0.93, 0.94)
+        if self.wait_ocr(match=_RE_EXPLORE_LANDING, box=landing_box,
+                         raise_if_not_found=False, time_out=3):
+            return
+        self.log_info("场景未自动退出，点击退出章节（清扫奖励由游戏在退出时自动领取）")
+        if self.wait_click_feature('Back', threshold=0.7, box=self.B('Back'),
+                                   raise_if_not_found=False, time_out=4, after_sleep=1):
+            self.ocr_and_click(["确认", "确定"], time_out=1,
+                               box=self.box_of_screen(0.4, 0.5, 0.68, 0.66))
+        if not self.wait_ocr(match=_RE_EXPLORE_LANDING, box=landing_box,
+                             raise_if_not_found=False, time_out=6):
+            self.snapshot("退出后未确认章节落地页")
 
     def _explore_battle_once(self, after_win_sleep):
         """查找并点击普通怪进行战斗；未发现目标时向左滑动找怪。
@@ -758,7 +786,9 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                 return False
             # 圈间时间制短休（由 Humanize 时钟控制，仅单人模式执行）
             self._grind_rest("连续刷困28")
-            # Boss 战后领取完小纸人奖励，场景会自动退出，无需手动点击左上角关闭
+            # Boss 战后默认已直接退出章节（清扫奖励由游戏在退出时自动领取）；
+            # 开启「手动领取小纸人宝箱」时领完最后一个纸人场景也会自动退出，
+            # 两种收尾都无需手动点击左上角关闭
 
         # 终圈退出：尽力关闭可能出现的「取消」弹窗，随后无条件返回主页
         if self.ocr_and_click("取消", box=self.box_of_screen(0.33, 0.55, 0.48, 0.66), time_out=1):
