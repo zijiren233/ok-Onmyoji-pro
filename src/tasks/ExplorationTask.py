@@ -347,12 +347,12 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         """Boss 战后不点小纸人，直接退出章节（默认收尾路径）。
 
         退出时游戏自动领取未点的小纸人清扫奖励（无逐个领取动画，奖励不丢）。
-        先短等场景自动退出，未退出再点左上角 Back 退出，退出确认弹窗兜底点击
-        （退出本身不弹窗时该点击静默落空）；两段都以章节落地页（「探索」/「二十八」）
-        可见为成功判据，最终未确认落地页告警留证，交调用方的既有恢复路径。"""
+        先短等 1 秒看场景是否自动退出，未退出再点左上角 Back 退出，退出确认弹窗
+        兜底点击（退出本身不弹窗时该点击静默落空）；两段都以章节落地页（「探索」/
+        「二十八」）可见为成功判据，最终未确认落地页告警留证，交调用方的既有恢复路径。"""
         landing_box = self.box_of_screen(0.68, 0.62, 0.93, 0.94)
         if self.wait_ocr(match=_RE_EXPLORE_LANDING, box=landing_box,
-                         raise_if_not_found=False, time_out=3):
+                         raise_if_not_found=False, time_out=1):
             return
         self.log_info("场景未自动退出，点击退出章节（清扫奖励由游戏在退出时自动领取）")
         if self.wait_click_feature('Back', threshold=0.7, box=self.B('Back'),
