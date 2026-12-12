@@ -1,5 +1,7 @@
 import re
 
+from ok import TaskDisabledException
+
 from src.task_settings import configure_preset_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
 from src.tasks.mixins.invite import FriendInviterMixin
@@ -16,7 +18,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     - INVITE_CONFIRM_BOXES：邀请好友确认框区域（第 1/2 位队友各一个）
     - TEAM_SLOT_BOXES / TEAM_WAIT_TIMEOUT：队长模式队友就位检测区域与单个等待上限
     - EXIT_CONFIRM_BOX / LEADER_EXIT_HOME_AND_BACK：队长模式结束确认框与回主页方式
-    - MEMBER_FAIL_BACK_HOME / MEMBER_CONFIRM_TIMEOUT：队员模式差异
+    - MEMBER_CONFIRM_TIMEOUT：队员模式差异
     - dungeon_page：进入副本导航；_dungeon_team_name：按副本选择预设队伍名
     - _enter_team_room / _prepare_and_start_battle / _leader_first_settle_extra /
       _member_first_settle_extra / _alone_round / _alone_exit：流程差异钩子
@@ -51,7 +53,6 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     # 队长模式结束确认弹窗的「确定」按钮区（复核放宽：按钮行 y 0.55-0.66、x 0.53-0.66）
     EXIT_CONFIRM_BOX: tuple[float, float, float, float] = (0.53, 0.55, 0.66, 0.66)
     LEADER_EXIT_HOME_AND_BACK: bool = True
-    MEMBER_FAIL_BACK_HOME: bool = False
     MEMBER_CONFIRM_TIMEOUT: int = 10
     # 页面级「队伍预设」面板尚未接入时告警用的页面名（子类按副本覆盖）
     PRESET_PAGE_NAME = "组队副本"
@@ -107,7 +108,24 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
     def _run_impl(self):
         self.in_home_and_back()
+        try:
+            result = self._run_dungeon()
+        except TaskDisabledException:
+            raise  # 手动停止：回庭院交给停止后的排队任务
+        except Exception:
+            self._back_home_if_away()
+            raise
+        else:
+            self._back_home_if_away()
+            return result
 
+    def _back_home_if_away(self):
+        """收尾回主页：打完的各流程已自行回庭院；进页失败、战斗中途失败这类提前退出时
+        人还停在副本页，补回一次。已在主页不动作。"""
+        if not self._home_visible():
+            self._back_home_after_task()
+
+    def _run_dungeon(self):
         # 未声明身份键的子类是纯单人副本（页面无组队入口，如业原火），按单人走
         status = self.config.get("UserStatus", "单人")
         if status != "单人" and self.config.get(self.PRESET_ENABLE_KEY):
@@ -537,8 +555,6 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                 if self._stamina_recent():
                     self._stamina_quit("队员跟随")
                     break
-                if self.MEMBER_FAIL_BACK_HOME:
-                    self.Back_Home()
                 return False
 
             if self.count == 1:

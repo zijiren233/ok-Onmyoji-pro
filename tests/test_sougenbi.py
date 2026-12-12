@@ -1,7 +1,9 @@
 """业原火（御魂页单人副本）：进页、选阵、入场券与收尾口径。
 
-实帧回放（素材 补4：痴之阵选中，顶栏贪/嗔/痴之卷 1/1/0；341：同页点「挑战」后的之卷不足提示）：
-- 右侧标题区分业原火与同页的八岐大蛇/日轮之陨；左列竖排页签可 OCR 定位；
+实帧回放（素材 补4：痴之阵选中，顶栏贪/嗔/痴之卷 1/1/0；341：同页点「挑战」后的之卷不足提示；
+29/342：探索底栏「御魂」的落点，四张塔卡的总览页）：
+- 总览页读不到右侧标题也读不到左列页签，先点「业原火」塔卡；落点已是别的塔页时点页签；
+- 右侧标题区分业原火与同页的八岐大蛇/日轮之陨；
 - 「挑战」钮位置与八岐大蛇不同，八岐大蛇的框读不出；
 - 之阵选中态（行内红底）与顶栏之卷余量按所选之阵读取，压着提示行也照读；
 - 之卷不足提示按游戏原文识别，同框在无提示的页面上读不出别的提示。
@@ -21,7 +23,7 @@ if OK_AVAILABLE:
     from src.tasks.mixins.soul_page_solo import SoulPageSoloMixin
 
 
-@requires_local_frames('补4', '157', '补5', '49', '29b', '29c', '341')
+@requires_local_frames('补4', '157', '补5', '49', '29', '29b', '29c', '341', '342')
 class SougenbiFrameTest(VisionFrameTest):
     def _task(self, layer='痴之阵'):
         task = self.task(SougenbiTask)
@@ -100,9 +102,9 @@ class SougenbiFrameTest(VisionFrameTest):
 
     def test_title_and_tab_separate_sougenbi_from_other_soul_pages(self):
         task = self._task()
-        # 左列竖排页签只在新版御魂页布局里（29 是旧版塔卡布局，49 是探索大地图）
+        # 左列竖排页签只在进行中的塔页里：29/342 是四张塔卡的总览页，49 是探索大地图
         tab_frames = ('29b', '29c', '157', '补4', '补5')
-        for number, on_page in (('补4', True), ('29', False), ('29b', False), ('29c', False),
+        for number, on_page in (('补4', True), ('29', False), ('342', False), ('29b', False), ('29c', False),
                                 ('157', False), ('补5', False), ('49', False)):
             with self.subTest(frame=number):
                 self.set_frame(number)
@@ -110,6 +112,15 @@ class SougenbiFrameTest(VisionFrameTest):
                 self.assertEqual(bool(title), on_page)
                 tab = task.ocr(match=re.compile('业原火'), box=task.box_of_screen(*task.TAB_BOX))
                 self.assertEqual(bool(tab), number in tab_frames)
+                self.assertEqual(bool(task._sougenbi_ready()), on_page)
+
+    def test_overview_page_has_the_home_button(self):
+        # 进页失败时人停在总览页：收尾回主页靠左上「回庭院」钮
+        task = self._task()
+        for number in ('29', '342'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertTrue(task.find_one('Home_Button', threshold=0.8, box=task.B('Home_Button')))
 
     def test_challenge_button_needs_its_own_box(self):
         task = self._task()
@@ -130,16 +141,31 @@ class SougenbiFrameTest(VisionFrameTest):
         def enter(name, box, threshold, **_):
             hit = task.find_one(name, box=box, threshold=threshold)
             if hit:
-                self.set_frame('157')       # 点底栏「御魂」落在八岐大蛇页
+                self.set_frame('29')        # 点底栏「御魂」落在四张塔卡的总览页
             return hit
 
         task.wait_click_feature = enter
-        task.click_box = Mock(side_effect=lambda *_, **__: self.set_frame('补4'))
-        task.click_rect_random = Mock()
+        task.click_box = Mock()
+        task.click_rect_random = Mock(side_effect=lambda rect, **_: self.set_frame('补4'))
         with _window_clock(task):
             self.assertTrue(task.dungeon_page())
-        # 只点左列竖排「业原火」页签；痴之阵本就选中，不再点行位
-        self.assertEqual([call.args[0].name for call in task.click_box.call_args_list], ['业原火'])
+        # 总览页点「业原火」塔卡进页；痴之阵本就选中，不再点行位
+        task.click_rect_random.assert_called_once_with(SougenbiTask.CARD_RECT, after_sleep=1)
+        task.click_box.assert_not_called()
+
+    def test_landing_on_a_sibling_dungeon_page_switches_by_tab(self):
+        from tests.test_abyss_shadows import _window_clock
+
+        task = self._task()
+        task.wait_until = lambda condition, **_: condition()
+        task.sleep = Mock()
+        task._enter_soul_page = lambda: True
+        task.click_box = Mock(side_effect=lambda *_, **__: self.set_frame('补4'))
+        task.click_rect_random = Mock()
+        self.set_frame('157')               # 已在八岐大蛇页：点左列「业原火」页签
+        with _window_clock(task):
+            self.assertTrue(task.Sougenbi_page())
+        self.assertEqual(task.click_box.call_args.args[0].name, '业原火')
         task.click_rect_random.assert_not_called()
 
     def test_layer_click_is_confirmed_by_its_highlight(self):
@@ -191,6 +217,8 @@ class SougenbiSoloTest(unittest.TestCase):
         task._wait_battle_result = Mock(return_value=True)
         task.prepare_battle = lambda **kw: kw['observe']()
         task.fought = task.trigger_count      # 框架的触发计数初值非 0：按增量断言
+        task._home_visible = lambda: True     # 收尾时在主页：不触发补回主页
+        task._back_home_after_task = Mock()
         return task
 
     def test_no_tickets_finishes_without_touching_the_page(self):
@@ -300,6 +328,27 @@ class SougenbiSoloTest(unittest.TestCase):
         self.assertTrue(task._run_impl())
         task.dungeon_page.assert_called_once_with()
         task.Alone_battle.assert_called_once_with()
+        task._back_home_after_task.assert_not_called()
+
+    def test_failed_page_entry_returns_home(self):
+        # 进页失败时人停在御魂页：收尾补回主页（实测漏过：任务结束后停在塔卡总览页）
+        task = self._task()
+        task.in_home_and_back = Mock()
+        task.dungeon_page = Mock(return_value=False)
+        task._home_visible = lambda: False
+        self.assertFalse(task._run_impl())
+        task._back_home_after_task.assert_called_once_with()
+
+    def test_stopping_leaves_the_return_to_the_queued_navigation(self):
+        from ok import TaskDisabledException
+
+        task = self._task()
+        task.in_home_and_back = Mock()
+        task.dungeon_page = Mock(side_effect=TaskDisabledException())
+        task._home_visible = Mock(side_effect=AssertionError('手动停止不走收尾补回主页'))
+        with self.assertRaises(TaskDisabledException):
+            task._run_impl()
+        task._back_home_after_task.assert_not_called()
 
     def test_run_applies_the_page_preset_before_fighting(self):
         task = self._task(**{'Preset Enable': True, 'Team Name': '业原火'})

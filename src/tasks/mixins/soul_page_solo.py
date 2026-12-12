@@ -17,6 +17,7 @@ class SoulPageSoloMixin:
     def _enter_soul_page(self):
         """探索 → 底栏「御魂」→ 以左上「御魂」标题确认到达。
 
+        落点是四张塔卡的总览页（八岐大蛇/业原火/卑弥呼/永生之海），进哪个塔由调用方点卡。
         加成在进探索前于庭院开启（buff 主页化）。点击被吞由 click_entry_confirm
         补点一次；未确认页面前不点页内任何目标。"""
         self._open_buff_logged()

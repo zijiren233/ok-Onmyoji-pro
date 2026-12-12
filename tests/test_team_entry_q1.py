@@ -103,6 +103,22 @@ class DungeonRoundTest(unittest.TestCase):
                 self.assertEqual(t.count - 1, 1)
                 self.assertEqual(t.back_home_calls + t._alone_exit.call_count, 1)
 
+    def test_early_exit_returns_home_for_every_role(self):
+        """进页失败、等不到邀请这类提前退出：人还停在副本页/探索页，收尾补回主页。"""
+        from unittest.mock import Mock
+
+        for role in ('队长', '队员', '单人'):
+            with self.subTest(role=role):
+                t = _make_task(SoulZonesTask, UserStatus=role)
+                t.in_home_and_back = t.info_set = t._open_buff_logged = Mock()
+                t.dungeon_page = Mock(return_value=False)
+                t.click_explore_entrance = Mock(return_value=True)
+                t.wait_click_feature = Mock(return_value=False)    # 队员：等不到邀请
+                t._home_visible = Mock(return_value=False)
+                t._back_home_after_task = Mock()
+                self.assertFalse(t._run_impl())
+                t._back_home_after_task.assert_called_once_with()
+
     def test_auto_ready_only_for_supported_dungeons_and_requires_battle(self):
         from unittest.mock import Mock
 

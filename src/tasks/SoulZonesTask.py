@@ -51,7 +51,6 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
     TEAM_WAIT_TIMEOUT = 60
     EXIT_CONFIRM_BOX = (0.32, 0.52, 0.68, 0.67)
     LEADER_EXIT_HOME_AND_BACK = False
-    MEMBER_FAIL_BACK_HOME = True
     MEMBER_CONFIRM_TIMEOUT = 30
 
     def __init__(self, *args, **kwargs):

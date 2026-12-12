@@ -18,13 +18,13 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
     README = """## 业原火
 御魂页的单人副本，可选贪之阵、嗔之阵或痴之阵。每次挑战消耗 1 张对应之卷。
 ## 流程
-- 任务开头在庭院开启所选加成，经探索进入御魂页，切到「业原火」并选中所选之阵。
+- 任务开头在庭院开启所选加成，经探索进入御魂总览页，点「业原火」塔卡并选中所选之阵。
 - 开启预设换队时，先在页面「队伍预设」面板按队伍名选队出战（同时更换队伍和御魂），换队失败即结束任务。
 - 锁定阵容后连续挑战，直到达到次数、时限或体力不足。
 - 顶部对应之卷余量为 0，或挑战时提示之卷不足，都按完成结束。"""
     FLOW_CHART = [
         ("start", "从庭院开启已选加成"),
-        ("step", "进入探索，打开御魂页，切到「业原火」"),
+        ("step", "进入探索，打开御魂页，点「业原火」塔卡"),
         ("step", "选中所选之阵：贪之阵 / 嗔之阵 / 痴之阵"),
         ("dec", "开启预设换队？", [
             ("是", [("step", "在「队伍预设」面板按队伍名选队出战", "换队失败即结束任务")]),
@@ -46,10 +46,11 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
     ZONE_KEY = "Sougenbi Zone"
     LAYERS = ("贪之阵", "嗔之阵", "痴之阵")
 
-    # 左列竖排水牌页签（OCR 可直读「业原火」）；读不到时点固定行位兜底。
-    # 右侧标题是「是否已切到业原火」的判据：八岐大蛇/日轮之陨页同框读不到（实帧复核）
+    # 探索底栏「御魂」落在总览页：一排塔卡（实帧 29/342），「业原火」塔卡面板 x 0.32-0.49、y 0.10-0.76，
+    # 点面板中部进入。进入后左列才有竖排页签（OCR 可直读「业原火」）：落点已是某个塔页时点页签切换。
+    CARD_RECT = (0.345, 0.30, 0.465, 0.55)
     TAB_BOX = (0.01, 0.10, 0.07, 0.60)
-    TAB_RECT = (0.019, 0.345, 0.052, 0.535)
+    # 右侧标题是「是否已切到业原火」的判据：总览页与八岐大蛇/日轮之陨页同框读不到（实帧复核）
     TITLE_BOX = (0.70, 0.12, 0.90, 0.26)
     # 三个之阵固定行位（不滚动）：点击区。选中态是行内红色笔刷底，未选中无红像素
     # （实帧选中占比 0.186、未选中 0.000，阈 0.08 两侧留量；贪/嗔选中态待真机复核）
@@ -115,19 +116,18 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
         return self.Sougenbi_page()
 
     def Sougenbi_page(self):
-        """探索 → 御魂页 → 「业原火」页签 → 所选之阵。"""
+        """探索 → 御魂总览页 → 「业原火」塔卡 → 所选之阵。"""
         if not self._enter_soul_page():
             return False
 
-        def click_tab():
-            hits = self.ocr(match=re.compile("业原火"), box=self.box_of_screen(*self.TAB_BOX))
-            if hits:
-                self.click_box(hits[0], after_sleep=1)
+        def click_sougenbi():
+            if tabs := self.ocr(match=re.compile("业原火"), box=self.box_of_screen(*self.TAB_BOX)):
+                self.click_box(tabs[0], after_sleep=1)                 # 落点已是某个塔页：点左列页签
             else:
-                self.click_rect_random(self.TAB_RECT, after_sleep=1)
+                self.click_rect_random(self.CARD_RECT, after_sleep=1)  # 总览页：点「业原火」塔卡
 
         if self.click_entry_confirm(
-                click_tab,
+                click_sougenbi,
                 lambda: self.ocr(match=re.compile("业原火"), box=self.box_of_screen(*self.TITLE_BOX)),
                 window=4):
             self.log_info("进入业原火页")
