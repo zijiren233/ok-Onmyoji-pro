@@ -424,6 +424,32 @@ class PlanAndPickTest(unittest.TestCase):
         led.monsters['神龙暗域#2']['stall'] = task.STALL_GIVEUP
         self.assertEqual(pick(), [0])                           # 读不到伤害放弃的不回打
 
+    def test_region_sweep_pre_defers_per_type_thresholds(self):
+        """区内首扫按战报血量预延后：各类阈值独立生效，阈值 0 的打死为止类型残血也照打。"""
+        task = _fake_task()
+        task.config.update({"Target Selection": "区内优先高血量",
+                            "Elite Mode": "自定义成绩", "Elite Score": 1, "Elite Low HP Skip": "40",
+                            "General Mode": "自定义成绩", "General Score": 1, "General Low HP Skip": "40",
+                            "Boss Mode": "打死为止", "Refight Cap": 1, "After Round": "退出"})
+        hp_map = {0: 10, 1: 80, 2: 30, 3: 20, 4: 90, 5: 15}
+        task._alive_cards = lambda region: task.CARDS if region == '神龙暗域' else []
+        task._report_card_hp = lambda card: hp_map[card['idx']]
+        visits = []
+
+        def fight(card, key, **kw):
+            visits.append(key)
+            hp = hp_map[card['idx']]
+            if kw.get('defer_hp') and task._is_low_hp(hp, card['type']):
+                return 'deferred', hp
+            return 'ok', 10_000
+
+        task.fight_card = fight
+        deferred = set()
+        self.assertTrue(task._round_pass(True, deferred))
+        # 首领阈值自动=0：15% 照打并进入连打（上限 1 即止）；副将 90% 照打；精英 80% 照打
+        self.assertEqual(visits, ['神龙暗域#6', '神龙暗域#5', '神龙暗域#2'])
+        self.assertEqual(sorted(deferred), ['神龙暗域#1', '神龙暗域#3', '神龙暗域#4'])
+
     def test_refight_includes_tapped_low_hp(self):
         """占过奖励名额的残血怪仍可补分，按血量回打时保留类型和卡位的并列顺序。"""
         task = _fake_task()

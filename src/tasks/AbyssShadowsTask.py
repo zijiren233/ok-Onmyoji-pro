@@ -1532,7 +1532,7 @@ class AbyssShadowsTask(BaseBattleTask):
         for _ in range(3):
             self._reopen = False
             deferred = set()
-            # 首扫：设为摸一下的类型不延后（残血也直接占名额），其余类型跳过低血量怪
+            # 首扫按各类自己的阈值延后残血怪（战报预延后 + 怪物页确认）
             if not self._round_pass(True, deferred):
                 return False
             remaining_low = any(self._deferred_needs_sweep(key) for key in deferred)
@@ -1562,7 +1562,7 @@ class AbyssShadowsTask(BaseBattleTask):
         return True
 
     def _deferred_needs_sweep(self, key):
-        """延后的怪是否还要补扫：战报预延后（未开过怪物页、无账本记录）或还能占名额/重试。"""
+        """延后的怪是否还要补扫：还没占到名额、类型未关闭且未达连打/放弃上限。"""
         rec = self._ledger.monsters.get(key)
         return rec is None or (not rec['rw'] and self._type_open(rec['type']) and self._retry_allowed(key))
 
