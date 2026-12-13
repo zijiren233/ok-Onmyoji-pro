@@ -34,7 +34,8 @@ from src.tasks.SecretTask import SecretTask
 from src.tasks.UberBossTask import UberBossTask
 from src.tasks.HuntTask import HuntTask
 from src.tasks.GateTask import GateTask
-from src.tasks.AbyssShadowsTask import AbyssShadowsTask, migrate_low_hp_skips, migrate_score_modes
+from src.tasks.AbyssShadowsTask import (AbyssShadowsTask, migrate_low_hp_skips, migrate_score_modes,
+                                        migrate_target_selection)
 from src.tasks.GoryouRealmTask import GoryouRealmTask
 from src.tasks.BondlingTask import BondlingTask
 from src.tasks.TrueOrochiTask import TrueOrochiTask
@@ -160,9 +161,11 @@ def _migrate_task_config(data, filename, *, is_profile=False):
         changed |= abyss_order.repair_order_types(data, logger.warning)
     if filename == "AbyssShadowsTask.json":
         # 狭间旧全局《低血量延后》拆成三类各自的阈值（旧发布默认跟随改「自动」，
-        # 配置档案同改），旧全局《成绩模式》拆成三类各自的模式；两者迁移后旧键移除
+        # 配置档案同改），旧全局《成绩模式》拆成三类各自的模式；两者迁移后旧键移除。
+        # 首轮选怪旧默认《按卡位》跟随改为《区内优先高血量》
         changed |= migrate_low_hp_skips(data)
         changed |= migrate_score_modes(data)
+        changed |= migrate_target_selection(data)
     humanize = data.get("Humanize")
     if isinstance(humanize, str):
         m = _HUMANIZE_RE.match(humanize)

@@ -459,6 +459,9 @@ msgstr "High health across zones"
 msgid "1 神龙、2 孔雀、3 白藏主、4 黑豹。用英文逗号排列全部编号，每个填一次。默认 1,2,3,4。"
 msgstr "1 = Dragon, 2 = Peacock, 3 = Hakuzosu, 4 = Black Panther. Enter each number once, separated by commas. The default is 1,2,3,4."
 
+msgid "同一类型中，按卡位或按战报血量选怪。《区内优先高血量》在当前暗域内选同类中血量最高的怪，不跨区跑腿；《跨区优先高血量》按区域顺序查同一类怪，达到《跨区开打血量》就停止搜索，各区均未达到时选血量最高的一只。《按卡位》按类型顺序和卡位选怪，不读战报血量。"
+msgstr "Pick monsters of the same type by card position or by reported health. Highest health in zone picks the healthiest monster of the type inside the current zone without crossing zones; Highest health across zones scans zones in order and stops at the cross-zone health threshold, otherwise taking the healthiest one across all zones. By card position follows the type order and card positions without reading report health."
+
 msgid "同一类型中，按卡位或按战报血量选怪。跨区时按区域顺序查找，均未达到开打血量时选血量最高的怪。"
 msgstr "Choose monsters of the same type by card position or health shown in the report. Scan zones in priority order. If no target reaches the threshold, choose the healthiest available."
 

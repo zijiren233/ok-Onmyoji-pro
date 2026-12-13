@@ -62,6 +62,7 @@ MODE_OPTIONS = ("奖励挡位", "自定义成绩", "摸一下", "限时打满", 
 MODE_KEYS = {'elite': 'Elite Mode', 'general': 'General Mode', 'boss': 'Boss Mode'}
 TIER_KEYS = {'elite': 'Elite Tier', 'general': 'General Tier', 'boss': 'Boss Tier'}
 SCORE_KEYS = {'elite': 'Elite Score', 'general': 'General Score', 'boss': 'Boss Score'}
+TARGET_OPTIONS = ('按卡位', '区内优先高血量', '跨区优先高血量')
 # 三类各自的《低血量延后》阈值键：下拉选「自动」（按模式推导）或手动百分比（0=关闭）。
 # 旧版是全局单键（Low HP Skip），由 migrate_low_hp_skips 迁移。
 LOW_HP_KEYS = {'elite': 'Elite Low HP Skip', 'general': 'General Low HP Skip', 'boss': 'Boss Low HP Skip'}
@@ -128,6 +129,17 @@ def migrate_low_hp_skips(data):
         value = str(min(100, max(0, int(round(number / 5) * 5))))
     for key in LOW_HP_KEYS.values():
         data[key] = value
+    return True
+
+def migrate_target_selection(data):
+    """旧默认《按卡位》跟随改为《区内优先高血量》；返回是否有改动。
+
+    首轮选怪默认从不读血量改为区内按战报血量选怪（残血延后本就依赖血量读数）；
+    显式改过选怪方式的存档不动。《按卡位》仍是可选值，想回到确定性卡位顺序可手动选回。
+    """
+    if data.get("Target Selection") != TARGET_OPTIONS[0]:
+        return False
+    data["Target Selection"] = TARGET_OPTIONS[1]
     return True
 
 def _type_low_hp_threshold(config, card_type):
@@ -265,6 +277,7 @@ class AbyssShadowsTask(BaseBattleTask):
     TIER_KEYS = TIER_KEYS
     SCORE_KEYS = SCORE_KEYS
     LOW_HP_KEYS = LOW_HP_KEYS
+    TARGET_OPTIONS = TARGET_OPTIONS
     # 三个默认档位在原表中均有两次随机奖励。
     DEFAULT_TIERS = {'elite': '2档', 'general': '3档', 'boss': '3档'}
     # 「流程」页签的奖励档位表（与上面的档位数据、默认档位同源，见 _tier_tables）
@@ -273,7 +286,6 @@ class AbyssShadowsTask(BaseBattleTask):
     DEFAULT_TYPE_ORDER = abyss_order.DEFAULT_TYPE_ORDER
     AFTER_ROUND_OPTIONS = ['退出', '回打达标', '帮打', '回打达标后帮打']
     LOW_HP_TACTICS = ['延后补打', '摸一下']  # 首项是旧配置值，界面显示「补打」。
-    TARGET_OPTIONS = ('按卡位', '区内优先高血量', '跨区优先高血量')
     DEFAULT_CROSS_REGION_HP = 80
     ASSEMBLY_WAIT = 240                             # 集结期兜底上限（官方 3 分钟 + 余量）
     STALL_GIVEUP = 3                                # 同一只怪连续未读到正分的场数上限
@@ -325,7 +337,7 @@ class AbyssShadowsTask(BaseBattleTask):
             "Challenge Order": self.DEFAULT_TYPE_ORDER,
             abyss_order.ORDER_VERSION: 1,
             "Region Order": self.DEFAULT_REGION_ORDER,
-            "Target Selection": self.TARGET_OPTIONS[0],
+            "Target Selection": self.TARGET_OPTIONS[1],
             "Cross Region HP": self.DEFAULT_CROSS_REGION_HP,
             "After Round": "回打达标后帮打",
             "Help Low HP First": False,
@@ -421,7 +433,7 @@ class AbyssShadowsTask(BaseBattleTask):
             },
             "Challenge Order": "1 精英、2 副将、3 首领。用英文逗号排列全部编号，每个填一次。默认 3,2,1，首轮和帮打优先首领。补成绩时优先看成绩差额或剩余血量，同等条件按此顺序。",
             "Region Order": "1 神龙、2 孔雀、3 白藏主、4 黑豹。用英文逗号排列全部编号，每个填一次。默认 1,2,3,4。",
-            "Target Selection": "同一类型中，按卡位或按战报血量选怪。跨区时按区域顺序查找，均未达到开打血量时选血量最高的怪。",
+            "Target Selection": "同一类型中，按卡位或按战报血量选怪。《区内优先高血量》在当前暗域内选同类中血量最高的怪，不跨区跑腿；《跨区优先高血量》按区域顺序查同一类怪，达到《跨区开打血量》就停止搜索，各区均未达到时选血量最高的一只。《按卡位》按类型顺序和卡位选怪，不读战报血量。",
             "Cross Region HP": "血量达到此百分比就开打。填 100 总是选同类中血量最高的怪，填 0 选首个能读到血量的暗域。",
             "After Round": "首轮打完后可退出、补成绩或帮打。三类成绩模式都设为「摸一下」时拿完名额即收工。回打只补设为奖励挡位或自定义成绩的类型；剩下的都是限时和打死类型时，回打按帮打执行。",
             "Help Low HP First": "帮打按挑战顺序选择类型，在当前暗域内先打同类中血量最低的怪，血量未知时排在同类末尾。",
@@ -1523,10 +1535,7 @@ class AbyssShadowsTask(BaseBattleTask):
             # 首扫：设为摸一下的类型不延后（残血也直接占名额），其余类型跳过低血量怪
             if not self._round_pass(True, deferred):
                 return False
-            remaining_low = any(
-                not rec['rw'] and self._type_open(rec['type']) and self._retry_allowed(key)
-                for key in deferred if (rec := self._ledger.monsters.get(key))
-            )
+            remaining_low = any(self._deferred_needs_sweep(key) for key in deferred)
             if remaining_low and not self._finish and not self._reopen:
                 self._ledger.data['low_hp_round'] = True
                 self._ledger_save()
@@ -1551,6 +1560,11 @@ class AbyssShadowsTask(BaseBattleTask):
             self._ledger.data['p1_types'] = [t for t in self.QUOTA if self._tier_target(t) != 0]
         self._ledger_save()
         return True
+
+    def _deferred_needs_sweep(self, key):
+        """延后的怪是否还要补扫：战报预延后（未开过怪物页、无账本记录）或还能占名额/重试。"""
+        rec = self._ledger.monsters.get(key)
+        return rec is None or (not rec['rw'] and self._type_open(rec['type']) and self._retry_allowed(key))
 
     def _round_pass(self, defer_hp, deferred):
         live_types = {}  # 同一轮内，已清空的区域或类型不会再刷新怪物。
@@ -1595,7 +1609,22 @@ class AbyssShadowsTask(BaseBattleTask):
                               if self._key(region, card) not in unscored]
                 if not candidates:
                     continue
-                hp, card = self._preferred_card(candidates)
+                # 首扫先按战报血量预延后：已知低于该类阈值的怪不必逐个开怪物页确认，
+                # 全区都低于阈值时也只花战报读数，补扫再开页打
+                report_hp = {}
+                if defer_hp:
+                    for card in candidates:
+                        limit = self._low_hp_threshold(card['type'])
+                        if limit <= 0:
+                            continue
+                        hp = self._report_card_hp(card)
+                        report_hp[card['idx']] = hp
+                        if hp is not None and hp < limit:
+                            deferred.add(self._key(region, card))
+                    candidates = [card for card in candidates if self._key(region, card) not in deferred]
+                    if not candidates:
+                        continue
+                hp, card = self._preferred_card(candidates, report_hp)
                 if best is None or hp > best[0]:
                     best = (hp, region, card)
                 if threshold is not None and hp >= threshold:
@@ -1619,7 +1648,7 @@ class AbyssShadowsTask(BaseBattleTask):
             elif res is None and self._kill_mode(card['type']) and self._focus(region, card) is False:
                 return False
 
-    def _preferred_card(self, candidates):
+    def _preferred_card(self, candidates, report_hp=None):
         best_hp, best_card = -1, candidates[0]
         if self.config.get("Target Selection") not in self.TARGET_OPTIONS[1:]:
             return best_hp, best_card
@@ -1627,7 +1656,10 @@ class AbyssShadowsTask(BaseBattleTask):
         for card in candidates:
             if card['type'] != best_card['type']:
                 break
-            hp = self._report_card_hp(card)
+            if report_hp and card['idx'] in report_hp:
+                hp = report_hp[card['idx']]     # 首扫预延后已读过，直接复用
+            else:
+                hp = self._report_card_hp(card)
             if hp is not None and hp > best_hp:
                 best_hp, best_card = hp, card
         return best_hp, best_card

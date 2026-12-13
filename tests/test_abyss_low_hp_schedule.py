@@ -57,6 +57,23 @@ class LowHpScheduleTest(unittest.TestCase):
         task._fight_from_page = battle
         return task
 
+    def test_all_below_threshold_pre_defers_from_report_and_fights_healthiest_first(self):
+        """两类残血新怪都低于阈值：首扫只读战报直接延后、不开怪物页；补扫跨区比较，
+        从血量最高的怪打起。"""
+        health = {DRAGON: {0: 12}, PEACOCK: {0: 20}}
+        task = self._task(health, "延后补打")
+        opens = []
+        base_click = task.click_relative
+
+        def counting_click(x, y, **kw):
+            opens.append((x, y))
+            return base_click(x, y, **kw)
+
+        task.click_relative = counting_click
+        self.assertTrue(task._hunt_loop())
+        self.assertEqual(task.battles, [(f"{PEACOCK}#1", 10_000), (f"{DRAGON}#1", 10_000)])
+        self.assertEqual(len(opens), 2)       # 首扫零开页：延后判定全部来自战报血量
+
     def test_healthy_new_reward_first_then_tactic_decides_who_to_fight(self):
         healthy, low, previous = f"{WHITE}#1", f"{DRAGON}#1", f"{PEACOCK}#1"
         for tactic, tail in (("摸一下", [(low, 1), (previous, 6_000), (low, 9_999)]),

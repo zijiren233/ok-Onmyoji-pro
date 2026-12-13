@@ -226,6 +226,15 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         self.assertEqual((data["Elite Mode"], data["Elite Score"]), ("自定义成绩", 300))
         self.assertNotIn("Score Mode", data)
 
+        # 狭间首轮选怪旧默认《按卡位》跟随改为《区内优先高血量》（血量比较只在区内，
+        # 不跨区跑腿）；显式改过选怪方式的存档不动
+        data = {"Target Selection": "按卡位"}
+        _migrate_task_config(data, "AbyssShadowsTask.json")
+        self.assertEqual(data["Target Selection"], "区内优先高血量")
+        data = {"Target Selection": "跨区优先高血量"}
+        _migrate_task_config(data, "AbyssShadowsTask.json")
+        self.assertEqual(data["Target Selection"], "跨区优先高血量")
+
     def test_idle_home_anchor(self):
         """主页摸鱼锚点：首触只排期不摸鱼、到期消费一次、临近收尾不摸鱼、重入保护、队员禁用。"""
         stub = _stub_executor()

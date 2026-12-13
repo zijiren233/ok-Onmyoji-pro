@@ -136,6 +136,7 @@ def _fake_task():
     task._regions = list(task.BOOK_POINTS)
     task._order_cache = {}
     task._report_region_selected = lambda region: True
+    task._report_card_hp = lambda card: None      # 桩帧无战报血量：选怪默认区内时保持卡位顺序
     task._ghost_g = {}
     task._ghost_miss = {}
     task._ledger_save = lambda: None      # 单测不落盘（主循环用例另有计数桩）
@@ -545,6 +546,7 @@ class PlanAndPickTest(unittest.TestCase):
         # 三类模式默认同为奖励挡位；其余顶层配置默认值与声明齐备
         self.assertEqual([task.default_config[k] for k in ("Elite Mode", "General Mode", "Boss Mode")],
                          ["奖励挡位"] * 3)
+        self.assertEqual(task.default_config["Target Selection"], task.TARGET_OPTIONS[1])
         self.assertEqual(task.default_config["After Round"], "回打达标后帮打")
         self.assertEqual(task.config_type["After Round"]["options"], task.AFTER_ROUND_OPTIONS)
         self.assertEqual([task.default_config[k] for k in
