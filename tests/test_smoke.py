@@ -189,22 +189,26 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         self.assertFalse(_migrate_task_config(data, "SoulZonesTask.json"))
         self.assertEqual(data, {"Humanize Enable": True, "Team Name": "一阵"})
 
-        # 狭间「低血量延后」旧发布默认 30 升到新默认 40：仅旧默认值跟随（配置档案同改），
-        # 自定义过的其他值（含 0=关闭）不动。 AbyssShadowsTask.json 还会走顺序迁移
-        #（补顺序版本键），因此只断言本键的值，不断言整体 changed。
-        for value, want in ((30, 40), (0, 0), (35, 35), (40, 40), (100, 100)):
+        # 狭间旧全局《低血量延后》拆成三类各自的阈值：旧发布默认值（30/40）跟随改「自动」
+        #（每类按模式推导更优阈值，配置档案同改），自定义过的数值就近取 5% 档保留，
+        # 0=关闭原样保留。 AbyssShadowsTask.json 还会走顺序迁移（补顺序版本键），
+        # 因此只断言阈值键的值，不断言整体 changed。
+        for value, want in ((30, "自动"), (40, "自动"), (0, "0"), (35, "35"), (33, "35"),
+                            (100, "100"), ("abc", "自动")):
             with self.subTest(value=value):
                 data = {"Low HP Skip": value}
                 _migrate_task_config(data, "AbyssShadowsTask.json")
-                self.assertEqual(data["Low HP Skip"], want)
+                self.assertEqual([data[k] for k in ("Elite Low HP Skip", "General Low HP Skip",
+                                                    "Boss Low HP Skip")], [want] * 3)
+                self.assertNotIn("Low HP Skip", data)
         data = {"Low HP Skip": 30, "_abyss_order_version": 1,
                 "Region Order": "1,2,3,4", "Challenge Order": "3,2,1"}
         self.assertTrue(_migrate_task_config(data, "AbyssShadowsTask.json"))
-        self.assertEqual(data["Low HP Skip"], 40)
-        # 配置档案（is_profile=True 跳过顺序迁移）同样跟随新默认
+        self.assertEqual(data["Elite Low HP Skip"], "自动")
+        # 配置档案（is_profile=True 跳过顺序迁移）同样迁移
         data = {"Low HP Skip": 30}
         self.assertTrue(_migrate_task_config(data, "AbyssShadowsTask.json", is_profile=True))
-        self.assertEqual(data["Low HP Skip"], 40)
+        self.assertEqual(data["Elite Low HP Skip"], "自动")
 
         # 狭间旧版全局《成绩模式》拆成三类各自的模式（配置档案同改）：旧值套用到三个新键，
         # 旧键移除；迁移后各自改过也不再被覆盖（幂等）。

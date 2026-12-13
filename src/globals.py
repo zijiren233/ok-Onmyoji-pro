@@ -34,7 +34,7 @@ from src.tasks.SecretTask import SecretTask
 from src.tasks.UberBossTask import UberBossTask
 from src.tasks.HuntTask import HuntTask
 from src.tasks.GateTask import GateTask
-from src.tasks.AbyssShadowsTask import AbyssShadowsTask, migrate_score_modes
+from src.tasks.AbyssShadowsTask import AbyssShadowsTask, migrate_low_hp_skips, migrate_score_modes
 from src.tasks.GoryouRealmTask import GoryouRealmTask
 from src.tasks.BondlingTask import BondlingTask
 from src.tasks.TrueOrochiTask import TrueOrochiTask
@@ -158,14 +158,10 @@ def _migrate_task_config(data, filename, *, is_profile=False):
     elif filename == "AbyssShadowsTask.json" and not is_profile:
         changed = abyss_order.migrate_orders(data)
         changed |= abyss_order.repair_order_types(data, logger.warning)
-    if filename == "AbyssShadowsTask.json" and \
-            data.get("Low HP Skip") == AbyssShadowsTask.LOW_HP_SKIP_LEGACY_DEFAULT:
-        # 狭间「低血量延后」旧发布默认升到新默认：存档仍是旧默认值时跟随（配置档案
-        # 也同改），用户自定义过的其他值（含 0=关闭）一律不动
-        data["Low HP Skip"] = AbyssShadowsTask.LOW_HP_SKIP_DEFAULT
-        changed = True
     if filename == "AbyssShadowsTask.json":
-        # 狭间旧版全局《成绩模式》拆成三类各自的模式（配置档案同改），迁移后旧键移除
+        # 狭间旧全局《低血量延后》拆成三类各自的阈值（旧发布默认跟随改「自动」，
+        # 配置档案同改），旧全局《成绩模式》拆成三类各自的模式；两者迁移后旧键移除
+        changed |= migrate_low_hp_skips(data)
         changed |= migrate_score_modes(data)
     humanize = data.get("Humanize")
     if isinstance(humanize, str):

@@ -16,7 +16,8 @@ PANTHER = "黑豹暗域"
 class LowHpScheduleTest(unittest.TestCase):
     def _task(self, health, tactic, after="回打达标", **config):
         task = _fake_task()
-        task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 1, "Low HP Tactic": tactic,
+        task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 1, "Elite Low HP Skip": "30",
+                            "Low HP Tactic": tactic,
                             "After Round": after, "Target Selection": "跨区优先高血量", **config})
         task.enter_region = lambda _: True
         task.wait_assembly = lambda: "ready"
@@ -123,7 +124,7 @@ class LowHpScheduleTest(unittest.TestCase):
         for threshold, hp in ((0, 0), (30, None), (30, 30)):
             for tactic in ("摸一下", "延后补打"):
                 with self.subTest(threshold=threshold, hp=hp, tactic=tactic):
-                    task = self._task({DRAGON: {0: hp}}, tactic, **{"Low HP Skip": threshold})
+                    task = self._task({DRAGON: {0: hp}}, tactic, **{"Elite Low HP Skip": str(threshold)})
                     self.assertTrue(task._hunt_loop())
                     self.assertEqual(task.battles, [(f"{DRAGON}#1", 10_000)])
 
@@ -141,7 +142,7 @@ class LowHpScheduleTest(unittest.TestCase):
         for threshold, hp in ((0, 5), (30, 45)):
             with self.subTest(threshold=threshold):
                 task = self._task({DRAGON: {0: 91, 1: hp}, PEACOCK: {0: 82}}, "摸一下",
-                                  **{"Low HP Skip": threshold})
+                                  **{"Elite Low HP Skip": str(threshold)})
                 task._ledger.fought(high_hp, "elite", 1, reward=True)
                 task._ledger.fought(close_to_score, "elite", 9_000, reward=True)
                 self.assertTrue(task._hunt_loop())
@@ -161,7 +162,8 @@ class LowHpScheduleTest(unittest.TestCase):
         for after in ("退出", "回打达标", "帮打", "回打达标后帮打"):
             with self.subTest(after=after):
                 task = self._task(health, "延后补打", after, **{
-                    **all_modes("摸一下"), "Low HP Skip": 100,
+                    **all_modes("摸一下"),
+                    **dict.fromkeys(("Elite Low HP Skip", "General Low HP Skip", "Boss Low HP Skip"), "0"),
                     "General Tier": "不打", "Boss Tier": "不打", "Target Selection": "按卡位",
                 })
                 task._read_hp = lambda: self.fail("独立摸一下无需比对怪物详情血量")

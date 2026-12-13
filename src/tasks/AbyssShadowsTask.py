@@ -7,7 +7,7 @@ from src.task_settings import configure_preset_settings, order_settings, show_wh
 from src.tasks import abyss_guide, abyss_order
 from src.tasks.abyss_ledger import AbyssLedger
 from src.tasks.stop_navigation import default_return_action, queue_return_home
-from src.tasks.abyss_vision import bar_max_hp, hp_fill_ratio, region_label_selected, report_card_hp, seal_binary
+from src.tasks.abyss_vision import bar_max_hp, hp_base, hp_fill_ratio, region_label_selected, report_card_hp, seal_binary
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.battle_readings import ConsecutiveThreshold, read_battle_score
 
@@ -60,6 +60,19 @@ def _bounded_integer(raw, maximum):
 # 由 migrate_score_modes 迁移成每类一个模式。
 MODE_OPTIONS = ("奖励挡位", "自定义成绩", "摸一下", "限时打满", "打死为止")
 MODE_KEYS = {'elite': 'Elite Mode', 'general': 'General Mode', 'boss': 'Boss Mode'}
+TIER_KEYS = {'elite': 'Elite Tier', 'general': 'General Tier', 'boss': 'Boss Tier'}
+SCORE_KEYS = {'elite': 'Elite Score', 'general': 'General Score', 'boss': 'Boss Score'}
+# 三类各自的《低血量延后》阈值键：下拉选「自动」（按模式推导）或手动百分比（0=关闭）。
+# 旧版是全局单键（Low HP Skip），由 migrate_low_hp_skips 迁移。
+LOW_HP_KEYS = {'elite': 'Elite Low HP Skip', 'general': 'General Low HP Skip', 'boss': 'Boss Low HP Skip'}
+LOW_HP_SKIP_OPTIONS = ["自动"] + [str(value) for value in range(0, 101, 5)]
+# 自动阈值的固定档：摸一下只需打出 1 点，仅把低于 10%、几乎撑不到出手的怪留到扫完
+# 顺手处理；限时打满没有成绩目标可依，沿用原全局默认 40%（打死为止不延后，
+# 见 _auto_low_hp_threshold）。
+LOW_HP_TAP_SKIP_DEFAULT = 10
+LOW_HP_TIMED_SKIP_DEFAULT = 40
+# 旧全局《低血量延后》发布过的默认值：迁移时视为「没自定义过」，跟随改为自动。
+LEGACY_LOW_HP_DEFAULTS = (30, 40)
 
 def _type_mode(config, card_type):
     """配置字典里该类型的成绩模式；未设置或非法值按「奖励挡位」处理。"""
@@ -98,6 +111,33 @@ def migrate_score_modes(data):
         data[key] = legacy
     del data["Score Mode"]
     return True
+
+def migrate_low_hp_skips(data):
+    """旧版全局《低血量延后》迁移为三类各自的阈值；返回是否有改动。
+
+    仍是旧发布默认值（30/40）的存档跟随改为「自动」——每类按自己的模式和目标推导
+    更合理的阈值；自定义过的数值就近取 5% 档保留为手动值，0=关闭原样保留。
+    幂等：旧键不在时不动作。
+    """
+    if "Low HP Skip" not in data:
+        return False
+    number = _bounded_integer(data.pop("Low HP Skip"), 100)
+    if number is None or number in LEGACY_LOW_HP_DEFAULTS:
+        value = "自动"
+    else:
+        value = str(min(100, max(0, int(round(number / 5) * 5))))
+    for key in LOW_HP_KEYS.values():
+        data[key] = value
+    return True
+
+def _type_low_hp_threshold(config, card_type):
+    """配置字典里该类型的延后阈值（%）：手动值或自动推导，非法值按自动。"""
+    text = str(config.get(LOW_HP_KEYS[card_type]) or "自动").strip()
+    if text != "自动":
+        number = _bounded_integer(text, 100)
+        if number is not None:
+            return number
+    return AbyssShadowsTask._auto_low_hp_threshold(config, card_type)
 
 def _tier_tables(damage, rewards, type_zh, extreme, defaults):
     rows = []
@@ -222,8 +262,9 @@ class AbyssShadowsTask(BaseBattleTask):
     # 固定的成绩目标估值。「极」参考双倍血量场次的玩家攻略。
     TIER_ESTIMATE_SCALE = {'极': 2.0, '难': 1.0, '普': 0.66, '易': 0.33}
     TYPE_ZH = abyss_order.TYPE_ZH
-    TIER_KEYS = {'elite': 'Elite Tier', 'general': 'General Tier', 'boss': 'Boss Tier'}
-    SCORE_KEYS = {'elite': 'Elite Score', 'general': 'General Score', 'boss': 'Boss Score'}
+    TIER_KEYS = TIER_KEYS
+    SCORE_KEYS = SCORE_KEYS
+    LOW_HP_KEYS = LOW_HP_KEYS
     # 三个默认档位在原表中均有两次随机奖励。
     DEFAULT_TIERS = {'elite': '2档', 'general': '3档', 'boss': '3档'}
     # 「流程」页签的奖励档位表（与上面的档位数据、默认档位同源，见 _tier_tables）
@@ -234,11 +275,6 @@ class AbyssShadowsTask(BaseBattleTask):
     LOW_HP_TACTICS = ['延后补打', '摸一下']  # 首项是旧配置值，界面显示「补打」。
     TARGET_OPTIONS = ('按卡位', '区内优先高血量', '跨区优先高血量')
     DEFAULT_CROSS_REGION_HP = 80
-    # 低血量延后默认阈值 40：低于它的残血怪留到全区扫完再回头处理，40 起步更贴近
-    # 「快被打完的怪不值得专程跑一趟」的体感。旧发布默认 30，启动迁移把仍为 30 的
-    # 存档升到 40（globals._migrate_task_config），自定义过的其他值一律不动。
-    LOW_HP_SKIP_DEFAULT = 40
-    LOW_HP_SKIP_LEGACY_DEFAULT = 30
     ASSEMBLY_WAIT = 240                             # 集结期兜底上限（官方 3 分钟 + 余量）
     STALL_GIVEUP = 3                                # 同一只怪连续未读到正分的场数上限
     # 活动结束时正在进行的挑战也会结算，只需预留进场和首轮出手时间。
@@ -283,7 +319,9 @@ class AbyssShadowsTask(BaseBattleTask):
             "Refight Cap": 0,
             "Tier Difficulty": "跟随挑战难度",
             "Low HP Tactic": "延后补打",
-            "Low HP Skip": self.LOW_HP_SKIP_DEFAULT,
+            "Elite Low HP Skip": "自动",
+            "General Low HP Skip": "自动",
+            "Boss Low HP Skip": "自动",
             "Challenge Order": self.DEFAULT_TYPE_ORDER,
             abyss_order.ORDER_VERSION: 1,
             "Region Order": self.DEFAULT_REGION_ORDER,
@@ -315,7 +353,11 @@ class AbyssShadowsTask(BaseBattleTask):
             "Target Selection": {"type": "drop_down", "options": list(self.TARGET_OPTIONS),
                                  "sub_configs": {"跨区优先高血量": ["Cross Region HP"]}},
             "Cross Region HP": {"min": 0, "max": 100},
-            "Low HP Skip": {"min": 0, "max": 100},
+            # 每类一个延后阈值：自动按该类模式推导，或手动百分比（0=关闭）
+            **{
+                LOW_HP_KEYS[card_type]: {"type": "drop_down", "options": list(LOW_HP_SKIP_OPTIONS)}
+                for card_type in self.QUOTA
+            },
             "Low HP Tactic": {"type": "drop_down", "options": list(self.LOW_HP_TACTICS)},
             # 档位下拉的档数跟随档位表数据（精英 5 档、副将/首领 6 档），不另抄一份
             **{key: {"type": "drop_down", "options": self._tier_options(t)}
@@ -323,20 +365,22 @@ class AbyssShadowsTask(BaseBattleTask):
         })
         configure_preset_settings(self.config_type)
         mode_keys = tuple(MODE_KEYS.values())
+        skip_keys = tuple(LOW_HP_KEYS.values())
         show_when(self.config_type, "Difficulty", "Open Enable", "Tier Difficulty", *mode_keys,
                   condition=lambda cfg: cfg.get("Open Enable") or
                   (any(_type_mode(cfg, t) == "奖励挡位" for t in MODE_KEYS)
                    and cfg.get("Tier Difficulty") == "跟随挑战难度"))
         show_when(self.config_type, "Tier Difficulty", *mode_keys,
                   condition=lambda cfg: any(_type_mode(cfg, t) == "奖励挡位" for t in MODE_KEYS))
-        for key in ("Refight Cap", "Low HP Skip", "After Round"):
+        for key in ("Refight Cap", "After Round"):
             show_when(self.config_type, key, *mode_keys,
                       condition=lambda cfg: any(_type_mode(cfg, t) != "摸一下" for t in MODE_KEYS))
         show_when(self.config_type, "Help Low HP First", "After Round", *mode_keys,
                   condition=lambda cfg: "help" in _after_round_stages(cfg))
-        show_when(self.config_type, "Low HP Tactic", "Low HP Skip", *mode_keys,
-                  condition=lambda cfg: any(_type_mode(cfg, t) in ("奖励挡位", "自定义成绩") for t in MODE_KEYS)
-                  and _bounded_integer(cfg.get("Low HP Skip"), 100) != 0)
+        # 残血战术只对设为成绩目标且阈值大于 0 的类型有意义
+        show_when(self.config_type, "Low HP Tactic", *skip_keys, *mode_keys,
+                  condition=lambda cfg: any(_type_mode(cfg, t) in ("奖励挡位", "自定义成绩")
+                                            and _type_low_hp_threshold(cfg, t) > 0 for t in MODE_KEYS))
         self.config_description.update({
             "Open Enable": "会长或副会长可代开活动。开启会消耗寮勋章，当天无法再打道馆。",
             "Difficulty": "选择代开活动的难度。奖励挡位设为「跟随挑战难度」时，也用此难度计算成绩目标。代开易、普、难、极分别消耗 300、600、900、900 寮勋章。",
@@ -366,8 +410,15 @@ class AbyssShadowsTask(BaseBattleTask):
             },
             "Refight Cap": "活动中同一只怪最多挑战几场。回打和帮打共用该上限，0 表示不限。",
             "Tier Difficulty": "默认采用代开设置中的挑战难度（初始为极）。参加他人开启的活动时，可在此指定实际难度。难模式使用奖励表原值，极模式按双倍血量场次估算。",
-            "Low HP Tactic": "各区还能拿新奖励的怪都低于阈值时生效，只作用于设为奖励挡位或自定义成绩的类型。「摸一下」先给这类怪每只打出 1 点，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。",
-            "Low HP Skip": "先打血量达到阈值的新奖励怪。低于阈值的留到所有区域扫完，读不到血量时按正常目标打。填 0 关闭。",
+            "Low HP Tactic": "各区低于该类阈值的残血新怪留到四区扫完再处理。「摸一下」先给设为奖励挡位或自定义成绩、且阈值大于 0 的类型逐只打出 1 点占名额，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。",
+            **{
+                LOW_HP_KEYS[card_type]: (
+                    f"{self.TYPE_ZH[card_type]}的残血延后阈值。「自动」按{self.TYPE_ZH[card_type]}的成绩模式推导："
+                    "奖励挡位和自定义成绩取「目标伤害 ÷ 怪物总血量」的占比，残血怪剩余血量够不到目标的先延后"
+                    "（目标与血量按同一难度缩放，占比与难度无关）；摸一下只延后低于 10% 几乎必死的怪；"
+                    "限时打满按 40%；打死为止不延后。手动选择百分比覆盖自动值，0 关闭延后。")
+                for card_type in self.QUOTA
+            },
             "Challenge Order": "1 精英、2 副将、3 首领。用英文逗号排列全部编号，每个填一次。默认 3,2,1，首轮和帮打优先首领。补成绩时优先看成绩差额或剩余血量，同等条件按此顺序。",
             "Region Order": "1 神龙、2 孔雀、3 白藏主、4 黑豹。用英文逗号排列全部编号，每个填一次。默认 1,2,3,4。",
             "Target Selection": "同一类型中，按卡位或按战报血量选怪。跨区时按区域顺序查找，均未达到开打血量时选血量最高的怪。",
@@ -392,7 +443,8 @@ class AbyssShadowsTask(BaseBattleTask):
                        "General Mode", "General Tier", "General Score",
                        "Boss Mode", "Boss Tier", "Boss Score",
                        "Tier Difficulty",
-                       "Refight Cap", "Low HP Skip", "Low HP Tactic",
+                       "Elite Low HP Skip", "General Low HP Skip", "Boss Low HP Skip",
+                       "Refight Cap", "Low HP Tactic",
                        "Challenge Order", "Region Order",
                        "Target Selection", "Cross Region HP", "After Round", "Help Low HP First",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限",
@@ -404,13 +456,18 @@ class AbyssShadowsTask(BaseBattleTask):
         """档位下拉选项：不打 + 各档（档数跟随档位表数据，不另抄一份）。"""
         return ['不打'] + [f'{i}档' for i in range(1, len(cls.TIER_DAMAGE[card_type]) + 1)]
 
+    @classmethod
+    def _tier_bounds_for(cls, config, card_type):
+        """所选难度下各档使用的成绩目标（点），读取配置字典（供自动阈值推导复用）。"""
+        diff = str(config.get("Tier Difficulty") or "跟随挑战难度")
+        if diff == "跟随挑战难度":
+            diff = str(config.get("Difficulty") or "极")
+        multiplier = cls.TIER_ESTIMATE_SCALE.get(diff, cls.TIER_ESTIMATE_SCALE['极'])
+        return _tier_estimates(cls.TIER_DAMAGE[card_type], multiplier)
+
     def _tier_bounds(self, card_type):
         """所选难度下各档使用的成绩目标，单位为点。"""
-        diff = str(self.config.get("Tier Difficulty") or "跟随挑战难度")
-        if diff == "跟随挑战难度":
-            diff = str(self.config.get("Difficulty") or "极")
-        multiplier = self.TIER_ESTIMATE_SCALE.get(diff, self.TIER_ESTIMATE_SCALE['极'])
-        return _tier_estimates(self.TIER_DAMAGE[card_type], multiplier)
+        return self._tier_bounds_for(self.config, card_type)
 
     def _mode(self, card_type):
         """该类型的成绩模式。"""
@@ -433,14 +490,62 @@ class AbyssShadowsTask(BaseBattleTask):
             return 0
         return self._tier_bounds(card_type)[n - 1]
 
-    def _tier_index(self, card_type):
+    @classmethod
+    def _tier_index_for(cls, config, card_type):
         """挡位配置解析成档序（1 起）；不打/非法返回 0。"""
-        tier = str(self.config.get(self.TIER_KEYS[card_type]) or '不打').strip()
+        tier = str(config.get(cls.TIER_KEYS[card_type]) or '不打').strip()
         try:
             n = int(tier[:-1]) if tier.endswith('档') else 0
         except ValueError:
             n = 0
-        return n if 0 < n <= len(self.TIER_DAMAGE[card_type]) else 0
+        return n if 0 < n <= len(cls.TIER_DAMAGE[card_type]) else 0
+
+    def _tier_index(self, card_type):
+        """挡位配置解析成档序（1 起）；不打/非法返回 0。"""
+        return self._tier_index_for(self.config, card_type)
+
+    @classmethod
+    def _configured_target(cls, config, card_type):
+        """配置字典里该类的成绩目标（点）：奖励挡位取所选档位、自定义成绩取填写值；
+        不打或非法配置返回 0。供阈值推导使用，静默解析。"""
+        mode = _type_mode(config, card_type)
+        if mode == "自定义成绩":
+            score = _bounded_integer(config.get(cls.SCORE_KEYS[card_type]), None)
+            return (score or 0) * 10_000
+        if mode != "奖励挡位":
+            return 0
+        n = cls._tier_index_for(config, card_type)
+        if not n:
+            return 0
+        return cls._tier_bounds_for(config, card_type)[n - 1]
+
+    @classmethod
+    def _auto_low_hp_threshold(cls, config, card_type):
+        """按该类模式和成绩目标推导「低血量延后」默认阈值（%）。
+
+        奖励挡位/自定义成绩取目标伤害对怪物总血量的占比：残血怪剩余血量够不到目标时，
+        打满一场也到不了档位，留到扫完按残血战术处理（目标与血量按同一难度倍率缩放，
+        占比与难度无关）。摸一下只需打出 1 点，仅延后几乎必死的怪；打死为止正好快速
+        击杀残血怪占名额，不延后；限时打满没有目标可依，沿用经验默认。
+        """
+        mode = _type_mode(config, card_type)
+        if mode == "摸一下":
+            return LOW_HP_TAP_SKIP_DEFAULT
+        if mode == "限时打满":
+            return LOW_HP_TIMED_SKIP_DEFAULT
+        if mode == "打死为止":
+            return 0
+        target = cls._configured_target(config, card_type)
+        if target <= 0:
+            return 0
+        diff = str(config.get("Tier Difficulty") or "跟随挑战难度")
+        if diff == "跟随挑战难度":
+            diff = str(config.get("Difficulty") or "极")
+        hp_max = hp_base(card_type) * cls.TIER_ESTIMATE_SCALE.get(diff, cls.TIER_ESTIMATE_SCALE['极'])
+        ratio = target / hp_max
+        if ratio >= 1:
+            return 0
+        return int(ratio * 100)
 
     def _fight_target(self, card_type, region_key, early_exit=True, tap=False):
         """本场需打的点数。回打扣除该怪已结算的伤害，摸一下只需打出 1 点。"""
@@ -756,7 +861,9 @@ class AbyssShadowsTask(BaseBattleTask):
             self._close_monster_page()
             return 'failed', None
         reward = self._read_reward_left()
-        hp = self._read_hp() if self._mode(card['type']) != "摸一下" else None
+        threshold = self._low_hp_threshold(card['type'])
+        # 延后和残血战术都要按血量判断，阈值为 0（关闭）时才免读血量
+        hp = self._read_hp() if threshold > 0 else None
         if reward:
             self._note_reward_left(card['type'], reward)
             if require_reward and reward[0] == 0:
@@ -767,9 +874,8 @@ class AbyssShadowsTask(BaseBattleTask):
         self.log_info(f"怪物页就位：{'/'.join(b.name for b in tag or [])} "
                       f"奖励剩余 {reward[0] if reward else '?'} "
                       f"血量 {f'{hp:g}%' if hp is not None else '?'}")
-        low_hp = self._is_low_hp(hp)
+        low_hp = self._is_low_hp(hp, card['type'])
         if defer_hp and low_hp:
-            threshold = self._low_hp_threshold()
             self.log_info(f"{key} 血量 {hp:g}% 低于延后阈值 {threshold}%，先不打"
                           "（所有区域都没得打再回头打）")
             return ('deferred', hp) if self._close_monster_page() else ('failed', None)
@@ -1545,9 +1651,7 @@ class AbyssShadowsTask(BaseBattleTask):
 
     def _refight_stage(self):
         """按补奖励方式决定回打顺序。"""
-        if (self._ledger.data.get('low_hp_round')
-                and self.config.get("Low HP Tactic") == "摸一下" and self._score_targeted()
-                and self._low_hp_threshold() > 0):
+        if self._ledger.data.get('low_hp_round') and any(self._tap_low_hp(t) for t in self.QUOTA):
             return self._refight_by_hp()
         self.log_info("开始回打：奖励怪成绩未到目标的继续打，优先离下一档最近的")
         state = {'fought': 0}
@@ -1766,26 +1870,35 @@ class AbyssShadowsTask(BaseBattleTask):
             return 0
         return self._int_config("Refight Cap")
 
-    def _low_hp_threshold(self):
-        """「低血量延后阈值」（%），0=不启用。"""
-        return self._int_config("Low HP Skip")
+    def _low_hp_threshold(self, card_type):
+        """该类型的「低血量延后」阈值（%），0=不延后；「自动」按模式推导。"""
+        key = self.LOW_HP_KEYS[card_type]
+        text = str(self.config.get(key) or "自动").strip()
+        if text != "自动":
+            number = _bounded_integer(text, 100)
+            if number is not None:
+                return number
+            if key not in self._invalid_numbers:
+                self.log_warning(f"{self.TYPE_ZH[card_type]}低血量延后阈值 {text!r} 无效，按自动推导执行")
+                self._invalid_numbers.add(key)
+        return _type_low_hp_threshold(self.config, card_type)
 
     def _cross_region_hp(self):
         return self._int_config("Cross Region HP")
 
-    def _is_low_hp(self, hp):
-        """血量是否低于「低血量延后」阈值；阈值 0（未启用）或读不出（None）恒 False。"""
-        return hp is not None and 0 <= hp < self._low_hp_threshold()
+    def _is_low_hp(self, hp, card_type):
+        """血量是否低于该类型的延后阈值；阈值 0（未启用）或读不出（None）恒 False。"""
+        return hp is not None and 0 <= hp < self._low_hp_threshold(card_type)
 
     def _score_targeted(self):
         """是否有类型设为按成绩目标结算（奖励挡位/自定义成绩）。"""
         return any(self._mode(t) in ("奖励挡位", "自定义成绩") for t in self.QUOTA)
 
     def _tap_low_hp(self, card_type):
-        """检查残血场是否使用「摸一下」。仅用于有成绩目标的模式。"""
+        """检查残血场是否使用「摸一下」。仅用于设为成绩目标且阈值大于 0 的类型。"""
         return (self.config.get("Low HP Tactic") == "摸一下"
                 and self._mode(card_type) in ("奖励挡位", "自定义成绩")
-                and self._low_hp_threshold() > 0)
+                and self._low_hp_threshold(card_type) > 0)
 
     def _capped(self, key):
         """该怪场次是否已达「同怪连打上限」（0=不限）。"""
@@ -1822,7 +1935,8 @@ class AbyssShadowsTask(BaseBattleTask):
             rec = self._ledger.rec(key, t)
             if not self._type_open(t) or key in self._fought_run or rec['rw'] or not self._retry_allowed(key):
                 continue
-            if defer_hp and self._mode(t) != "摸一下" and (key in deferred or self._is_low_hp(rec['hp'])):
+            # 延后按各类自己的阈值判断：阈值 0 的类型（如打死为止）残血也照打
+            if defer_hp and (key in deferred or self._is_low_hp(rec['hp'], t)):
                 deferred.add(key)
                 continue
             out.append(card)

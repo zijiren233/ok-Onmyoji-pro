@@ -437,7 +437,7 @@ class PlanAndPickTest(unittest.TestCase):
         self.assertEqual(pick(), [1, 0])                        # 默认：残血怪照常回打（距 2 档最近）
         task.config["Low HP Tactic"] = "摸一下"
         self.assertEqual([c['idx'] for c in task._pick_refight(task.CARDS, region, by_gap=False)], [0, 1])
-        task.config["Low HP Skip"] = 0
+        task.config["Elite Low HP Skip"] = "0"
         self.assertEqual(pick(), [1, 0])
 
     def test_help_pick_skips_no_fight_types_and_capped(self):
@@ -485,6 +485,34 @@ class PlanAndPickTest(unittest.TestCase):
         task.config["Tier Difficulty"] = "未来难度"
         self.assertEqual(task._tier_bounds('elite')[1], 8_740_000)                          # 未知难度按极保守处理
 
+    def test_auto_low_hp_thresholds_follow_modes_and_targets(self):
+        """自动阈值=目标伤害对怪物总血量的占比：剩余血量够不到目标的残血怪延后；
+        摸一下只延后几乎必死的怪，打死为止不延后，限时打满沿用经验值。"""
+        task = _fake_task()
+        task.config["Difficulty"] = "难"                     # 精英总血量 3360 万、首领 13440 万
+        task.config.update({"Elite Mode": "奖励挡位", "Elite Tier": "2档"})
+        self.assertEqual(task._low_hp_threshold('elite'), 13)      # 437万 / 3360万
+        task.config["Elite Tier"] = "3档"
+        self.assertEqual(task._low_hp_threshold('elite'), 52)
+        task.config["Elite Tier"] = "5档"                           # 目标超过怪物总血量：不延后
+        self.assertEqual(task._low_hp_threshold('elite'), 0)
+        task.config["Elite Tier"] = "不打"
+        self.assertEqual(task._low_hp_threshold('elite'), 0)
+        task.config.update({"Boss Mode": "奖励挡位", "Boss Tier": "4档"})
+        self.assertEqual(task._low_hp_threshold('boss'), 32)        # 4381万 / 13440万
+        # 自定义成绩按同一条公式
+        task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 800})
+        self.assertEqual(task._low_hp_threshold('elite'), 23)       # 800万 / 3360万
+        task.config["Elite Score"] = 4000                           # 超过总血量：不延后
+        self.assertEqual(task._low_hp_threshold('elite'), 0)
+        # 其余模式取固定档
+        task.config.update({"Elite Mode": "摸一下", "General Mode": "限时打满", "Boss Mode": "打死为止"})
+        self.assertEqual([task._low_hp_threshold(t) for t in ('elite', 'general', 'boss')], [10, 40, 0])
+        # 目标与血量按同一难度缩放，占比与难度无关
+        task.config["Difficulty"] = "极"
+        task.config.update({"Elite Mode": "奖励挡位", "Elite Tier": "2档"})
+        self.assertEqual(task._low_hp_threshold('elite'), 13)       # 874万 / 6720万
+
     def test_default_targets_and_random_rewards(self):
         task = _fake_task()
         self.assertEqual([task._tier_target(t) for t in ('elite', 'general', 'boss')],
@@ -519,7 +547,8 @@ class PlanAndPickTest(unittest.TestCase):
                          ["奖励挡位"] * 3)
         self.assertEqual(task.default_config["After Round"], "回打达标后帮打")
         self.assertEqual(task.config_type["After Round"]["options"], task.AFTER_ROUND_OPTIONS)
-        self.assertEqual((task.default_config["Refight Cap"], task.default_config["Low HP Skip"]), (0, 40))
+        self.assertEqual([task.default_config[k] for k in
+                          ("Elite Low HP Skip", "General Low HP Skip", "Boss Low HP Skip")], ["自动"] * 3)
         self.assertEqual(task.default_config["Challenge Order"], "3,2,1")
         self.assertEqual(task.default_config["Tier Difficulty"], "跟随挑战难度")
         self.assertNotIn("Challenge Order", task.config_type)
@@ -542,7 +571,7 @@ class PlanAndPickTest(unittest.TestCase):
             self.assertIn('1 档 1 点、', desc)
             for tier, bound in enumerate(task.TIER_DAMAGE[card_type][1:], 2):
                 self.assertIn(f'{tier} 档 {bound * 2 // 10_000} 万', desc)
-        for key in ("After Round", "Refight Cap", "Low HP Skip", "Tier Difficulty"):
+        for key in ("After Round", "Refight Cap", "Elite Low HP Skip", "Tier Difficulty"):
             self.assertIn(key, task.config_description)
             self.assertIn(key, task.config_type)
 
@@ -603,13 +632,13 @@ class PlanAndPickTest(unittest.TestCase):
             config["Help Low HP First"] = True
             form = TaskSettingsForm(task, config, task.default_config, task.config_description, task.config_type)
             rows = form.config_widget_by_key
-            for setting, hidden in (("摸一下", True), ("自定义成绩", False)):
+            for setting, hidden in (("摸一下", True), ("奖励挡位", False)):
                 for key in ("Elite Mode", "General Mode", "Boss Mode"):
                     row = rows[key]
                     row.combo_box.setCurrentIndex(row.options.index(setting))
                 app.processEvents()
                 self.assertEqual(config["Elite Mode"], setting)
-                for key in ("After Round", "Help Low HP First", "Refight Cap", "Low HP Tactic", "Low HP Skip"):
+                for key in ("After Round", "Help Low HP First", "Refight Cap", "Low HP Tactic"):
                     self.assertEqual(rows[key].isHidden(), hidden, key)
                 self.assertFalse(rows["Challenge Order"].isHidden())
                 self.assertEqual(config["After Round"], "帮打")
@@ -619,7 +648,7 @@ class PlanAndPickTest(unittest.TestCase):
             app.processEvents()
             self.assertFalse(rows["After Round"].isHidden())
             self.assertTrue(rows["Elite Score"].isHidden())
-            self.assertFalse(rows["General Score"].isHidden())
+            self.assertFalse(rows["General Tier"].isHidden())
             form.close()
 
     def test_flow_tables_mirror_tier_data(self):
@@ -922,19 +951,26 @@ class SharedSourceWiringTest(unittest.TestCase):
         warnings = []
         task.log_warning = warnings.append
         for raw, want in ((30, 30), ('45', 45), (0, 0)):
-            task.config["Low HP Skip"] = raw
-            self.assertEqual(task._low_hp_threshold(), want, raw)
             task.config["Refight Cap"] = raw
             self.assertEqual(task._refight_cap(), want, raw)
         for raw in (None, 'abc', -5, 101, True, 0.8, float('nan'), float('inf')):
-            task.config.update({"Low HP Skip": raw, "Refight Cap": raw})
-            self.assertEqual(task._low_hp_threshold(), AbyssShadowsTask.LOW_HP_SKIP_DEFAULT)
+            task.config["Refight Cap"] = raw
             self.assertEqual(task._refight_cap(), 0)
-        self.assertEqual(len(warnings), 2)
+        self.assertEqual(len(warnings), 1)
         task.config.update({"Elite Mode": "自定义成绩", "Elite Score": "abc"})
         self.assertEqual(task._tier_target('elite'), 0)        # 非数字=不打该类型
         task.config["Elite Score"] = 312
         self.assertEqual(task._tier_target('elite'), 3_120_000)
+        # 每类延后阈值：手动值直读；非法值按自动推导并只告警一次
+        task.config.update({**all_modes("奖励挡位"), "Elite Tier": "2档"})
+        for raw, want in (('35', 35), ('0', 0), ('100', 100), (20, 20)):
+            task.config["Elite Low HP Skip"] = raw
+            self.assertEqual(task._low_hp_threshold('elite'), want, raw)
+        for raw in ('abc', -5, 101, None):
+            task.config["Elite Low HP Skip"] = raw
+            self.assertEqual(task._low_hp_threshold('elite'), 13)   # 自动：2 档 874万 / 6720万
+        # Refight Cap、Elite Score、精英延后阈值各在首次非法时告警一次
+        self.assertEqual(len(warnings), 3)
 
 
 @_requires_ok
@@ -1604,6 +1640,24 @@ class FightFlowTest(unittest.TestCase):
         task.texts = [TAG, CHALLENGE_BTN]
         self.assertEqual(task.fight_card(task.CARDS[0], '神龙暗域#2', defer_hp=True)[0], 'ok')
 
+    def test_hit_once_auto_threshold_defers_almost_dead(self):
+        """摸一下的自动阈值 10%：怪物页读到 5% 时首扫延后（几乎必死的怪不值得专程跑），
+        补扫照常摸；阈值不需要手动配置。"""
+        task = self._battle_task(mode="摸一下")
+        task._close_monster_page = lambda: True
+        task.texts = [TAG, CHALLENGE_BTN, (0.502, 0.750, '5.00%')]
+
+        def on_click(kind, key):
+            if kind == 'box' and key == '挑战':
+                task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])
+            elif kind == 'rel' and key == CONTINUE_CENTER:
+                task.texts.clear()
+
+        task.on_click = on_click
+        self.assertEqual(task.fight_card(task.CARDS[0], '神龙暗域#1', defer_hp=True),
+                         ('deferred', 5.0))
+        self.assertEqual(task.fight_card(task.CARDS[0], '神龙暗域#1', defer_hp=False)[0], 'ok')
+
     def test_tap_low_hp_exits_at_first_score(self):
         """残血场读到首个正数即可摸一下，0 和无关数字都不能触发退出。"""
         import src.tasks.AbyssShadowsTask as ab
@@ -1621,6 +1675,7 @@ class FightFlowTest(unittest.TestCase):
             try:
                 task = self._battle_task(mode=mode, tier="5档")
                 task.config["Low HP Tactic"] = tactic
+                task.config["Elite Low HP Skip"] = "30"   # 残血战术需要阈值大于 0
                 task.config["Elite Score"] = 500
                 score = (0.162, 0.186, points)
                 task.texts = [TAG, CHALLENGE_BTN, (0.502, 0.750, hp_text), SCORE_LABEL, score]
@@ -2824,7 +2879,7 @@ class AbyssOcrFrameTest(unittest.TestCase):
                 _set_vision_frame(task, '278')
 
         with (patch.object(task, '_ledger', AbyssLedger()),
-              patch.object(task, 'config', dict(task.default_config, **{'Low HP Skip': 90})),
+              patch.object(task, 'config', dict(task.default_config, **{'General Low HP Skip': '90'})),
               patch.object(task, 'region_state', return_value=None),
               patch.object(task, 'click_relative', side_effect=click),
               patch.object(task, 'wait_ocr', side_effect=lambda match, box, **_: task.ocr(match=match, box=box)),

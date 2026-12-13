@@ -100,7 +100,8 @@ class TaskSettingsTest(unittest.TestCase):
             form.show()
             form.activateWindow()
             self.app.processEvents()
-            for difficulty, expected in (("跟随挑战难度", "Difficulty"), ("难", "Refight Cap")):
+            # 每类延后阈值行恒显：难度行隐藏后，Tab 落到下一个可见行（精英延后阈值）
+            for difficulty, expected in (("跟随挑战难度", "Difficulty"), ("难", "Elite Low HP Skip")):
                 tier = rows["Tier Difficulty"].combo_box
                 tier.setCurrentIndex(rows["Tier Difficulty"].options.index(difficulty))
                 tier.setFocus()

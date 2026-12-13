@@ -9,7 +9,8 @@ from tests.test_abyss_shadows import _fake_task, all_modes
 class AbyssTargetOrderTest(unittest.TestCase):
     def _task(self, monsters, selection="跨区优先高血量"):
         task = _fake_task()
-        task.config.update({"Target Selection": selection, "After Round": "退出", "Low HP Skip": 0})
+        task.config.update({"Target Selection": selection, "After Round": "退出",
+                            **dict.fromkeys(("Elite Low HP Skip", "General Low HP Skip", "Boss Low HP Skip"), "0")})
         task.events = []
         task._ledger_load = lambda: None
         task._close_report_if_open = lambda: None
@@ -233,7 +234,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         for tactic in ("摸一下", "延后补打"):
             with self.subTest(tactic=tactic):
                 task = self._task({"孔雀暗域": {0: 60}, "白藏主暗域": {0: 100}})
-                task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 1, "Low HP Skip": 30,
+                task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 1, "Elite Low HP Skip": "30",
                                     "Low HP Tactic": tactic, "Refight Cap": 2})
                 task._ledger.data["low_hp_round"] = True
                 task._ledger.fought("神龙暗域#1", "elite", 10_000, reward=True)
@@ -305,7 +306,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         dragon, peacock = '神龙暗域', '孔雀暗域'
         monsters = {peacock: {0: 60, 3: None, 4: 100, 5: 60}, dragon: {0: 97, 1: 60, 2: 99, 3: 100}}
         task = self._task(monsters)
-        task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': 30, 'Refight Cap': 2,
+        task.config.update({'Low HP Tactic': '摸一下', 'Elite Low HP Skip': '30', 'Refight Cap': 2,
                             'Region Order': '2,1,3,4', 'Challenge Order': '3,1,2',
                             **all_modes('自定义成绩'), 'Elite Score': 1, 'General Score': 1, 'Boss Score': 1})
         task._regions = task._region_order()
@@ -337,7 +338,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
     def test_hp_tie_prefers_configured_region_then_type(self):
         dragon, peacock = '神龙暗域', '孔雀暗域'
         task = self._task({dragon: {3: 60}, peacock: {0: 60, 3: 60}})
-        task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': 30, 'Elite Mode': '自定义成绩',
+        task.config.update({'Low HP Tactic': '摸一下', 'Elite Low HP Skip': '30', 'Elite Mode': '自定义成绩',
                             'Region Order': '2,1,3,4', 'Challenge Order': '2,1,3',
                             'Elite Score': 1, 'General Score': 1, 'Refight Cap': 2})
         task._regions = task._region_order()
@@ -352,7 +353,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         for low_hp_round, threshold in ((False, 30), (True, 0)):
             with self.subTest(low_hp_round=low_hp_round, threshold=threshold):
                 task = self._task({dragon: {0: 90, 1: 10}})
-                task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': threshold,
+                task.config.update({'Low HP Tactic': '摸一下', 'Elite Low HP Skip': str(threshold),
                                     'Elite Mode': '自定义成绩', 'Elite Score': 1, 'Refight Cap': 2})
                 task._regions = task._region_order()
                 task._ledger.data['low_hp_round'] = low_hp_round
@@ -382,7 +383,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
 
     def test_deferred_card_from_previous_run_is_swept_after_healthy_cards(self):
         task = self._task({"神龙暗域": {0: 95, 5: 10}})
-        task.config["Low HP Skip"] = 30
+        task.config["Boss Low HP Skip"] = "30"
         task._ledger.rec("神龙暗域#6", "boss")["hp"] = 10
         self.assertTrue(task._hunt_loop())
         self.assertEqual(self._fights(task), ["神龙暗域#1", "神龙暗域#6"])
@@ -419,7 +420,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
 
     def test_low_hp_in_detail_defers_the_target_even_with_high_report_hp(self):
         task = self._task({"神龙暗域": {5: 100}, "孔雀暗域": {5: 89}})
-        task.config["Low HP Skip"] = 30
+        task.config["Boss Low HP Skip"] = "30"
         calls = []
         def fight(card, key, defer_hp, **kwargs):
             calls.append((key, defer_hp))

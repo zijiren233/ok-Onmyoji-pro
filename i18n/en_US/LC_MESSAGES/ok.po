@@ -31,6 +31,9 @@ msgstr ""
 msgid "Boss Mode"
 msgstr "Boss Mode"
 
+msgid "Boss Low HP Skip"
+msgstr "Boss Low HP Skip"
+
 msgid "Boss Score"
 msgstr "Boss Target (10k)"
 
@@ -101,6 +104,9 @@ msgstr ""
 msgid "Elite Mode"
 msgstr "Elite Mode"
 
+msgid "Elite Low HP Skip"
+msgstr "Elite Low HP Skip"
+
 msgid "Elite Score"
 msgstr "Elite Target (10k)"
 
@@ -130,6 +136,9 @@ msgstr ""
 
 msgid "General Mode"
 msgstr "General Mode"
+
+msgid "General Low HP Skip"
+msgstr "General Low HP Skip"
 
 msgid "General Score"
 msgstr "General Target (10k)"
@@ -162,6 +171,9 @@ msgstr "Defer Low HP"
 
 msgid "Low HP Tactic"
 msgstr "Priority when only low-health reward targets remain"
+
+msgid "自动"
+msgstr "Auto"
 
 msgid "延后补打"
 msgstr "Improve scores"
@@ -404,6 +416,18 @@ msgstr "Maximum fights per monster, including score retries and cleanup. Set to 
 
 msgid "默认采用代开设置中的挑战难度（初始为极）。参加他人开启的活动时，可在此指定实际难度。难模式使用奖励表原值，极模式按双倍血量场次估算。"
 msgstr "The default uses the configured opening difficulty (initially Extreme). When joining another player's event, select its actual difficulty here. Hard uses the reward table directly. Extreme uses estimates from double-health runs."
+
+msgid "精英的残血延后阈值。「自动」按精英的成绩模式推导：奖励挡位和自定义成绩取「目标伤害 ÷ 怪物总血量」的占比，残血怪剩余血量够不到目标的先延后（目标与血量按同一难度缩放，占比与难度无关）；摸一下只延后低于 10% 几乎必死的怪；限时打满按 40%；打死为止不延后。手动选择百分比覆盖自动值，0 关闭延后。"
+msgstr "The elite low-health defer threshold. Auto derives it from the elite score mode: Reward tier and Custom score use the ratio of the target damage to a monster's max health, deferring monsters whose remaining health cannot reach the target; Hit once defers only monsters below 10% that are almost certain to die; Fight to the time limit uses 40%; Fight until defeated does not defer. A manual percentage overrides the auto value, 0 disables deferring."
+
+msgid "副将的残血延后阈值。「自动」按副将的成绩模式推导：奖励挡位和自定义成绩取「目标伤害 ÷ 怪物总血量」的占比，残血怪剩余血量够不到目标的先延后（目标与血量按同一难度缩放，占比与难度无关）；摸一下只延后低于 10% 几乎必死的怪；限时打满按 40%；打死为止不延后。手动选择百分比覆盖自动值，0 关闭延后。"
+msgstr "The general low-health defer threshold. Auto derives it from the general score mode: Reward tier and Custom score use the ratio of the target damage to a monster's max health, deferring monsters whose remaining health cannot reach the target; Hit once defers only monsters below 10% that are almost certain to die; Fight to the time limit uses 40%; Fight until defeated does not defer. A manual percentage overrides the auto value, 0 disables deferring."
+
+msgid "首领的残血延后阈值。「自动」按首领的成绩模式推导：奖励挡位和自定义成绩取「目标伤害 ÷ 怪物总血量」的占比，残血怪剩余血量够不到目标的先延后（目标与血量按同一难度缩放，占比与难度无关）；摸一下只延后低于 10% 几乎必死的怪；限时打满按 40%；打死为止不延后。手动选择百分比覆盖自动值，0 关闭延后。"
+msgstr "The boss low-health defer threshold. Auto derives it from the boss score mode: Reward tier and Custom score use the ratio of the target damage to a monster's max health, deferring monsters whose remaining health cannot reach the target; Hit once defers only monsters below 10% that are almost certain to die; Fight to the time limit uses 40%; Fight until defeated does not defer. A manual percentage overrides the auto value, 0 disables deferring."
+
+msgid "各区低于该类阈值的残血新怪留到四区扫完再处理。「摸一下」先给设为奖励挡位或自定义成绩、且阈值大于 0 的类型逐只打出 1 点占名额，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。"
+msgstr "New reward monsters below their type's threshold in every zone are handled after the sweep. Hit once deals at least 1 damage to each new monster of types set to Reward tier or Custom score with a threshold above 0 to secure their rewards, then revisits rewarded monsters from highest health to lowest across zones. Improve scores revisits rewarded monsters first, then fights new targets to their normal scores. Revisits require score retries to be enabled."
 
 msgid "各区还能拿新奖励的怪都低于阈值时生效。「摸一下」先给每只打出 1 点，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。"
 msgstr "When all remaining new reward targets are below the threshold, Hit once deals at least 1 damage to each before revisiting rewarded monsters from highest health to lowest across zones. Improve scores revisits rewarded monsters first, then fights new targets to their normal scores. Revisits require score retries to be enabled."
