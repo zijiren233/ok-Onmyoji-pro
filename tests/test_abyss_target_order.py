@@ -2,7 +2,7 @@ import unittest
 from itertools import permutations, product
 
 from tests._support import requires_ok
-from tests.test_abyss_shadows import _fake_task
+from tests.test_abyss_shadows import _fake_task, all_modes
 
 
 @requires_ok
@@ -55,7 +55,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         task._report_card_hp = lambda card: hp[card["idx"]]
         for perm, mode in product(permutations(range(3)), ("奖励挡位", "打死为止")):
             with self.subTest(order=perm, mode=mode):
-                task.config.update({"Challenge Order": ",".join(str(i + 1) for i in perm), "Score Mode": mode})
+                task.config.update({"Challenge Order": ",".join(str(i + 1) for i in perm), **all_modes(mode)})
                 indexes = [index for t in perm for index in cards_by_type[t]]
                 for defer_hp in (False, True):
                     picked = task._pick_first_round(task.CARDS[::-1], regions[0], defer_hp)
@@ -224,7 +224,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         for mode in ("奖励挡位", "自定义成绩", "限时打满", "打死为止", "摸一下"):
             with self.subTest(mode=mode):
                 task = self._task({})
-                task.config.update({"Score Mode": mode, "Elite Score": 1, "General Score": 1, "Boss Score": 1})
+                task.config.update({**all_modes(mode), "Elite Score": 1, "General Score": 1, "Boss Score": 1})
                 self.assertTrue(task._hunt_loop())
                 reports = [r for event, r in task.events if event == "report"]
                 self.assertEqual(reports, list(task.BOOK_POINTS))
@@ -233,7 +233,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         for tactic in ("摸一下", "延后补打"):
             with self.subTest(tactic=tactic):
                 task = self._task({"孔雀暗域": {0: 60}, "白藏主暗域": {0: 100}})
-                task.config.update({"Score Mode": "自定义成绩", "Elite Score": 1, "Low HP Skip": 30,
+                task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 1, "Low HP Skip": 30,
                                     "Low HP Tactic": tactic, "Refight Cap": 2})
                 task._ledger.data["low_hp_round"] = True
                 task._ledger.fought("神龙暗域#1", "elite", 10_000, reward=True)
@@ -253,7 +253,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         for situation in ("cap", "reopen"):
             with self.subTest(situation=situation):
                 task = self._task({})
-                task.config.update({"Score Mode": "打死为止", "Refight Cap": 1 if situation == "cap" else 0})
+                task.config.update({**all_modes("打死为止"), "Refight Cap": 1 if situation == "cap" else 0})
                 task._ledger.fought("神龙暗域#1", "elite", 10, reward=True)
                 task._reopen = situation == "reopen"
                 task._alive_cards = lambda _: self.fail("已达到上限或需要重扫，仍锁定目标")
@@ -265,7 +265,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
             with self.subTest(hits=hits):
                 monsters = {region: {0: 80}}
                 task = self._task(monsters)
-                task.config["Score Mode"] = "打死为止"
+                task.config.update(all_modes("打死为止"))
                 scores = iter(hits)
                 def battle(card, key, **_):
                     task.events.append(("fight", key))
@@ -305,9 +305,9 @@ class AbyssTargetOrderTest(unittest.TestCase):
         dragon, peacock = '神龙暗域', '孔雀暗域'
         monsters = {peacock: {0: 60, 3: None, 4: 100, 5: 60}, dragon: {0: 97, 1: 60, 2: 99, 3: 100}}
         task = self._task(monsters)
-        task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': 30, 'Score Mode': '自定义成绩', 'Refight Cap': 2,
+        task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': 30, 'Refight Cap': 2,
                             'Region Order': '2,1,3,4', 'Challenge Order': '3,1,2',
-                            'Elite Score': 1, 'General Score': 1, 'Boss Score': 1})
+                            **all_modes('自定义成绩'), 'Elite Score': 1, 'General Score': 1, 'Boss Score': 1})
         task._regions = task._region_order()
         task._ledger.data['low_hp_round'] = True
         for region, cards in monsters.items():
@@ -337,7 +337,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
     def test_hp_tie_prefers_configured_region_then_type(self):
         dragon, peacock = '神龙暗域', '孔雀暗域'
         task = self._task({dragon: {3: 60}, peacock: {0: 60, 3: 60}})
-        task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': 30, 'Score Mode': '自定义成绩',
+        task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': 30, 'Elite Mode': '自定义成绩',
                             'Region Order': '2,1,3,4', 'Challenge Order': '2,1,3',
                             'Elite Score': 1, 'General Score': 1, 'Refight Cap': 2})
         task._regions = task._region_order()
@@ -353,7 +353,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
             with self.subTest(low_hp_round=low_hp_round, threshold=threshold):
                 task = self._task({dragon: {0: 90, 1: 10}})
                 task.config.update({'Low HP Tactic': '摸一下', 'Low HP Skip': threshold,
-                                    'Score Mode': '自定义成绩', 'Elite Score': 1, 'Refight Cap': 2})
+                                    'Elite Mode': '自定义成绩', 'Elite Score': 1, 'Refight Cap': 2})
                 task._regions = task._region_order()
                 task._ledger.data['low_hp_round'] = low_hp_round
                 task._ledger.fought(dragon + '#1', 'elite', 10, reward=True)

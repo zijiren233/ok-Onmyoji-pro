@@ -8,7 +8,8 @@ from unittest import mock
 from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE, requires_ok
-from tests.test_abyss_shadows import CHALLENGE_BTN, CONTINUE_CENTER, SCORE_LABEL, SETTLE_TXT, TAG, TIP, _fake_task
+from tests.test_abyss_shadows import (CHALLENGE_BTN, CONTINUE_CENTER, SCORE_LABEL, SETTLE_TXT, TAG,
+                                      TIP, _fake_task)
 
 if OK_AVAILABLE:
     from src.tasks.AbyssShadowsTask import AbyssShadowsTask
@@ -66,7 +67,7 @@ class FightRecoveryTest(unittest.TestCase):
     def test_resumed_battle_uses_saved_remaining_target_and_reward_identity(self):
         with tempfile.TemporaryDirectory() as folder:
             task = self.task(folder)
-            task.config.update({'Score Mode': '自定义成绩', 'Elite Score': 1})
+            task.config.update({'Elite Mode': '自定义成绩', 'Elite Score': 1})
             task._ledger.fought(self.key, 'elite', 9_999, reward=True)
             task._start_challenge = Mock(side_effect=InterruptedError)
             with self.assertRaises(InterruptedError):
@@ -211,7 +212,7 @@ class FightRecoveryTest(unittest.TestCase):
     def test_score_observed_before_interrupted_retreat_survives_an_unreadable_settlement(self):
         with tempfile.TemporaryDirectory() as folder:
             task = self.task(folder)
-            task.config.update({'Score Mode': '奖励挡位', 'Elite Tier': '1档'})
+            task.config.update({'Elite Mode': '奖励挡位', 'Elite Tier': '1档'})
             task.change_auto = lambda: None
             task._start_challenge = lambda *a: setattr(task, 'texts', [SCORE_LABEL, (0.162, 0.186, '9')]) or 'battle'
             task._exit_via_topleft_confirm = Mock(side_effect=InterruptedError)
@@ -286,7 +287,7 @@ class FightRecoveryTest(unittest.TestCase):
                                     ('自定义成绩', False, 9999)):
             with self.subTest(mode=mode, tap=tap, previous=previous):
                 task = _fake_task()
-                task.config.update({'Score Mode': mode, 'Elite Score': 1, 'Elite Tier': '2档'})
+                task.config.update({'Elite Mode': mode, 'Elite Score': 1, 'Elite Tier': '2档'})
                 if previous:
                     task._ledger.fought(self.key, 'elite', previous, reward=True)
                 target = task._fight_target('elite', self.key, tap=tap)

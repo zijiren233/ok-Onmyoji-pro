@@ -28,6 +28,9 @@ msgstr ""
 msgid "Boolean Config"
 msgstr ""
 
+msgid "Boss Mode"
+msgstr "Boss Mode"
+
 msgid "Boss Score"
 msgstr "Boss Target (10k)"
 
@@ -95,6 +98,9 @@ msgstr ""
 msgid "Dropdown option list restricted to available translated values."
 msgstr ""
 
+msgid "Elite Mode"
+msgstr "Elite Mode"
+
 msgid "Elite Score"
 msgstr "Elite Target (10k)"
 
@@ -121,6 +127,9 @@ msgstr ""
 
 msgid "Game Hotkey Config"
 msgstr ""
+
+msgid "General Mode"
+msgstr "General Mode"
 
 msgid "General Score"
 msgstr "General Target (10k)"
@@ -381,6 +390,15 @@ msgstr "Choose the difficulty when opening the event. Reward targets also use th
 msgid "「摸一下」对每只有奖励的新怪打出 1 点伤害，拿完可用名额就退出。其他模式可追求指定成绩、打满单场时间或连打至击败。"
 msgstr "Hit once deals at least 1 damage to each new reward target and ends when the available rewards are secured. Other modes aim for a target score, use the full battle timer, or fight until the monster is defeated."
 
+msgid "精英的成绩模式。「奖励挡位」达到《精英目标档位》所选档位即结算，「自定义成绩」达到《精英目标成绩(万)》指定伤害即结算。「摸一下」对每只有奖励的新怪打出 1 点伤害，精英名额拿完就不再打。「限时打满」打满单场时间，「打死为止」连打到击败或达《同怪连打上限》。"
+msgstr "The elite score mode. Reward tier settles once the tier picked in Elite Tier is reached; Custom score settles once the damage set in Elite Target (10k) is reached. Hit once deals at least 1 damage to each new reward target and stops fighting elites once their rewards are secured. Fight to the time limit uses the whole battle timer; Fight until defeated repeats the same monster until it is defeated or reaches Max Fights per Monster."
+
+msgid "副将的成绩模式。「奖励挡位」达到《副将目标档位》所选档位即结算，「自定义成绩」达到《副将目标成绩(万)》指定伤害即结算。「摸一下」对每只有奖励的新怪打出 1 点伤害，副将名额拿完就不再打。「限时打满」打满单场时间，「打死为止」连打到击败或达《同怪连打上限》。"
+msgstr "The general score mode. Reward tier settles once the tier picked in General Tier is reached; Custom score settles once the damage set in General Target (10k) is reached. Hit once deals at least 1 damage to each new reward target and stops fighting generals once their rewards are secured. Fight to the time limit uses the whole battle timer; Fight until defeated repeats the same monster until it is defeated or reaches Max Fights per Monster."
+
+msgid "首领的成绩模式。「奖励挡位」达到《首领目标档位》所选档位即结算，「自定义成绩」达到《首领目标成绩(万)》指定伤害即结算。「摸一下」对每只有奖励的新怪打出 1 点伤害，首领名额拿完就不再打。「限时打满」打满单场时间，「打死为止」连打到击败或达《同怪连打上限》。"
+msgstr "The boss score mode. Reward tier settles once the tier picked in Boss Tier is reached; Custom score settles once the damage set in Boss Target (10k) is reached. Hit once deals at least 1 damage to each new reward target and stops fighting bosses once their rewards are secured. Fight to the time limit uses the whole battle timer; Fight until defeated repeats the same monster until it is defeated or reaches Max Fights per Monster."
+
 msgid "活动中同一只怪最多挑战几场。回打和帮打共用该上限，0 表示不限。"
 msgstr "Maximum fights per monster, including score retries and cleanup. Set to 0 for no limit."
 
@@ -389,6 +407,9 @@ msgstr "The default uses the configured opening difficulty (initially Extreme). 
 
 msgid "各区还能拿新奖励的怪都低于阈值时生效。「摸一下」先给每只打出 1 点，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。"
 msgstr "When all remaining new reward targets are below the threshold, Hit once deals at least 1 damage to each before revisiting rewarded monsters from highest health to lowest across zones. Improve scores revisits rewarded monsters first, then fights new targets to their normal scores. Revisits require score retries to be enabled."
+
+msgid "各区还能拿新奖励的怪都低于阈值时生效，只作用于设为奖励挡位或自定义成绩的类型。「摸一下」先给这类怪每只打出 1 点，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。"
+msgstr "When all remaining new reward targets are below the threshold, applies only to types set to Reward tier or Custom score. Hit once deals at least 1 damage to each of those first, then revisits rewarded monsters from highest health to lowest across zones. Improve scores revisits rewarded monsters first, then fights new targets to their normal scores. Revisits require score retries to be enabled."
 
 msgid "先打血量达到阈值的新奖励怪。低于阈值的留到所有区域扫完，读不到血量时按正常目标打。填 0 关闭。"
 msgstr "Fight new reward targets at or above the threshold first. Defer those below it until all zones have been checked. Use the normal score target when health is unreadable. Set to 0 to disable."
@@ -425,6 +446,9 @@ msgstr "Finish low-health monsters first during cleanup"
 
 msgid "血量达到此百分比就开打。填 100 总是选同类中血量最高的怪，填 0 选首个能读到血量的暗域。"
 msgstr "Stop searching at this health percentage. Use 100 to choose the healthiest monster of the same type, or 0 to choose the first zone with a readable health bar."
+
+msgid "首轮打完后可退出、补成绩或帮打。三类成绩模式都设为「摸一下」时拿完名额即收工。回打只补设为奖励挡位或自定义成绩的类型；剩下的都是限时和打死类型时，回打按帮打执行。"
+msgstr "After the first pass, stop, improve scores, or help clear monsters. When all three score modes are Hit once, the task ends once the available rewards are secured. Score retries only cover types set to Reward tier or Custom score; when the remaining types all use the time limit or defeat modes, score retries become cleanup fights."
 
 msgid "帮打按挑战顺序选择类型，在当前暗域内先打同类中血量最低的怪，血量未知时排在同类末尾。"
 msgstr "Cleanup follows your monster type priority. Within each type and zone, fight the lowest-health monster first. Monsters with unreadable health come last."

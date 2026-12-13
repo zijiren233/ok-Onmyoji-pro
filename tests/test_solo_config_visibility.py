@@ -98,18 +98,21 @@ class SoloConfigVisibilityTest(unittest.TestCase):
                 self.assert_shown(rows, True, "Time Limit")
                 self.assertEqual(task.config["AttackNumber"], 15)
 
+    ABYSS_MODE_KEYS = ("Elite Mode", "General Mode", "Boss Mode")
+
     def test_abyss_difficulty_for_opening_or_following_challenge(self):
         with self.form("AbyssShadowsTask") as (task, rows):
             self.assert_shown(rows, True, "Difficulty")
             self.select(rows["Tier Difficulty"], "普")
             self.assert_shown(rows, False, "Difficulty")
             rows["Open Enable"].switch_button.setChecked(True)
-            self.select(rows["Score Mode"], "自定义成绩")
+            for key in self.ABYSS_MODE_KEYS:
+                self.select(rows[key], "自定义成绩")
             self.assert_shown(rows, True, "Difficulty")
             self.select(rows["Difficulty"], "难")
             rows["Open Enable"].switch_button.setChecked(False)
             self.assert_shown(rows, False, "Difficulty")
-            self.select(rows["Score Mode"], "奖励挡位")
+            self.select(rows["Elite Mode"], "奖励挡位")
             self.assert_shown(rows, False, "Difficulty")
             self.select(rows["Tier Difficulty"], "跟随挑战难度")
             self.assert_shown(rows, True, "Difficulty")
@@ -118,37 +121,52 @@ class SoloConfigVisibilityTest(unittest.TestCase):
     def test_abyss_low_hp_stops_using_saved_tactic_when_threshold_is_zero(self):
         with self.form("AbyssShadowsTask", **{"Low HP Tactic": "摸一下"}) as (task, rows):
             for mode in ("自定义成绩", "限时打满", "奖励挡位", "打死为止", "摸一下"):
-                self.select(rows["Score Mode"], mode)
+                for key in self.ABYSS_MODE_KEYS:
+                    self.select(rows[key], mode)
                 for threshold in (0, 1, 100):
                     rows["Low HP Skip"].spin_box.setValue(threshold)
                     active = threshold > 0 and mode in ("奖励挡位", "自定义成绩")
                     self.assert_shown(rows, active, "Low HP Tactic")
-                    self.assertEqual(task._tap_low_hp(), active)
+                    self.assertEqual(task._tap_low_hp("elite"), active)
             self.assertEqual(task.config["Low HP Tactic"], "摸一下")
+            # 摸一下的类型不吃战术开关，有成绩目标的类型照常
+            for key in self.ABYSS_MODE_KEYS:
+                self.select(rows[key], "摸一下" if key == "Boss Mode" else "自定义成绩")
+            rows["Low HP Skip"].spin_box.setValue(30)
+            self.assert_shown(rows, True, "Low HP Tactic")
+            self.assertTrue(task._tap_low_hp("elite"))
+            self.assertFalse(task._tap_low_hp("boss"))
 
     def test_abyss_target_parameters_precede_tactics_and_round_settings(self):
         with self.form("AbyssShadowsTask") as (_, rows):
-            layout = rows["Score Mode"].parentWidget().layout()
-            for mode, targets in (("奖励挡位", ("Elite Tier", "General Tier", "Boss Tier", "Tier Difficulty")),
-                                  ("自定义成绩", ("Elite Score", "General Score", "Boss Score"))):
-                self.select(rows["Score Mode"], mode)
-                order = ("Open Enable", "Score Mode", *targets, "Refight Cap", "Low HP Skip", "Low HP Tactic",
+            layout = rows["Elite Mode"].parentWidget().layout()
+            for mode, target in (("奖励挡位", "Elite Tier"), ("自定义成绩", "Elite Score")):
+                self.select(rows["Elite Mode"], mode)
+                # 行序由 show_when 依赖拓扑决定：Difficulty 依赖 Tier Difficulty，排在它之后
+                order = ("Open Enable", "Elite Mode", target, "General Mode", "Boss Mode",
+                         "Tier Difficulty", "Refight Cap", "Low HP Skip", "Low HP Tactic",
                          "Challenge Order", "After Round", "Preset Enable", "BattleTime")
                 self.assert_shown(rows, True, *order)
                 positions = [layout.indexOf(rows[key]) for key in order]
                 self.assertEqual(positions, sorted(positions))
-            self.select(rows["Score Mode"], "摸一下")
+            for key in self.ABYSS_MODE_KEYS:
+                self.select(rows[key], "摸一下")
             self.assert_shown(rows, False, "After Round", "Help Low HP First", "Low HP Skip", "Low HP Tactic",
-                              "Elite Score", "Elite Tier", "Refight Cap")
+                              "Elite Score", "Elite Tier", "General Score", "General Tier",
+                              "Boss Score", "Boss Tier", "Refight Cap", "Tier Difficulty")
             self.assert_shown(rows, True, "Challenge Order", "Region Order", "Target Selection")
 
     def test_abyss_help_choice_matches_actual_second_round(self):
         with self.form("AbyssShadowsTask") as (task, rows):
             task._enabled = True
-            for mode in rows["Score Mode"].options:
-                self.select(rows["Score Mode"], mode)
+            combos = [(mode, mode, mode) for mode in rows["Elite Mode"].options]
+            combos += [("摸一下", "奖励挡位", "打死为止"), ("奖励挡位", "限时打满", "摸一下"),
+                       ("限时打满", "限时打满", "摸一下"), ("摸一下", "自定义成绩", "摸一下")]
+            for combo in combos:
+                for key, mode in zip(self.ABYSS_MODE_KEYS, combo, strict=True):
+                    self.select(rows[key], mode)
                 for after in rows["After Round"].options:
-                    with self.subTest(mode=mode, after=after):
+                    with self.subTest(modes=combo, after=after):
                         self.select(rows["After Round"], after)
                         with patch.object(task, "_stage", return_value=True) as stage:
                             self.assertTrue(task._after_round())

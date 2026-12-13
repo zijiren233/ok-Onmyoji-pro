@@ -3,7 +3,7 @@
 import unittest
 
 from tests._support import requires_ok
-from tests.test_abyss_shadows import _fake_task
+from tests.test_abyss_shadows import _fake_task, all_modes
 
 
 DRAGON = "神龙暗域"
@@ -16,7 +16,7 @@ PANTHER = "黑豹暗域"
 class LowHpScheduleTest(unittest.TestCase):
     def _task(self, health, tactic, after="回打达标", **config):
         task = _fake_task()
-        task.config.update({"Score Mode": "自定义成绩", "Elite Score": 1, "Low HP Tactic": tactic,
+        task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 1, "Low HP Tactic": tactic,
                             "After Round": after, "Target Selection": "跨区优先高血量", **config})
         task.enter_region = lambda _: True
         task.wait_assembly = lambda: "ready"
@@ -114,7 +114,7 @@ class LowHpScheduleTest(unittest.TestCase):
             for tactic in ("摸一下", "延后补打"):
                 with self.subTest(mode=mode, tactic=tactic):
                     task = self._task({DRAGON: {0: 8}, PEACOCK: {0: 3}}, tactic,
-                                      **{"Score Mode": mode, "Refight Cap": 1})
+                                      **{**all_modes(mode), "Refight Cap": 1})
                     self.assertTrue(task._hunt_loop())
                     self.assertEqual(task.battles, [(first, None), (second, None)])
                     self.assertEqual(task._ledger.used("elite"), 2)
@@ -161,7 +161,7 @@ class LowHpScheduleTest(unittest.TestCase):
         for after in ("退出", "回打达标", "帮打", "回打达标后帮打"):
             with self.subTest(after=after):
                 task = self._task(health, "延后补打", after, **{
-                    "Score Mode": "摸一下", "Low HP Skip": 100, "Elite Tier": "不打",
+                    **all_modes("摸一下"), "Low HP Skip": 100,
                     "General Tier": "不打", "Boss Tier": "不打", "Target Selection": "按卡位",
                 })
                 task._read_hp = lambda: self.fail("独立摸一下无需比对怪物详情血量")
@@ -177,7 +177,7 @@ class LowHpScheduleTest(unittest.TestCase):
 
     def test_hit_once_mode_resumes_earned_slots_and_requires_positive_damage(self):
         task = self._task({DRAGON: {5: 99}, PEACOCK: {5: 1}}, "摸一下", "帮打",
-                          **{"Score Mode": "摸一下", "Refight Cap": 1})
+                          **{**all_modes("摸一下"), "Refight Cap": 1})
         task._ledger.fought(f"{DRAGON}#6", "boss", 1, reward=True)
         task.after_battle = lambda key, target: 0 if len(task.battles) == 1 else 1
         self.assertTrue(task._hunt_loop(("scene", PEACOCK)))

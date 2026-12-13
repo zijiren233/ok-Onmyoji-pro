@@ -65,6 +65,11 @@ if OK_AVAILABLE:
     from src.tasks.AbyssShadowsTask import AbyssShadowsTask
     from tests.test_team_hub import FakeFrame, FakePrimitives
 
+
+def all_modes(mode):
+    """三类成绩模式同值：等价于旧版全局《成绩模式》的配置写法。"""
+    return dict.fromkeys(("Elite Mode", "General Mode", "Boss Mode"), mode)
+
 # 实测锚点（素材库帧归一化中心）
 LODGE = (0.5, 0.917, 'YinYang_Lodge')            # 底栏阴阳寮（真模板由 features 桩表达）
 CARD = (0.598, 0.688, '狭间暗域')                 # 神社排期卡标题
@@ -381,9 +386,9 @@ class PlanAndPickTest(unittest.TestCase):
         task.config["Challenge Order"] = "1,2,3"
         self.assertEqual(pick(task.CARDS, True), [0, 1, 2, 3, 4, 5])
         task.config["Challenge Order"] = task.DEFAULT_TYPE_ORDER
-        task.config["Score Mode"] = "打死为止"
+        task.config.update(all_modes("打死为止"))
         self.assertEqual(pick(task.CARDS, True), [5, 3, 4, 0, 1, 2])
-        task.config["Score Mode"] = "奖励挡位"
+        task.config.update(all_modes("奖励挡位"))
         task._ledger.slots('elite')['used'] = 6                           # 精英名额满
         self.assertEqual(pick(task.CARDS, True), [5, 3, 4])
         task.config["General Tier"] = "不打"
@@ -444,24 +449,29 @@ class PlanAndPickTest(unittest.TestCase):
 
     def test_tier_target_modes(self):
         task = _fake_task()
-        task.config.update({"Score Mode": "奖励挡位", "Elite Tier": "2档",
+        task.config.update({**all_modes("奖励挡位"), "Elite Tier": "2档",
                             "General Tier": "不打", "Boss Tier": "6档"})
         self.assertEqual(task._tier_target('elite'), 8_740_000)    # 双倍血量场次的玩家参考值
         self.assertEqual(task._tier_target('general'), 0)    # 不打
         self.assertEqual(task._tier_target('boss'), 350_420_000)   # 满档
         task.config["Difficulty"] = "难"
         self.assertEqual((task._tier_target('elite'), task._tier_target('boss')), (4_370_000, 175_210_000))
-        task.config.update({"Score Mode": "自定义成绩", "Elite Score": 800})
+        task.config.update({**all_modes("自定义成绩"), "Elite Score": 800})
         self.assertEqual(task._tier_target('elite'), 8_000_000)
-        task.config.update({"Score Mode": "限时打满"})
+        task.config.update(all_modes("限时打满"))
         self.assertIsNone(task._tier_target('elite'))
-        task.config.update({"Score Mode": "打死为止"})
+        task.config.update(all_modes("打死为止"))
         self.assertIsNone(task._tier_target('boss'))
+        # 三类各选各的模式，互不影响（Difficulty 此处已是难）
+        task.config.update({"Elite Mode": "摸一下", "General Mode": "奖励挡位",
+                            "Boss Mode": "自定义成绩", "General Tier": "2档", "Boss Score": 300})
+        self.assertEqual([task._tier_target(t) for t in ('elite', 'general', 'boss')],
+                         [1, 1_690_000, 3_000_000])
 
     def test_tier_bounds_scale_by_difficulty(self):
         """沿用已有的各难度估算目标和手动难度设置。"""
         task = _fake_task()
-        task.config.update({"Score Mode": "奖励挡位", "Elite Tier": "5档"})
+        task.config.update({"Elite Mode": "奖励挡位", "Elite Tier": "5档"})
         self.assertEqual(task._tier_bounds('elite'), [1, 8_740_000, 34_960_000, 61_160_000, 122_320_000])     # 默认极
         task.config["Difficulty"] = "难"
         self.assertEqual(task._tier_bounds('elite'), [1, 4_370_000, 17_480_000, 30_580_000, 61_160_000])     # 档位表原值
@@ -484,16 +494,18 @@ class PlanAndPickTest(unittest.TestCase):
             self.assertEqual(reward[2], 2, card_type)
 
     def test_config_sub_configs_declaration(self):
-        """奖励档位和自定义成绩分别提供自己的目标参数，所有声明的选项均有帮助。"""
+        """每类模式各自联动档位/成绩参数，所有声明的选项均有帮助。"""
         stub = type('StubExecutor', (), {'scene': None})()
         task = AbyssShadowsTask(stub, None)
-        rule = task.config_type["Score Mode"]["sub_configs"]
-        self.assertEqual(set(task.config_type["Score Mode"]["options"]),
-                         {"奖励挡位", "自定义成绩", "限时打满", "打死为止", "摸一下"})
-        self.assertEqual(set(rule["奖励挡位"]), {"Elite Tier", "General Tier", "Boss Tier", "Tier Difficulty"})
-        self.assertEqual(set(rule["自定义成绩"]), {"Elite Score", "General Score", "Boss Score"})
-        for choice, keys in rule.items():
-            self.assertIn(choice, task.config_type["Score Mode"]["options"])
+        options = {"奖励挡位", "自定义成绩", "限时打满", "打死为止", "摸一下"}
+        for mode_key, tier_key, score_key in (("Elite Mode", "Elite Tier", "Elite Score"),
+                                              ("General Mode", "General Tier", "General Score"),
+                                              ("Boss Mode", "Boss Tier", "Boss Score")):
+            spec = task.config_type[mode_key]
+            self.assertEqual(set(spec["options"]), options)
+            self.assertEqual(spec["sub_configs"], {"奖励挡位": [tier_key], "自定义成绩": [score_key]})
+        for choice, keys in task.config_type["Elite Mode"]["sub_configs"].items():
+            self.assertIn(choice, options)
             for key in keys:
                 self.assertIn(key, task.default_config)
                 self.assertIn(key, task.config_description)
@@ -502,7 +514,9 @@ class PlanAndPickTest(unittest.TestCase):
                          {True: ["Team Name", "Group Name", "翻页上限"]})
         for key in ("Team Name", "Group Name"):
             self.assertIn(key, task.default_config)
-        # 新增四个顶层配置：默认值与声明齐备
+        # 三类模式默认同为奖励挡位；其余顶层配置默认值与声明齐备
+        self.assertEqual([task.default_config[k] for k in ("Elite Mode", "General Mode", "Boss Mode")],
+                         ["奖励挡位"] * 3)
         self.assertEqual(task.default_config["After Round"], "回打达标后帮打")
         self.assertEqual(task.config_type["After Round"]["options"], task.AFTER_ROUND_OPTIONS)
         self.assertEqual((task.default_config["Refight Cap"], task.default_config["Low HP Skip"]), (0, 40))
@@ -589,16 +603,23 @@ class PlanAndPickTest(unittest.TestCase):
             config["Help Low HP First"] = True
             form = TaskSettingsForm(task, config, task.default_config, task.config_description, task.config_type)
             rows = form.config_widget_by_key
-            mode = rows["Score Mode"]
             for setting, hidden in (("摸一下", True), ("自定义成绩", False)):
-                mode.combo_box.setCurrentIndex(mode.options.index(setting))
+                for key in ("Elite Mode", "General Mode", "Boss Mode"):
+                    row = rows[key]
+                    row.combo_box.setCurrentIndex(row.options.index(setting))
                 app.processEvents()
-                self.assertEqual(config["Score Mode"], setting)
+                self.assertEqual(config["Elite Mode"], setting)
                 for key in ("After Round", "Help Low HP First", "Refight Cap", "Low HP Tactic", "Low HP Skip"):
                     self.assertEqual(rows[key].isHidden(), hidden, key)
                 self.assertFalse(rows["Challenge Order"].isHidden())
                 self.assertEqual(config["After Round"], "帮打")
                 self.assertIs(config["Help Low HP First"], True)
+            # 任一类不是摸一下就保留打满一轮后；各类的档位/成绩行随自己的模式显隐
+            rows["Elite Mode"].combo_box.setCurrentIndex(rows["Elite Mode"].options.index("摸一下"))
+            app.processEvents()
+            self.assertFalse(rows["After Round"].isHidden())
+            self.assertTrue(rows["Elite Score"].isHidden())
+            self.assertFalse(rows["General Score"].isHidden())
             form.close()
 
     def test_flow_tables_mirror_tier_data(self):
@@ -704,7 +725,7 @@ class BattleScoreTargetTest(unittest.TestCase):
         for bar in ('29532328/33600000', '59532328/67200000', '74000000/80640000', ''):
             with self.subTest(bar=bar):
                 task = _fake_task()
-                task.config.update({"Score Mode": "奖励挡位", "Tier Difficulty": "难", "Elite Tier": "2档"})
+                task.config.update({"Elite Mode": "奖励挡位", "Tier Difficulty": "难", "Elite Tier": "2档"})
                 task.texts = [(0.5, 0.044, bar), SCORE_LABEL, SCORE_NUM]
 
                 def on_click(kind, key):
@@ -731,7 +752,7 @@ class BattleScoreTargetTest(unittest.TestCase):
         self.assertEqual(task._fight_target('elite', '神龙暗域#1'), 8_740_000)
         self.assertIsNone(task._fight_target('elite', '神龙暗域#1', early_exit=False))
         self.assertEqual(task._fight_target('elite', '神龙暗域#1', tap=True), 1)
-        task.config.update({"Score Mode": "自定义成绩", "Elite Score": 702})
+        task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 702})
         self.assertEqual(task._fight_target('elite', '神龙暗域#1'), 7_020_000)
 
     def test_refight_only_needs_remaining_points_for_this_monster(self):
@@ -740,7 +761,7 @@ class BattleScoreTargetTest(unittest.TestCase):
         task._ledger.fought(key, 'elite', 8_739_999, reward=True)
         self.assertEqual(task._fight_target('elite', key), 1)
         self.assertEqual(task._fight_target('elite', '神龙暗域#2'), 8_740_000)
-        task.config.update({"Score Mode": "自定义成绩", "Elite Score": 874})
+        task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 874})
         self.assertEqual(task._fight_target('elite', key), 1)
         task._ledger.fought(key, 'elite', 1, reward=True)
         self.assertEqual(task._fight_target('elite', key), 0)
@@ -910,7 +931,7 @@ class SharedSourceWiringTest(unittest.TestCase):
             self.assertEqual(task._low_hp_threshold(), AbyssShadowsTask.LOW_HP_SKIP_DEFAULT)
             self.assertEqual(task._refight_cap(), 0)
         self.assertEqual(len(warnings), 2)
-        task.config.update({"Score Mode": "自定义成绩", "Elite Score": "abc"})
+        task.config.update({"Elite Mode": "自定义成绩", "Elite Score": "abc"})
         self.assertEqual(task._tier_target('elite'), 0)        # 非数字=不打该类型
         task.config["Elite Score"] = 312
         self.assertEqual(task._tier_target('elite'), 3_120_000)
@@ -1081,7 +1102,7 @@ class FightFlowTest(unittest.TestCase):
 
     def _battle_task(self, mode="奖励挡位", tier="2档"):
         task = _fake_task()
-        task.config.update({"Score Mode": mode, "Elite Tier": tier, "BattleTime": 240,
+        task.config.update({"Elite Mode": mode, "Elite Tier": tier, "BattleTime": 240,
                             "Difficulty": "难"})        # 档位线=档位表原值（精英 2 档 437 万）
         task._open_report = lambda: True            # 点卡前「确保战报开着」在战斗夹具里直通
         task._accum = {}
@@ -1730,7 +1751,7 @@ class LoopAndResumeTest(unittest.TestCase):
             for damage, cap in ((0, 0), (None, 0), (0, 1)):
                 with self.subTest(mode=mode, damage=damage, cap=cap):
                     task = self._loop_task(lambda region: task.CARDS[:1] if region == '神龙暗域' else [])
-                    task.config.update({"Score Mode": mode, "Elite Score": 1, "Refight Cap": cap,
+                    task.config.update({"Elite Mode": mode, "Elite Score": 1, "Refight Cap": cap,
                                         "After Round": "回打达标后帮打"})
                     attempts = []
                     limit = cap or task.STALL_GIVEUP
@@ -1751,7 +1772,7 @@ class LoopAndResumeTest(unittest.TestCase):
                                       ('奖励挡位', 9, 9), ('奖励挡位', 0, 0)):
             with self.subTest(mode=mode, final=final):
                 task = self._loop_task(lambda region: task.CARDS[:1] if region == '神龙暗域' else [])
-                task.config.update({"Score Mode": mode, "Elite Tier": "1档", "Refight Cap": 1})
+                task.config.update({"Elite Mode": mode, "Elite Tier": "1档", "Refight Cap": 1})
 
                 def settle():
                     task.texts = [SETTLE_TXT, TIP]
@@ -1851,7 +1872,7 @@ class LoopAndResumeTest(unittest.TestCase):
         """先打一轮：同区每卡只打一场（限时一场即换下一只），不重复打同一只；
         跨区名额封顶后整类跳过（精英 6/副将 4/首领 2）；每场后账本落盘。"""
         task = self._loop_task(lambda region: list(task.CARDS))
-        task.config["Score Mode"] = "限时打满"
+        task.config.update(all_modes("限时打满"))
         fights = []
         task.fight_card = lambda c, k, **kw: fights.append(k) or ('ok', 100)
         self.assertTrue(task._hunt_loop())
@@ -1881,7 +1902,7 @@ class LoopAndResumeTest(unittest.TestCase):
     def test_finish_banner_after_fight_stops_loop(self):
         """战后顶栏「挑战结束」复检命中 → 立即收工，不再进下一区。"""
         task = self._loop_task(lambda region: [task.CARDS[0]])
-        task.config["Score Mode"] = "限时打满"
+        task.config.update(all_modes("限时打满"))
         task.fight_card = lambda c, k, **kw: ('ok', 100)
         task.texts = [(0.513, 0.105, '挑战结束 00:36')]
         self.assertTrue(task._hunt_loop())
@@ -1903,7 +1924,7 @@ class LoopAndResumeTest(unittest.TestCase):
         """战后回到怪物所在地图，直接查结束横幅。"""
         task = self._loop_task(lambda region: [task.CARDS[0]])
         task._close_monster_page = lambda: self.fail('结算返回地图后不应关闭怪物详情')
-        task.config["Score Mode"] = "限时打满"
+        task.config.update(all_modes("限时打满"))
         fights = []
 
         def fight_then_banner(card, key, **kw):
@@ -1921,7 +1942,7 @@ class LoopAndResumeTest(unittest.TestCase):
     def test_fight_ledger_saved_even_if_report_reopen_fails(self):
         """战后战报打不开（任务失败）也不丢这一场的账：落盘先于导航。"""
         task = self._loop_task(lambda region: [task.CARDS[0]])
-        task.config["Score Mode"] = "限时打满"
+        task.config.update(all_modes("限时打满"))
         task.fight_card = lambda c, k, **kw: ('ok', 100)
 
         def report():
@@ -2023,7 +2044,7 @@ class LoopAndResumeTest(unittest.TestCase):
         for mode, expected in (("奖励挡位", None), ("摸一下", 1)):
             with self.subTest(mode=mode):
                 task = self._loop_task()
-                task.config["Score Mode"] = mode
+                task.config.update(all_modes(mode))
                 watched = []
                 controls = []
                 task.apply_battle_controls = lambda *, first_battle: controls.append(first_battle) or True
@@ -2137,7 +2158,7 @@ class LoopAndResumeTest(unittest.TestCase):
     def _refight_task(self, after):
         """只有神龙有 3 只精英活卡；每场伤害按卡固定（e1=300/e2=100/e3=400 万）。"""
         task = self._loop_task(lambda region: task.CARDS[:3] if region == '神龙暗域' else [])
-        task.config.update({"Score Mode": "奖励挡位", "Elite Tier": "2档",   # 目标 437 万
+        task.config.update({**all_modes("奖励挡位"), "Elite Tier": "2档",   # 目标 437 万
                             "Difficulty": "难", "General Tier": "不打", "Boss Tier": "不打",
                             "After Round": after})
         dmg = {'神龙暗域#1': 3_000_000, '神龙暗域#2': 1_000_000, '神龙暗域#3': 4_000_000}
@@ -2173,7 +2194,7 @@ class LoopAndResumeTest(unittest.TestCase):
     def test_after_round_help_passes_until_nothing_left(self):
         """帮打：不看目标，活卡轮流打到没有能打的怪为止（限时模式「回打达标」等同帮打）。"""
         task = self._loop_task()
-        task.config.update({"Score Mode": "限时打满", "After Round": "回打达标"})
+        task.config.update({**all_modes("限时打满"), "After Round": "回打达标"})
         state = {'alive': 2}
         card = task.CARDS[0]
         task._alive_cards = lambda region: [card] if region == '神龙暗域' and state['alive'] else []
@@ -2207,10 +2228,49 @@ class LoopAndResumeTest(unittest.TestCase):
                                   '神龙暗域#3', '神龙暗域#1'] + ['神龙暗域#2'] * 4   # 回打
                                  + ['神龙暗域#1', '神龙暗域#2', '神龙暗域#3'])   # 帮打一圈
 
+    # ---- 每类各自的成绩模式 ----
+    def test_after_round_stages_follow_per_type_modes(self):
+        """阶段二步骤按三类各自的模式推导：全摸一下没有阶段二；回打只看有成绩目标的
+        类型，剩下的都是限时/打死类时回打按帮打执行。"""
+        from src.tasks.AbyssShadowsTask import _after_round_stages
+
+        def config(**modes):
+            return {**all_modes("奖励挡位"), "After Round": "回打达标", **modes}
+
+        cases = [
+            ({**all_modes("摸一下"), "After Round": "回打达标后帮打"}, ()),
+            ({**all_modes("摸一下"), "After Round": "帮打"}, ()),
+            ({**all_modes("奖励挡位"), "After Round": "退出"}, ()),
+            ({**config(**{"Elite Mode": "限时打满", "General Mode": "打死为止",
+                          "Boss Mode": "摸一下"})}, ("help",)),
+            ({**config(**{"Elite Mode": "摸一下", "Boss Mode": "打死为止"})}, ("refight",)),
+            ({**config(**{"Elite Mode": "自定义成绩", "Boss Mode": "限时打满",
+                          "After Round": "回打达标后帮打"})}, ("refight", "help")),
+            ({**config(**{"Elite Mode": "自定义成绩", "Boss Mode": "限时打满",
+                          "After Round": "帮打"})}, ("help",)),
+        ]
+        for cfg, want in cases:
+            with self.subTest(**cfg):
+                self.assertEqual(_after_round_stages(cfg), want)
+
+    def test_mixed_modes_tap_elite_kill_boss_skip_general(self):
+        """精英摸一下、副将不打、首领打死为止：首轮连打首领到上限再摸满精英名额，
+        帮打不再碰摸一下的精英和已封顶的首领。"""
+        task = self._loop_task(lambda region: list(task.CARDS) if region == '神龙暗域' else [])
+        task.config.update({"Elite Mode": "摸一下", "General Mode": "奖励挡位", "General Tier": "不打",
+                            "Boss Mode": "打死为止", "After Round": "帮打", "Refight Cap": 2})
+        fights = []
+        task.fight_card = lambda c, k, **kw: fights.append((k, kw.get('can_claim'))) or ('ok', 100)
+        self.assertTrue(task._hunt_loop())
+        self.assertEqual(fights, [('神龙暗域#6', True), ('神龙暗域#6', False), ('神龙暗域#1', True),
+                                  ('神龙暗域#2', True), ('神龙暗域#3', True)])
+        self.assertEqual({t: task._ledger.used(t) for t in task.QUOTA},
+                         {'elite': 3, 'general': 0, 'boss': 1})
+
     # ---- 打死为止与连打上限 ----
     def _kill_task(self, cap, lives):
         task = self._loop_task()
-        task.config.update({"Score Mode": "打死为止", "Refight Cap": cap})
+        task.config.update({**all_modes("打死为止"), "Refight Cap": cap})
         card = task.CARDS[0]
         state = {'lives': lives}
         task._alive_cards = lambda region: [card] if region == '神龙暗域' and state['lives'] else []
@@ -2239,7 +2299,7 @@ class LoopAndResumeTest(unittest.TestCase):
     def test_low_hp_deferred_then_swept(self):
         """首扫读到低血量 → 关页延后，其余照打；全区扫完再回头补扫这些怪。"""
         task = self._loop_task(lambda region: list(task.CARDS[:3]) if region == '神龙暗域' else [])
-        task.config["Score Mode"] = "限时打满"
+        task.config.update(all_modes("限时打满"))
         calls = []
 
         def fake_fight(card, key, **kw):
@@ -2257,7 +2317,7 @@ class LoopAndResumeTest(unittest.TestCase):
 
     def test_no_sweep_when_nothing_deferred(self):
         task = self._loop_task(lambda region: list(task.CARDS[:3]) if region == '神龙暗域' else [])
-        task.config["Score Mode"] = "限时打满"
+        task.config.update(all_modes("限时打满"))
         task.fight_card = lambda c, k, **kw: ('ok', 100)
         self.assertTrue(task._hunt_loop())
         # 首扫一圈 4 区（含书册进场），无延后 → 不再补扫（有延后会再切 4 次）
@@ -2278,7 +2338,7 @@ class LoopAndResumeTest(unittest.TestCase):
         """阶段二里怪物页「奖励剩余」与账本对不上（同实例换了号）→ 该类型名额按游戏侧
         重建、回头补一轮；重建后的战斗重新占名额并记账。"""
         task = self._loop_task()
-        task.config.update({"Score Mode": "限时打满", "After Round": "帮打"})
+        task.config.update({**all_modes("限时打满"), "After Round": "帮打"})
         led = AbyssLedger()
         led.fought('神龙暗域#1', 'elite', 100, reward=True)
         led.fought('神龙暗域#2', 'elite', 100, reward=True)
@@ -2309,7 +2369,7 @@ class LoopAndResumeTest(unittest.TestCase):
         """怪永远打不完的帮打场景：每场 60 秒（假时钟），没有「挑战结束」横幅。"""
         import src.tasks.AbyssShadowsTask as ab
         task = self._loop_task(lambda region: [task.CARDS[0]] if region == '神龙暗域' else [])
-        task.config.update({"Score Mode": "限时打满", "After Round": "帮打"})
+        task.config.update({**all_modes("限时打满"), "After Round": "帮打"})
         clock = {'t': 1_000_000.0}
 
         class FakeTime:

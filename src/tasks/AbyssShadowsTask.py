@@ -56,18 +56,48 @@ def _bounded_integer(raw, maximum):
         return number
     return None
 
+# 三类怪各自的《成绩模式》键与可选值。旧版是全局《成绩模式》单键（Score Mode），
+# 由 migrate_score_modes 迁移成每类一个模式。
+MODE_OPTIONS = ("奖励挡位", "自定义成绩", "摸一下", "限时打满", "打死为止")
+MODE_KEYS = {'elite': 'Elite Mode', 'general': 'General Mode', 'boss': 'Boss Mode'}
+
+def _type_mode(config, card_type):
+    """配置字典里该类型的成绩模式；未设置或非法值按「奖励挡位」处理。"""
+    mode = config.get(MODE_KEYS[card_type])
+    return mode if mode in MODE_OPTIONS else "奖励挡位"
+
 def _after_round_stages(config):
-    mode = config.get("Score Mode")
+    """按三类各自的模式和「打满一轮后」设置求阶段二步骤。
+
+    三类都设为「摸一下」时拿完名额即收工。回打只补设为奖励挡位或自定义成绩的
+    类型，剩下的都是限时/打死类时回打步骤按帮打执行。
+    """
+    modes = [_type_mode(config, t) for t in MODE_KEYS]
     after = config.get("After Round")
-    if mode == "摸一下" or after == "退出":
+    if after == "退出" or all(mode == "摸一下" for mode in modes):
         return ()
+    targeted = any(mode in ("奖励挡位", "自定义成绩") for mode in modes)
     if after == "帮打":
         return ("help",)
     if after in ("回打达标", "回打达标后帮打"):
-        if mode in ("限时打满", "打死为止"):
+        if not targeted:
             return ("help",)
         return ("refight", "help") if after == "回打达标后帮打" else ("refight",)
     return ()
+
+def migrate_score_modes(data):
+    """旧版全局《成绩模式》迁移为三类各自的模式；返回是否有改动。
+
+    旧键取值套用到精英/副将/首领三个新键（档位、成绩键原样保留），随后移除旧键。
+    幂等：旧键不在时不动作，不覆盖迁移后各自改过的模式。
+    """
+    legacy = data.get("Score Mode")
+    if legacy not in MODE_OPTIONS:
+        return False
+    for key in MODE_KEYS.values():
+        data[key] = legacy
+    del data["Score Mode"]
+    return True
 
 def _tier_tables(damage, rewards, type_zh, extreme, defaults):
     rows = []
@@ -241,7 +271,9 @@ class AbyssShadowsTask(BaseBattleTask):
         self.default_config.update({
             "Open Enable": False,
             "Difficulty": "极",
-            "Score Mode": "奖励挡位",
+            "Elite Mode": "奖励挡位",
+            "General Mode": "奖励挡位",
+            "Boss Mode": "奖励挡位",
             "Elite Tier": self.DEFAULT_TIERS['elite'],
             "General Tier": self.DEFAULT_TIERS['general'],
             "Boss Tier": self.DEFAULT_TIERS['boss'],
@@ -265,13 +297,14 @@ class AbyssShadowsTask(BaseBattleTask):
         })
         self.config_type.update({
             "Difficulty": {"type": "drop_down", "options": ["易", "普", "难", "极"]},
-            "Score Mode": {
-                "type": "drop_down",
-                "options": ["奖励挡位", "自定义成绩", "摸一下", "限时打满", "打死为止"],
-                "sub_configs": {
-                    "奖励挡位": ["Elite Tier", "General Tier", "Boss Tier", "Tier Difficulty"],
-                    "自定义成绩": ["Elite Score", "General Score", "Boss Score"],
-                },
+            # 每类一个模式；档位/成绩键跟随各自模式下拉显隐
+            **{
+                MODE_KEYS[card_type]: {
+                    "type": "drop_down", "options": list(MODE_OPTIONS),
+                    "sub_configs": {"奖励挡位": [self.TIER_KEYS[card_type]],
+                                    "自定义成绩": [self.SCORE_KEYS[card_type]]},
+                }
+                for card_type in self.QUOTA
             },
             "Refight Cap": {"min": 0, "max": 99},
             "Tier Difficulty": {"type": "drop_down",
@@ -289,20 +322,38 @@ class AbyssShadowsTask(BaseBattleTask):
                for t, key in self.TIER_KEYS.items()},
         })
         configure_preset_settings(self.config_type)
-        show_when(self.config_type, "Difficulty", "Open Enable", "Score Mode", "Tier Difficulty",
+        mode_keys = tuple(MODE_KEYS.values())
+        show_when(self.config_type, "Difficulty", "Open Enable", "Tier Difficulty", *mode_keys,
                   condition=lambda cfg: cfg.get("Open Enable") or
-                  (cfg.get("Score Mode") == "奖励挡位" and cfg.get("Tier Difficulty") == "跟随挑战难度"))
+                  (any(_type_mode(cfg, t) == "奖励挡位" for t in MODE_KEYS)
+                   and cfg.get("Tier Difficulty") == "跟随挑战难度"))
+        show_when(self.config_type, "Tier Difficulty", *mode_keys,
+                  condition=lambda cfg: any(_type_mode(cfg, t) == "奖励挡位" for t in MODE_KEYS))
         for key in ("Refight Cap", "Low HP Skip", "After Round"):
-            show_when(self.config_type, key, "Score Mode", condition=lambda cfg: cfg.get("Score Mode") != "摸一下")
-        show_when(self.config_type, "Help Low HP First", "Score Mode", "After Round",
+            show_when(self.config_type, key, *mode_keys,
+                      condition=lambda cfg: any(_type_mode(cfg, t) != "摸一下" for t in MODE_KEYS))
+        show_when(self.config_type, "Help Low HP First", "After Round", *mode_keys,
                   condition=lambda cfg: "help" in _after_round_stages(cfg))
-        show_when(self.config_type, "Low HP Tactic", "Score Mode", "Low HP Skip",
-                  condition=lambda cfg: cfg.get("Score Mode") in ("奖励挡位", "自定义成绩")
+        show_when(self.config_type, "Low HP Tactic", "Low HP Skip", *mode_keys,
+                  condition=lambda cfg: any(_type_mode(cfg, t) in ("奖励挡位", "自定义成绩") for t in MODE_KEYS)
                   and _bounded_integer(cfg.get("Low HP Skip"), 100) != 0)
         self.config_description.update({
             "Open Enable": "会长或副会长可代开活动。开启会消耗寮勋章，当天无法再打道馆。",
             "Difficulty": "选择代开活动的难度。奖励挡位设为「跟随挑战难度」时，也用此难度计算成绩目标。代开易、普、难、极分别消耗 300、600、900、900 寮勋章。",
-            "Score Mode": "「摸一下」对每只有奖励的新怪打出 1 点伤害，拿完可用名额就退出。其他模式可追求指定成绩、打满单场时间或连打至击败。",
+            **{
+                MODE_KEYS['elite']: "精英的成绩模式。「奖励挡位」达到《精英目标档位》所选档位即结算，"
+                                    "「自定义成绩」达到《精英目标成绩(万)》指定伤害即结算。「摸一下」对每只有奖励"
+                                    "的新怪打出 1 点伤害，精英名额拿完就不再打。「限时打满」打满单场时间，"
+                                    "「打死为止」连打到击败或达《同怪连打上限》。",
+                MODE_KEYS['general']: "副将的成绩模式。「奖励挡位」达到《副将目标档位》所选档位即结算，"
+                                      "「自定义成绩」达到《副将目标成绩(万)》指定伤害即结算。「摸一下」对每只有奖励"
+                                      "的新怪打出 1 点伤害，副将名额拿完就不再打。「限时打满」打满单场时间，"
+                                      "「打死为止」连打到击败或达《同怪连打上限》。",
+                MODE_KEYS['boss']: "首领的成绩模式。「奖励挡位」达到《首领目标档位》所选档位即结算，"
+                                   "「自定义成绩」达到《首领目标成绩(万)》指定伤害即结算。「摸一下」对每只有奖励"
+                                   "的新怪打出 1 点伤害，首领名额拿完就不再打。「限时打满」打满单场时间，"
+                                   "「打死为止」连打到击败或达《同怪连打上限》。",
+            },
             **{
                 key: f"极难度双倍血量时，单只{self.TYPE_ZH[card_type]}的估算目标为"
                      f"{_tier_lines(_tier_estimates(self.TIER_DAMAGE[card_type], self.TIER_ESTIMATE_SCALE['极']))}。"
@@ -315,13 +366,13 @@ class AbyssShadowsTask(BaseBattleTask):
             },
             "Refight Cap": "活动中同一只怪最多挑战几场。回打和帮打共用该上限，0 表示不限。",
             "Tier Difficulty": "默认采用代开设置中的挑战难度（初始为极）。参加他人开启的活动时，可在此指定实际难度。难模式使用奖励表原值，极模式按双倍血量场次估算。",
-            "Low HP Tactic": "各区还能拿新奖励的怪都低于阈值时生效。「摸一下」先给每只打出 1 点，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。",
+            "Low HP Tactic": "各区还能拿新奖励的怪都低于阈值时生效，只作用于设为奖励挡位或自定义成绩的类型。「摸一下」先给这类怪每只打出 1 点，再按全区剩余血量从高到低补成绩。「补打」先补已有奖励怪，再按原目标打剩余新怪。只有开启回打才补已有奖励怪。",
             "Low HP Skip": "先打血量达到阈值的新奖励怪。低于阈值的留到所有区域扫完，读不到血量时按正常目标打。填 0 关闭。",
             "Challenge Order": "1 精英、2 副将、3 首领。用英文逗号排列全部编号，每个填一次。默认 3,2,1，首轮和帮打优先首领。补成绩时优先看成绩差额或剩余血量，同等条件按此顺序。",
             "Region Order": "1 神龙、2 孔雀、3 白藏主、4 黑豹。用英文逗号排列全部编号，每个填一次。默认 1,2,3,4。",
             "Target Selection": "同一类型中，按卡位或按战报血量选怪。跨区时按区域顺序查找，均未达到开打血量时选血量最高的怪。",
             "Cross Region HP": "血量达到此百分比就开打。填 100 总是选同类中血量最高的怪，填 0 选首个能读到血量的暗域。",
-            "After Round": "首轮打完后可退出、补成绩或帮打。限时和打死模式中的回打按帮打执行。",
+            "After Round": "首轮打完后可退出、补成绩或帮打。三类成绩模式都设为「摸一下」时拿完名额即收工。回打只补设为奖励挡位或自定义成绩的类型；剩下的都是限时和打死类型时，回打按帮打执行。",
             "Help Low HP First": "帮打按挑战顺序选择类型，在当前暗域内先打同类中血量最低的怪，血量未知时排在同类末尾。",
             "Preset Enable": "开打前应用队伍预设并锁定阵容。换队失败会结束任务。",
             "Team Name": "填写游戏中的队伍预设名称。留空时沿用当前阵容。",
@@ -334,11 +385,13 @@ class AbyssShadowsTask(BaseBattleTask):
         self._drop_config_keys("AttackNumber", "Time Limit",
                                "Humanize Enable", "Humanize Min", "Humanize Max")
         # 显示顺序（收口到 order_settings，替代旧的 CONFIG_ORDER 尾部拼接排序）：
-        # 开关与成绩模式 → 模式细节参数 → 换队预设 → 战斗等待参数（少调，沉底）
+        # 开关 → 每类模式及其目标参数 → 共用细节参数 → 换队预设 → 战斗等待参数（少调，沉底）
         order_settings(self.default_config,
-                       "Open Enable", "Difficulty", "Score Mode",
-                       "Elite Tier", "General Tier", "Boss Tier", "Tier Difficulty",
-                       "Elite Score", "General Score", "Boss Score",
+                       "Open Enable", "Difficulty",
+                       "Elite Mode", "Elite Tier", "Elite Score",
+                       "General Mode", "General Tier", "General Score",
+                       "Boss Mode", "Boss Tier", "Boss Score",
+                       "Tier Difficulty",
                        "Refight Cap", "Low HP Skip", "Low HP Tactic",
                        "Challenge Order", "Region Order",
                        "Target Selection", "Cross Region HP", "After Round", "Help Low HP First",
@@ -359,9 +412,13 @@ class AbyssShadowsTask(BaseBattleTask):
         multiplier = self.TIER_ESTIMATE_SCALE.get(diff, self.TIER_ESTIMATE_SCALE['极'])
         return _tier_estimates(self.TIER_DAMAGE[card_type], multiplier)
 
+    def _mode(self, card_type):
+        """该类型的成绩模式。"""
+        return _type_mode(self.config, card_type)
+
     def _tier_target(self, card_type):
         """单怪累计目标点数。0 跳过该类型，None 表示打满。"""
-        mode = self.config.get("Score Mode")
+        mode = self._mode(card_type)
         if mode == "摸一下":
             return 1
         if mode == "限时打满" or mode == "打死为止":
@@ -389,7 +446,7 @@ class AbyssShadowsTask(BaseBattleTask):
         """本场需打的点数。回打扣除该怪已结算的伤害，摸一下只需打出 1 点。"""
         if not early_exit:
             return None
-        if tap or self.config.get("Score Mode") == "摸一下":
+        if tap or self._mode(card_type) == "摸一下":
             return 1
         target = self._tier_target(card_type)
         if target is None:
@@ -699,7 +756,7 @@ class AbyssShadowsTask(BaseBattleTask):
             self._close_monster_page()
             return 'failed', None
         reward = self._read_reward_left()
-        hp = self._read_hp() if self.config.get("Score Mode") != "摸一下" else None
+        hp = self._read_hp() if self._mode(card['type']) != "摸一下" else None
         if reward:
             self._note_reward_left(card['type'], reward)
             if require_reward and reward[0] == 0:
@@ -720,7 +777,8 @@ class AbyssShadowsTask(BaseBattleTask):
             self._close_monster_page()
             return 'failed', None
         # 首轮补扫的新奖励怪可以先占名额。回打时按该怪已记录的伤害补差额。
-        tap = (require_reward and not defer_hp and early_exit and low_hp and self._tap_low_hp()
+        tap = (require_reward and not defer_hp and early_exit and low_hp
+               and self._tap_low_hp(card['type'])
                and not self._ledger.rec(key, card['type'])['rw'])
         if tap:
             self.log_info(f"{key} 血量 {hp:g}%，本场先打出 1 点占奖励名额")
@@ -1013,7 +1071,8 @@ class AbyssShadowsTask(BaseBattleTask):
             key, target = pending['key'], pending['target']
         else:
             key = '恢复场'
-            target = 1 if self.config.get("Score Mode") == "摸一下" else None
+            # 恢复场无法核对怪物类型：三类都是摸一下时按占名额处理，否则打满结算。
+            target = 1 if all(self._mode(t) == "摸一下" for t in self.QUOTA) else None
         if self.ocr(match=self.BATTLE_EXIT_PROMPT_RE, box=self.box_of_screen(*self.BATTLE_EXIT_PROMPT_BOX)):
             confirmed = pending.get('confirmed_score', 0) if pending else 0
             reached = target is not None and confirmed >= max(1, target)
@@ -1355,7 +1414,8 @@ class AbyssShadowsTask(BaseBattleTask):
         for _ in range(3):
             self._reopen = False
             deferred = set()
-            if not self._round_pass(self.config.get("Score Mode") != "摸一下", deferred):
+            # 首扫：设为摸一下的类型不延后（残血也直接占名额），其余类型跳过低血量怪
+            if not self._round_pass(True, deferred):
                 return False
             remaining_low = any(
                 not rec['rw'] and self._type_open(rec['type']) and self._retry_allowed(key)
@@ -1364,7 +1424,7 @@ class AbyssShadowsTask(BaseBattleTask):
             if remaining_low and not self._finish and not self._reopen:
                 self._ledger.data['low_hp_round'] = True
                 self._ledger_save()
-                if (not self._tap_low_hp() and self.config.get("Score Mode") in ("奖励挡位", "自定义成绩")
+                if (self.config.get("Low HP Tactic") != "摸一下" and self._score_targeted()
                         and self.config.get("After Round") in ("回打达标", "回打达标后帮打")
                         and any(rec['rw'] for rec in self._ledger.monsters.values())):
                     self.log_info("各区剩余的新奖励怪均为残血，先补已占名额的怪物")
@@ -1450,7 +1510,7 @@ class AbyssShadowsTask(BaseBattleTask):
                 key = self._key(region, card)
                 if self._retry_allowed(key):
                     unscored.add(key)
-            elif res is None and self._kill_mode() and self._focus(region, card) is False:
+            elif res is None and self._kill_mode(card['type']) and self._focus(region, card) is False:
                 return False
 
     def _preferred_card(self, candidates):
@@ -1485,7 +1545,9 @@ class AbyssShadowsTask(BaseBattleTask):
 
     def _refight_stage(self):
         """按补奖励方式决定回打顺序。"""
-        if self._ledger.data.get('low_hp_round') and self._tap_low_hp():
+        if (self._ledger.data.get('low_hp_round')
+                and self.config.get("Low HP Tactic") == "摸一下" and self._score_targeted()
+                and self._low_hp_threshold() > 0):
             return self._refight_by_hp()
         self.log_info("开始回打：奖励怪成绩未到目标的继续打，优先离下一档最近的")
         state = {'fought': 0}
@@ -1565,7 +1627,8 @@ class AbyssShadowsTask(BaseBattleTask):
                         return False
                     if res in (None, 'unscored'):
                         state['fought'] += 1
-                        if res is None and self._kill_mode() and not self._reopen and self._focus(region, card) is False:
+                        if (res is None and self._kill_mode(card['type']) and not self._reopen
+                                and self._focus(region, card) is False):
                             return False
                     if len(candidates) == 1:
                         return
@@ -1682,8 +1745,8 @@ class AbyssShadowsTask(BaseBattleTask):
         alive, _ = self.plan_cards()
         return [c for c in alive if self._key(region, c) not in self._skip_keys]
 
-    def _kill_mode(self):
-        return self.config.get("Score Mode") == "打死为止"
+    def _kill_mode(self, card_type):
+        return self._mode(card_type) == "打死为止"
 
     def _int_config(self, key):
         """按设置页的范围读取整数，无效值在本次运行首次使用时告警。"""
@@ -1698,8 +1761,8 @@ class AbyssShadowsTask(BaseBattleTask):
         return default
 
     def _refight_cap(self):
-        """「同怪连打上限」（场），0=不限。"""
-        if self.config.get("Score Mode") == "摸一下":
+        """「同怪连打上限」（场），0=不限；三类都摸一下时没有回打需求。"""
+        if all(self._mode(t) == "摸一下" for t in self.QUOTA):
             return 0
         return self._int_config("Refight Cap")
 
@@ -1714,10 +1777,14 @@ class AbyssShadowsTask(BaseBattleTask):
         """血量是否低于「低血量延后」阈值；阈值 0（未启用）或读不出（None）恒 False。"""
         return hp is not None and 0 <= hp < self._low_hp_threshold()
 
-    def _tap_low_hp(self):
+    def _score_targeted(self):
+        """是否有类型设为按成绩目标结算（奖励挡位/自定义成绩）。"""
+        return any(self._mode(t) in ("奖励挡位", "自定义成绩") for t in self.QUOTA)
+
+    def _tap_low_hp(self, card_type):
         """检查残血场是否使用「摸一下」。仅用于有成绩目标的模式。"""
         return (self.config.get("Low HP Tactic") == "摸一下"
-                and self.config.get("Score Mode") in ("奖励挡位", "自定义成绩")
+                and self._mode(card_type) in ("奖励挡位", "自定义成绩")
                 and self._low_hp_threshold() > 0)
 
     def _capped(self, key):
@@ -1755,7 +1822,7 @@ class AbyssShadowsTask(BaseBattleTask):
             rec = self._ledger.rec(key, t)
             if not self._type_open(t) or key in self._fought_run or rec['rw'] or not self._retry_allowed(key):
                 continue
-            if defer_hp and (key in deferred or self._is_low_hp(rec['hp'])):
+            if defer_hp and self._mode(t) != "摸一下" and (key in deferred or self._is_low_hp(rec['hp'])):
                 deferred.add(key)
                 continue
             out.append(card)
@@ -1766,7 +1833,7 @@ class AbyssShadowsTask(BaseBattleTask):
         target = self._tier_target(card_type)
         if target is None:
             return None
-        if self.config.get("Score Mode") == "奖励挡位":
+        if self._mode(card_type) == "奖励挡位":
             n = self._tier_index(card_type)
             return self._tier_bounds(card_type)[:n] if n else None
         return [target]
@@ -1790,8 +1857,9 @@ class AbyssShadowsTask(BaseBattleTask):
         return [card for _, _, _, card in out]
 
     def _pick_help(self, alive, region):
-        """按配置的类型顺序帮打，跳过禁打类型和已达连打上限的怪。"""
+        """按配置的类型顺序帮打，跳过禁打/摸一下类型和已达连打上限的怪。"""
         candidates = [c for c in alive if self._tier_target(c['type']) != 0
+                      and self._mode(c['type']) != "摸一下"
                       and self._retry_allowed(self._key(region, c))]
         if not self.config.get("Help Low HP First"):
             return self._ordered(candidates)

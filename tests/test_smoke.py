@@ -206,6 +206,22 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         self.assertTrue(_migrate_task_config(data, "AbyssShadowsTask.json", is_profile=True))
         self.assertEqual(data["Low HP Skip"], 40)
 
+        # 狭间旧版全局《成绩模式》拆成三类各自的模式（配置档案同改）：旧值套用到三个新键，
+        # 旧键移除；迁移后各自改过也不再被覆盖（幂等）。
+        data = {"Score Mode": "限时打满"}
+        _migrate_task_config(data, "AbyssShadowsTask.json")
+        self.assertEqual((data["Elite Mode"], data["General Mode"], data["Boss Mode"]),
+                         ("限时打满", "限时打满", "限时打满"))
+        self.assertNotIn("Score Mode", data)
+        self.assertFalse(_migrate_task_config(data, "AbyssShadowsTask.json"))
+        data["Elite Mode"] = "摸一下"
+        self.assertFalse(_migrate_task_config(data, "AbyssShadowsTask.json"))
+        self.assertEqual(data["Elite Mode"], "摸一下")
+        data = {"Score Mode": "自定义成绩", "Elite Score": 300}
+        self.assertTrue(_migrate_task_config(data, "AbyssShadowsTask.json", is_profile=True))
+        self.assertEqual((data["Elite Mode"], data["Elite Score"]), ("自定义成绩", 300))
+        self.assertNotIn("Score Mode", data)
+
     def test_idle_home_anchor(self):
         """主页摸鱼锚点：首触只排期不摸鱼、到期消费一次、临近收尾不摸鱼、重入保护、队员禁用。"""
         stub = _stub_executor()

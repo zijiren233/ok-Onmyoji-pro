@@ -34,7 +34,7 @@ from src.tasks.SecretTask import SecretTask
 from src.tasks.UberBossTask import UberBossTask
 from src.tasks.HuntTask import HuntTask
 from src.tasks.GateTask import GateTask
-from src.tasks.AbyssShadowsTask import AbyssShadowsTask
+from src.tasks.AbyssShadowsTask import AbyssShadowsTask, migrate_score_modes
 from src.tasks.GoryouRealmTask import GoryouRealmTask
 from src.tasks.BondlingTask import BondlingTask
 from src.tasks.TrueOrochiTask import TrueOrochiTask
@@ -164,6 +164,9 @@ def _migrate_task_config(data, filename, *, is_profile=False):
         # 也同改），用户自定义过的其他值（含 0=关闭）一律不动
         data["Low HP Skip"] = AbyssShadowsTask.LOW_HP_SKIP_DEFAULT
         changed = True
+    if filename == "AbyssShadowsTask.json":
+        # 狭间旧版全局《成绩模式》拆成三类各自的模式（配置档案同改），迁移后旧键移除
+        changed |= migrate_score_modes(data)
     humanize = data.get("Humanize")
     if isinstance(humanize, str):
         m = _HUMANIZE_RE.match(humanize)
