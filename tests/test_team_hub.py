@@ -148,6 +148,8 @@ class FakePrimitives:
         return self.wait_click_ocr(box=box, match=re.compile(pattern))
 
     def click_box(self, b, after_sleep=0, **kw):
+        if isinstance(b, list):     # 生产 humanize.click_box 收 list 取首个（wait_ocr 直传）
+            b = b[0]
         self.clicks.append(('box', b.name))
         if self.on_click:
             self.on_click('box', b.name)

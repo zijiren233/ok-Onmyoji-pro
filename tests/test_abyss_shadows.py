@@ -877,12 +877,12 @@ class SharedSourceWiringTest(unittest.TestCase):
         task = self._report_task([self.REPORT_BTN])
 
         def on_click(kind, key):
-            if kind == 'ocr' and key == '战报':
+            if kind == 'box' and key == '战报':
                 task.texts.append(self.REPORT_ANCHOR)
 
         task.on_click = on_click
         self.assertTrue(task._open_report())
-        self.assertEqual(task.clicks, [('ocr', '战报')])
+        self.assertEqual(task.clicks, [('box', '战报')])
 
     def test_open_report_swallows_first_click_then_reclicks(self):
         """首点被吞（确认窗内锚点没出现）→ 自动补点一次，第二次生效。"""
@@ -890,7 +890,7 @@ class SharedSourceWiringTest(unittest.TestCase):
         clicks = {'n': 0}
 
         def on_click(kind, key):
-            if kind == 'ocr' and key == '战报':
+            if kind == 'box' and key == '战报':
                 clicks['n'] += 1
                 if clicks['n'] == 2:
                     task.texts.append(self.REPORT_ANCHOR)
@@ -901,16 +901,39 @@ class SharedSourceWiringTest(unittest.TestCase):
         self.assertEqual((clicks['n'], task.warnings), (2, []))
 
     def test_open_report_never_opens_fails(self):
-        """补点后战报页仍不出现 → False 告警；战报按钮本身不在则一次不点直接 False。"""
+        """两轮（各带补点）后战报页仍不出现 → False 告警；战报按钮本身不在则
+        全程无点击也只告警一次。"""
         task = self._report_task([self.REPORT_BTN])
         with _window_clock(task):
             self.assertFalse(task._open_report())
-        self.assertEqual(task.clicks.count(('ocr', '战报')), 2)
+        self.assertEqual(task.clicks.count(('box', '战报')), 4)
         self.assertEqual(len(task.warnings), 1)
         task = self._report_task([])
         with _window_clock(task):
             self.assertFalse(task._open_report())
         self.assertEqual(task.clicks, [])
+        self.assertEqual(len(task.warnings), 1)
+
+    def test_open_report_clicks_button_upper_band(self):
+        """「战报」OCR 框下段在游戏响应区外（点穿到地图会让角色走动）：
+        落点必须锁在框内上段，不得回到框内均匀散布。"""
+        task = self._report_task([self.REPORT_BTN])
+        bands = []
+        real_click_box = task.click_box
+
+        def click_box(b, **kw):
+            bands.append(kw.get('relative_y'))
+            return real_click_box(b, **kw)
+
+        def on_click(kind, key):
+            if kind == 'box' and key == '战报':
+                task.texts.append(self.REPORT_ANCHOR)
+
+        task.click_box = click_box
+        task.on_click = on_click
+        self.assertTrue(task._open_report())
+        self.assertEqual(task.clicks, [('box', '战报')])
+        self.assertLessEqual(bands[0], 0.4)
 
     def _switch_task(self, on_click=None):
         """战报页已开、人在神龙暗域；点左列条目后的状态迁移由 on_click 给定。"""

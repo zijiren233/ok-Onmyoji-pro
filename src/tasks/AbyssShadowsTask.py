@@ -197,7 +197,7 @@ class AbyssShadowsTask(BaseBattleTask):
     # ---- 暗域场景（实测）----
     SCENE_TITLE_BOX = (0.35, 0.01, 0.65, 0.09)     # 场景标题「神龙暗域」@(0.5,0.044)
     STATUS_BOX = (0.38, 0.075, 0.65, 0.14)         # 「集结中 02:25」/「挑战结束 00:36」@(0.51,0.106)
-    BTN_REPORT_BOX = (0.90, 0.54, 1.0, 0.64)       # 右缘「战报」圆钮 @(0.954,0.588)
+    BTN_REPORT_BOX = (0.90, 0.54, 1.0, 0.64)       # 右缘「战报」圆钮 @(0.954,0.588)；OCR 框下段在响应区外，落点锁框内上段
 
     # ---- 战报「怪物分布」（实测）----
     REPORT_ANCHOR_BOX = (0.20, 0.19, 0.42, 0.28)   # 「怪物分布」@(0.305,0.236)
@@ -756,17 +756,31 @@ class AbyssShadowsTask(BaseBattleTask):
         return 'failed'
 
     # ---- 战报 ----
+    def _click_report_button(self):
+        """点右缘「战报」圆钮。OCR 框从图标下缘盖到文字下缘，而游戏只响应框内上段，
+        点文字下缘会穿到地图让角色走动（实测同一批落点：框内上 75% 全中、之下全空），
+        因此把落点锁在框内上 1/4，散布交给 click_box 的截断正态；补点时重新识别按钮。"""
+        hit = self.wait_ocr(match=_REPORT_BTN_RE, box=self.box_of_screen(*self.BTN_REPORT_BOX),
+                            raise_if_not_found=False, time_out=3)
+        if not hit:
+            return None
+        self.click_box(hit, relative_x=0.5, relative_y=0.25, after_sleep=1)
+        return hit
+
     def _open_report(self):
         """打开战报，以「怪物分布」作为页面标题。"""
-        if self.click_entry_confirm(
-                click=lambda: self.wait_click_ocr(match=_REPORT_BTN_RE,
-                                                  box=self.box_of_screen(*self.BTN_REPORT_BOX),
-                                                  raise_if_not_found=False, time_out=3, after_sleep=1),
-                entered=lambda: bool(self.ocr(match=_REPORT_ANCHOR_RE,
-                                              box=self.box_of_screen(*self.REPORT_ANCHOR_BOX))),
-                window=4.0):
-            # 奖励遮罩下仍能读到底层标题，须先关闭遮罩才能点分区或怪物。
-            return self._dismiss_gain_popup() is not False
+        for attempt in range(2):
+            if self.click_entry_confirm(
+                    click=self._click_report_button,
+                    entered=lambda: bool(self.ocr(match=_REPORT_ANCHOR_RE,
+                                                  box=self.box_of_screen(*self.REPORT_ANCHOR_BOX))),
+                    window=4.0):
+                # 奖励遮罩下仍能读到底层标题，须先关闭遮罩才能点分区或怪物。
+                return self._dismiss_gain_popup() is not False
+            if attempt == 0:
+                # 结算关闭后的转场或残留弹窗可能吞点：先清弹窗缓一拍再补一轮
+                self._dismiss_gain_popup()
+                self.sleep(2)
         self.log_warning("战报页打不开（点「战报」后没看到怪物分布）", screenshot=True)
         return False
 
