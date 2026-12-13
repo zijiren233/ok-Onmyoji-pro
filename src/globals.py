@@ -158,6 +158,12 @@ def _migrate_task_config(data, filename, *, is_profile=False):
     elif filename == "AbyssShadowsTask.json" and not is_profile:
         changed = abyss_order.migrate_orders(data)
         changed |= abyss_order.repair_order_types(data, logger.warning)
+    if filename == "AbyssShadowsTask.json" and \
+            data.get("Low HP Skip") == AbyssShadowsTask.LOW_HP_SKIP_LEGACY_DEFAULT:
+        # 狭间「低血量延后」旧发布默认升到新默认：存档仍是旧默认值时跟随（配置档案
+        # 也同改），用户自定义过的其他值（含 0=关闭）一律不动
+        data["Low HP Skip"] = AbyssShadowsTask.LOW_HP_SKIP_DEFAULT
+        changed = True
     humanize = data.get("Humanize")
     if isinstance(humanize, str):
         m = _HUMANIZE_RE.match(humanize)

@@ -505,7 +505,7 @@ class PlanAndPickTest(unittest.TestCase):
         # 新增四个顶层配置：默认值与声明齐备
         self.assertEqual(task.default_config["After Round"], "回打达标后帮打")
         self.assertEqual(task.config_type["After Round"]["options"], task.AFTER_ROUND_OPTIONS)
-        self.assertEqual((task.default_config["Refight Cap"], task.default_config["Low HP Skip"]), (0, 30))
+        self.assertEqual((task.default_config["Refight Cap"], task.default_config["Low HP Skip"]), (0, 40))
         self.assertEqual(task.default_config["Challenge Order"], "3,2,1")
         self.assertEqual(task.default_config["Tier Difficulty"], "跟随挑战难度")
         self.assertNotIn("Challenge Order", task.config_type)
@@ -907,7 +907,7 @@ class SharedSourceWiringTest(unittest.TestCase):
             self.assertEqual(task._refight_cap(), want, raw)
         for raw in (None, 'abc', -5, 101, True, 0.8, float('nan'), float('inf')):
             task.config.update({"Low HP Skip": raw, "Refight Cap": raw})
-            self.assertEqual(task._low_hp_threshold(), 30)
+            self.assertEqual(task._low_hp_threshold(), AbyssShadowsTask.LOW_HP_SKIP_DEFAULT)
             self.assertEqual(task._refight_cap(), 0)
         self.assertEqual(len(warnings), 2)
         task.config.update({"Score Mode": "自定义成绩", "Elite Score": "abc"})

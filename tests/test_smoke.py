@@ -189,6 +189,23 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         self.assertFalse(_migrate_task_config(data, "SoulZonesTask.json"))
         self.assertEqual(data, {"Humanize Enable": True, "Team Name": "一阵"})
 
+        # 狭间「低血量延后」旧发布默认 30 升到新默认 40：仅旧默认值跟随（配置档案同改），
+        # 自定义过的其他值（含 0=关闭）不动。 AbyssShadowsTask.json 还会走顺序迁移
+        #（补顺序版本键），因此只断言本键的值，不断言整体 changed。
+        for value, want in ((30, 40), (0, 0), (35, 35), (40, 40), (100, 100)):
+            with self.subTest(value=value):
+                data = {"Low HP Skip": value}
+                _migrate_task_config(data, "AbyssShadowsTask.json")
+                self.assertEqual(data["Low HP Skip"], want)
+        data = {"Low HP Skip": 30, "_abyss_order_version": 1,
+                "Region Order": "1,2,3,4", "Challenge Order": "3,2,1"}
+        self.assertTrue(_migrate_task_config(data, "AbyssShadowsTask.json"))
+        self.assertEqual(data["Low HP Skip"], 40)
+        # 配置档案（is_profile=True 跳过顺序迁移）同样跟随新默认
+        data = {"Low HP Skip": 30}
+        self.assertTrue(_migrate_task_config(data, "AbyssShadowsTask.json", is_profile=True))
+        self.assertEqual(data["Low HP Skip"], 40)
+
     def test_idle_home_anchor(self):
         """主页摸鱼锚点：首触只排期不摸鱼、到期消费一次、临近收尾不摸鱼、重入保护、队员禁用。"""
         stub = _stub_executor()

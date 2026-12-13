@@ -204,6 +204,11 @@ class AbyssShadowsTask(BaseBattleTask):
     LOW_HP_TACTICS = ['延后补打', '摸一下']  # 首项是旧配置值，界面显示「补打」。
     TARGET_OPTIONS = ('按卡位', '区内优先高血量', '跨区优先高血量')
     DEFAULT_CROSS_REGION_HP = 80
+    # 低血量延后默认阈值 40：低于它的残血怪留到全区扫完再回头处理，40 起步更贴近
+    # 「快被打完的怪不值得专程跑一趟」的体感。旧发布默认 30，启动迁移把仍为 30 的
+    # 存档升到 40（globals._migrate_task_config），自定义过的其他值一律不动。
+    LOW_HP_SKIP_DEFAULT = 40
+    LOW_HP_SKIP_LEGACY_DEFAULT = 30
     ASSEMBLY_WAIT = 240                             # 集结期兜底上限（官方 3 分钟 + 余量）
     STALL_GIVEUP = 3                                # 同一只怪连续未读到正分的场数上限
     # 活动结束时正在进行的挑战也会结算，只需预留进场和首轮出手时间。
@@ -246,7 +251,7 @@ class AbyssShadowsTask(BaseBattleTask):
             "Refight Cap": 0,
             "Tier Difficulty": "跟随挑战难度",
             "Low HP Tactic": "延后补打",
-            "Low HP Skip": 30,
+            "Low HP Skip": self.LOW_HP_SKIP_DEFAULT,
             "Challenge Order": self.DEFAULT_TYPE_ORDER,
             abyss_order.ORDER_VERSION: 1,
             "Region Order": self.DEFAULT_REGION_ORDER,
