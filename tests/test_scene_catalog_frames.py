@@ -67,7 +67,7 @@ class SceneCatalogFrameTest(VisionFrameTest):
 
     def test_team_hub_rooms_and_creation(self):
         task = self.task(SekijiTask)
-        for number in ('53', '158', '164', '165', '167', '192'):
+        for number in ('53', '158', '164', '165', '167', '192', '344'):
             self.set_frame(number)
             self.assertTrue(task._hub_page_visible(), number)
         for number, item in (('158', '御魂'), ('164', '探索'), ('165', '觉醒'), ('192', '石距')):

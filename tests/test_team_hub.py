@@ -310,7 +310,7 @@ class TeamHubSelectTargetTest(unittest.TestCase):
         self.assertEqual(len(clicks), 2)
 
     def test_scroll_reaches_lower_item_then_bottom_fail_is_safe(self):
-        """目标在列下方：收起尝试+滚动后选中；滚到底仍无目标=留证失败不误点。"""
+        """目标在列下方：先滑后收，滚动后选中；滚到底仍无目标=留证失败不误点。"""
         task = self._task()
 
         def on_swipe():
@@ -328,14 +328,73 @@ class TeamHubSelectTargetTest(unittest.TestCase):
         task.on_click = on_click
         self.assertTrue(task.select_target('金币妖怪'))
         self.assertGreaterEqual(task.swipes, 1)
+        self.assertEqual(task.clicks, [('box', '金币妖怪')])   # 先滑后收：标题=全部时不预点任何项
 
         # 到底判定：滑动前后指纹不变 → select_target 失败留证
         task2 = self._task()
         self.assertFalse(task2.select_target('金币妖怪'))
         self.assertTrue(any('选不中目标金币妖怪' in s for s in task2.snapshots))
 
+    def test_scroll_blocked_by_submenu_heals_with_a_toggle_click(self):
+        """二级展开挡滚动（实测口径）：首滑无变化 → 点选中主项收起 → 补滑生效。"""
+        task = self._task()
+        set_title(task, '御魂悲鸣')
+        task.remove_text('御魂')
+        task.add_text(0.2, 0.307, '御魂')
+
+        def on_swipe():
+            if task.swipes >= 2:    # 首滑被展开的二级挡住（列不变），收起后第二滑生效
+                task.add_text(0.2, 0.409, '日轮之陨')
+
+        task.on_swipe = on_swipe
+        self.assertTrue(task.scroll_column())
+        self.assertEqual(task.swipes, 2)
+        self.assertEqual(task.clicks, [('box', '御魂')])
+
+    def test_scroll_from_collapsed_selection_swipes_without_clicking(self):
+        """收起态标题仍是「主项子项」：先滑后收，首滑直接生效不预点主项
+        （预点会把二级再展开——切换语义未实证，按可逆处理）。"""
+        task = self._task()
+        set_title(task, '御魂悲鸣')
+        task.remove_text('御魂')
+        task.add_text(0.2, 0.307, '御魂')
+
+        def on_swipe():
+            task.add_text(0.2, 0.409, '日轮之陨')
+
+        task.on_swipe = on_swipe
+        self.assertTrue(task.scroll_column())
+        self.assertEqual(task.swipes, 1)
+        self.assertEqual(task.clicks, [])
+
+    def test_scroll_budget_is_independent_of_click_confirm_retries(self):
+        """深目标（第二屏之外）两滑到位后仍有复核重试余量：首击只收起别的二级时，
+        再击选中——旧实现滚动与复核共享 3 次尝试，此场景直接失败。"""
+        task = self._task()
+
+        def on_swipe():
+            if task.swipes == 1:
+                task.texts = [(cx, cy, t) for cx, cy, t in task.texts if not (t == '全部' and cy > 0.24)]
+                task.add_text(0.2, 0.815, '经验妖怪')
+                task.add_text(0.2, 0.908, '金币妖怪')
+            elif task.swipes == 2:
+                task.add_text(0.2, 0.2, '石距')     # 再滑一屏，石距入列
+
+        task.on_swipe = on_swipe
+
+        def on_click(kind, key):
+            if kind == 'box' and key == '石距':
+                if not any(c == ('box', '石距') for c in task.clicks[:-1]):
+                    return                           # 首击只收起了别的二级：标题不变
+                set_title(task, '石距')
+
+        task.on_click = on_click
+        self.assertTrue(task.select_target('石距'))
+        self.assertEqual(task.swipes, 2)
+        self.assertEqual(len([c for c in task.clicks if c == ('box', '石距')]), 2)
+
     def test_collapse_clicks_selected_item_from_title(self):
-        """滚动前的收起尝试：标题『御魂悲鸣』前缀匹配左列「御魂」→ 点它收起（实测口径）。"""
+        """挡滚自愈的收起点击：标题『御魂悲鸣』前缀匹配左列「御魂」→ 点它收起（实测口径）。"""
         task = self._task()
         set_title(task, '御魂悲鸣')
         task.remove_text('御魂')          # 158 滚动态：全部已滚出、御魂移到上部

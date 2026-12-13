@@ -16,6 +16,7 @@ class TeamHubNavigator:
     纯机制 Mixin（不声明任何配置，配置归属各业务任务，见 AGENTS §2）；只依赖
     框架原语 ocr/wait_ocr/wait_click_ocr/wait_click_feature/wait_until/ocr_and_click/
     click_box/click_relative/box_of_screen/_swipe/sleep/snapshot/log_*/info_set/frame。
+    scroll_column 先滑后收：二级展开挡滚动时点选中主项收起再补滑（误展开可逆自愈）。
     """
 
     # ── 庭院底栏「组队」入口 ──
@@ -25,6 +26,11 @@ class TeamHubNavigator:
                                                   # 量测记录保留，点击已改走 HomeNavMixin.DOCK_HANDLE_RECT）
     # ── 大厅页 ──
     HUB_TITLE_BOX = (0.03, 0.02, 0.20, 0.12)      # 页顶「组队」标题（0.102,0.059 conf 1.0）
+    # 页脚功能钮随页态变位：全部页有可加入队伍时右下是「创建队伍」，暂无队伍时只有
+    # 刷新+「自动匹配」（实测留证：旧页验只认创建队伍，把已打开的大厅误判为进不去）；
+    # 选中层页三钮齐。页验认任一功能钮。
+    HUB_FOOTER_BOX = (0.30, 0.80, 0.95, 0.94)
+    HUB_FOOTER_PATTERN = '创建队伍|自动匹配|智能匹配'
     # 「创建队伍」按钮随底行按钮数变位：全部/御魂/年兽三钮位 (0.837,0.868)，
     # 石距四钮位 (0.685,0.869)（conf 1.0）→ 框加宽到 x0 0.60 盖两态
     # （双态 audit PASS，'自动匹配/智能匹配/自动轮换' 均不误触创建队伍正则）
@@ -93,6 +99,13 @@ class TeamHubNavigator:
         self.snapshot('组队大厅-庭院底栏进不去')
         return False
 
+    # ── 左列选目标 ──
+    # 左列约 17 项（全部~真·八岐大蛇）、一屏约 7 项半、一滑约 5-6 项：石距/年兽/
+    # 金币/经验妖怪都在第二屏之外。滚动预算独立于点击复核，避免深目标把尝试次数
+    # 耗光（旧实现 3 次尝试滚动与复核共享，2 滑后无复核余量）。
+    SELECT_MAX_SWIPES = 4
+    SELECT_ATTEMPTS = 8
+
     def select_target(self, item, sub_item=None):
         """大厅左列点选目标（有二级项继续点子项），点击后以标题复核选中态。
 
@@ -100,14 +113,15 @@ class TeamHubNavigator:
         （如「御魂悲鸣」，无分隔空格），收起态仍在 → 目标项选中复核以标题为准；
         选中态暖黄背景 r-b 实测 96-129、未选中 30-39 可作备用色判据。
         首次点击后复核失败=多半只是收起了别的二级，再点一次；
-        目标不在可视列时先尽力收起二级再滚动（二级不收起列无法滚动）。失败留证返回 False。
+        目标不在第一屏时滚动查找（SELECT_MAX_SWIPES 滑或到底为止）。失败留证返回 False。
         """
-        for _attempt in range(3):
+        swipes = 0
+        for _attempt in range(self.SELECT_ATTEMPTS):
             hit = self._find_column_item(item, self.LEFT_COL_BOX)
             if hit is None:
-                self._collapse_open_submenu()
-                if not self.scroll_column():
-                    break  # 已到底仍无目标
+                if swipes >= self.SELECT_MAX_SWIPES or not self.scroll_column():
+                    break  # 滚动预算用完或已到底仍无目标
+                swipes += 1
                 continue
             self.click_box(hit, after_sleep=0.8)
             if not self._target_confirmed(item, None):
@@ -119,20 +133,23 @@ class TeamHubNavigator:
         self.snapshot(f'组队大厅-选不中目标{item}{sub_item or ""}')
         return False
 
-    def scroll_column(self, max_swipes=1):
-        """左列下滚翻页（默认一页）；滑动前后列文字无变化=到底（Wanted 翻页/寮结界
-        149-151 同口径）。返回 True=列表滚动过（可能还有下一页，调用方可继续滚），
-        False=无变化（到底或被二级挡住）。
+    def scroll_column(self):
+        """左列下滚一页，返回是否滚动过（True=可能还有下一页，调用方可继续滚）。
 
-        前置约束：二级未收起则列无法滚动——调用方应先 _collapse_open_submenu；
-        若二级仍开着，滑动无变化会被按到底保守返回 False（宁可失败不误点）。"""
-        for _ in range(max_swipes):
-            before = self._column_signature()
-            self._swipe(0.20, 0.82, 0.20, 0.28, 0.5)
-            self.sleep(0.6)
-            if self._column_signature() == before:
-                return False
-        return True
+        滑动前后列文字无变化=到底或被二级挡住（Wanted 翻页/寮结界 149-151 同口径）：
+        二级展开时主列无法滚动（实测口径），此时点选中主项收起二级再补滑一次；
+        收起态点选中主项会再展开（切换行为未实证，按可逆处理）——所以先滑后收，
+        两滑均无变化按到底保守返回 False（宁可失败不误点）。"""
+        before = self._column_signature()
+        self._swipe(0.20, 0.82, 0.20, 0.28, 0.5)
+        self.sleep(0.6)
+        if self._column_signature() != before:
+            return True
+        if not self._collapse_open_submenu():
+            return False
+        self._swipe(0.20, 0.82, 0.20, 0.28, 0.5)
+        self.sleep(0.6)
+        return self._column_signature() != before
 
     def create_team(self, item, sub_item=None):
         """点「创建队伍」→ 校验弹窗继承预选（156 默认值 vs 159 继承实证）→ 复核
@@ -274,9 +291,11 @@ class TeamHubNavigator:
                                     raise_if_not_found=False))
 
     def _hub_page_visible(self):
-        """同时看到「组队」标题和「创建队伍」按钮时才认定在大厅。"""
+        """同时看到页顶「组队」标题和页脚功能钮时才认定在大厅（页脚钮随页态在
+        创建队伍/自动匹配/智能匹配间变位，任一在场即可）。"""
         return bool(self.ocr(match=re.compile('组队'), box=self.box_of_screen(*self.HUB_TITLE_BOX))
-                    and self.ocr(match=re.compile('创建队伍'), box=self.box_of_screen(*self.CREATE_TEAM_BOX)))
+                    and self.ocr(match=re.compile(self.HUB_FOOTER_PATTERN),
+                                 box=self.box_of_screen(*self.HUB_FOOTER_BOX)))
 
     def _recover_disbanded_room(self):
         """开战前已回到大厅或庭院时，从庭院开始下一次匹配。"""
@@ -361,12 +380,12 @@ class TeamHubNavigator:
         return sub_item is None or bool(self._name_regex(sub_item).search(text))
 
     def _collapse_open_submenu(self):
-        """尽力收起已展开的二级（点当前选中主项自己收起；167=收起后标题仍在）。
+        """尽力收起已展开的二级（点标题前缀匹配到的左列主项；167=收起后标题仍在）。
 
         标题格式=「主项子项」，去空格/括号后前缀匹配左列项名
         定位主项；标题为「全部」或匹配不到主项（如主项已滚出可视列）时不点击。
-        NEEDS LIVE：无「收起前庭院御魂帧」实测样本，收起/再展开的切换行为未实证——本方法
-        只做尽力收起，select_target 的点击-复核链可吸收误展开（再点一次即重选）。"""
+        注意切换语义未实证（NEEDS LIVE）：展开态点击应收起、收起态点击会再展开，
+        scroll_column 按「先滑后收、指纹自愈」消化误展开。"""
         title = self._norm(self._ocr_text(self.TITLE_BOX))
         if not title or title == '全部':
             return False
