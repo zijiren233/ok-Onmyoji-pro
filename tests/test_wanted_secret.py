@@ -996,9 +996,9 @@ class ApplySoulsFromSecretPageTest(unittest.TestCase):
                     task.texts.append((0.31, 0.14, '预设'))
                 if team_found:
                     task.texts.append((0.55, 0.30, '秘闻队'))
-            elif key == '预设':   # 预设页签 → 预设列表（右栏分组列出现=页面切换确认锚）
+            elif key == '预设':   # 预设页签 → 预设列表（右栏「管理分组」=页面切换确认锚）
                 task.texts = [t for t in task.texts if t[2] != '预设']
-                task.texts.append((0.90, 0.13, '默认分组'))
+                task.texts.append((0.90, 0.91, '管理分组'))
             elif isinstance(key, tuple) and key[0] == 0.775:   # 「应用御魂」图标 → 确认弹窗
                 task.texts.append((0.58, 0.62, '确定'))
             elif key == '确定':
@@ -1057,8 +1057,8 @@ class PresetTabGroupSelectTest(unittest.TestCase):
 
         task = FakeBattle()
         task.frame = FakeFrame()
-        # 「默认分组」=预设页已开的确认锚（右栏分组列），静态植入让入口确认直通
-        texts = [(0.31, 0.14, '预设'), (0.90, 0.13, '默认分组'), (0.55, 0.30, '秘闻队')]
+        # 「管理分组」=预设页已开的确认锚（右栏底端固定按钮），静态植入让入口确认直通
+        texts = [(0.31, 0.14, '预设'), (0.90, 0.91, '管理分组'), (0.55, 0.30, '秘闻队')]
         if group:
             # 分组列真实几何 BOX['Home_Shikigami_Group']=(0.85,0.10,0.98,0.90)，桩文本落框内
             texts.insert(1, (0.91, 0.40, group))
@@ -1079,7 +1079,7 @@ class PresetTabGroupSelectTest(unittest.TestCase):
     def test_group_exact_name_preferred_over_prefix(self):
         """分组列同时有「分组12」和「分组2」时点精确同名者，不误中排序更靠上的前缀相似项。"""
         task = self._task(group="")
-        task.texts = [(0.31, 0.14, '预设'), (0.90, 0.13, '默认分组'), (0.55, 0.30, '秘闻队'),
+        task.texts = [(0.31, 0.14, '预设'), (0.90, 0.91, '管理分组'), (0.55, 0.30, '秘闻队'),
                       (0.91, 0.35, '分组12'), (0.91, 0.42, '分组2')]
         self.assertTrue(task._preset_tab_apply_souls('秘闻队', '分组2'))
         self.assertIn(('box', '分组2'), task.clicks)

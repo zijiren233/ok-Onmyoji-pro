@@ -195,8 +195,8 @@ class PresetScanLoopTest(unittest.TestCase):
         task.config = {"翻页上限": 15}
         task.features = [(0.31, 0.14, 'Home_Shikigami_Presets')]   # 预设页签点击生效
         task.add_text(0.31, 0.14, '预设')            # 页签文本让 wait_click_ocr 命中
-        # 点页签后右栏分组列出现（「默认分组」=预设页已开的确认锚），模拟页面切换
-        task.on_click = lambda kind, key: task.add_text(0.90, 0.13, '默认分组') if key == '预设' else None
+        # 点页签后右栏底端出现固定按钮「管理分组」（预设页已开的确认锚），模拟页面切换
+        task.on_click = lambda kind, key: task.add_text(0.90, 0.91, '管理分组') if key == '预设' else None
         for cx, cy, name in pages[0]:
             task.add_text(cx, cy, name)
         task.infos = []

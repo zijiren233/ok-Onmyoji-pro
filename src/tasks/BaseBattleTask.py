@@ -335,15 +335,16 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         """从式神录的指定分组应用预设御魂。分组留空时使用当前分组。"""
         if not team_name:
             return False
-        # 以右栏分组列「默认分组」确认预设页已开（分组列唯预设页有，默认分组常驻
-        # 首行不可删）。点页签被吞自动补点，进不去按失败收尾——页没开就滑列表
-        # 只会白翻几轮式神卡再报「未找到队伍」。
+        # 以右栏底端固定按钮「管理分组」确认预设页已开：分组列唯预设页有，分组名
+        # （含「默认分组」）都可改名当不得锚，管理分组按钮却怎么改都在，式神页右栏
+        # 也没有它。点页签被吞自动补点，进不去按失败收尾——页没开就滑列表只会
+        # 白翻几轮式神卡再报「未找到队伍」。
         if not self.click_entry_confirm(
                 click=lambda: self.wait_click_ocr(match='预设',
                                                   box=self.B('Home_Shikigami_Presets'),
                                                   raise_if_not_found=False, time_out=2, after_sleep=1),
-                entered=lambda: bool(self.ocr(match=re.compile('默认分组'),
-                                              box=self.B('Home_Shikigami_Group'))),
+                entered=lambda: bool(self.ocr(match=re.compile('管理分组'),
+                                              box=self.B('Home_Shikigami_Group_Manage'))),
                 window=5):
             self.log_warning('预设页签点击后未进入预设列表（页签未找到或点击未生效）')
             return False

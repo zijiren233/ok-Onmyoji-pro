@@ -63,6 +63,10 @@ class SceneCatalogFrameTest(VisionFrameTest):
         self.assert_ocr(task, '38', '葛叶土单', BOX['Home_Shikigami_Group_Name'])
         self.assert_ocr(task, '38', '默认分组', BOX['Home_Shikigami_Group'])
         self.assert_ocr(task, '39', '分组10', BOX['Home_Shikigami_Group'])
+        # 「管理分组」=预设页已开锚点：分组名可改名不固定，唯此按钮恒在且式神页右栏没有
+        self.assert_ocr(task, '38', '管理分组', BOX['Home_Shikigami_Group_Manage'])
+        self.assert_ocr(task, '39', '管理分组', BOX['Home_Shikigami_Group_Manage'])
+        self.assert_ocr(task, '37', '管理分组', BOX['Home_Shikigami_Group_Manage'], expected=False)
         self.assert_ocr(task, '40', '^确定$', task.POPUP_OK_BOX)
 
     def test_team_hub_rooms_and_creation(self):
