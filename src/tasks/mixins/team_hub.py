@@ -136,20 +136,28 @@ class TeamHubNavigator:
     def scroll_column(self):
         """左列下滚一页，返回是否滚动过（True=可能还有下一页，调用方可继续滚）。
 
-        滑动前后列文字无变化=到底或被二级挡住（Wanted 翻页/寮结界 149-151 同口径）：
-        二级展开时主列无法滚动（实测口径），此时点选中主项收起二级再补滑一次；
-        收起态点选中主项会再展开（切换行为未实证，按可逆处理）——所以先滑后收，
-        两滑均无变化按到底保守返回 False（宁可失败不误点）。"""
+        滑动前后列文字无变化=到底或被二级挡住（Wanted 翻页/寮结界 149-151 同口径）。
+        实测口径：二级展开时第一滑只会收起二级（左列纹丝不动），第二滑才真正滚动——
+        所以一滑无变化时先看二级列：仍展开才点选中主项收起再补滑；已被这一滑收起
+        就直接补滑，绝不再点主项（收起态点主项会重新展开二级，下一滑又只收起，
+        滚动永远走不到，金币妖怪「选不中目标」事故实测 16:11）。两滑均无变化按到底
+        保守返回 False（宁可失败不误点）。"""
         before = self._column_signature()
         self._swipe(0.20, 0.82, 0.20, 0.28, 0.5)
         self.sleep(0.6)
         if self._column_signature() != before:
             return True
-        if not self._collapse_open_submenu():
+        if self._submenu_open() and not self._collapse_open_submenu():
             return False
         self._swipe(0.20, 0.82, 0.20, 0.28, 0.5)
         self.sleep(0.6)
         return self._column_signature() != before
+
+    def _submenu_open(self):
+        """二级列是否展开：列出 ≥2 行子项才算开。收起态该列只剩贴边噪声单行
+        （收起帧与金币妖怪「暂无队伍」失败留证同口径均为 1 行），开态均为六行。"""
+        hits = self.ocr(box=self.box_of_screen(*self.SUB_COL_BOX)) or []
+        return len(hits) >= 2
 
     def create_team(self, item, sub_item=None):
         """点「创建队伍」→ 校验弹窗继承预选（156 默认值 vs 159 继承实证）→ 复核
@@ -384,8 +392,9 @@ class TeamHubNavigator:
 
         标题格式=「主项子项」，去空格/括号后前缀匹配左列项名
         定位主项；标题为「全部」或匹配不到主项（如主项已滚出可视列）时不点击。
-        注意切换语义未实证（NEEDS LIVE）：展开态点击应收起、收起态点击会再展开，
-        scroll_column 按「先滑后收、指纹自愈」消化误展开。"""
+        切换语义已实证（金币妖怪选不中事故，实测 16:11）：展开态点主项收起、
+        收起态点主项会重新展开，且二级展开时左列一滑只会收起二级——调用方必须
+        先用 _submenu_open 确认二级真的开着才可点，否则会把刚收起的二级再打开。"""
         title = self._norm(self._ocr_text(self.TITLE_BOX))
         if not title or title == '全部':
             return False

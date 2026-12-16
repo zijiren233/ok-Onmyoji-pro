@@ -184,6 +184,33 @@ class ClusterClueRowsTest(unittest.TestCase):
         task._close_detail_or_back.assert_called_once_with()
         self.assertEqual([call.args[0] for call in task._open_card_detail.call_args_list], [1, 2, 3, 4])
 
+    def test_present_world_detail_fallback_skips_without_warning(self):
+        """列表预检漏检、点进详情后线索区只有「需前往现世消灭」→ 按现世悬赏
+        info 跳过，不再报「页面异常」告警（16:57 现世妖怪卡事故）。"""
+        from unittest.mock import Mock
+
+        task = self._task([(0.66, 0.79, '需前往现世消灭')])
+        task._restore_list_page = Mock(return_value=True)
+        task._claim_ready = Mock(return_value=True)
+        task._card_is_sealed = Mock(return_value=False)
+        task._present_world_precheck = Mock(return_value=False)
+        task._locked_mystery_precheck = Mock(return_value=False)
+        task._open_card_detail = Mock(side_effect=[True, False, False, False])
+        task._wanted_remaining = Mock(return_value=2)
+        task._parse_clue_rows = Mock(return_value=([], False, False))
+        task._close_detail_or_back = Mock(return_value=True)
+        task._turn_list_page = Mock(return_value=None)
+        task.Back_Home = Mock(return_value=True)
+        task.sleep = lambda *a, **k: None
+        task.warnings = []
+        task.log_warning = lambda msg, **kw: task.warnings.append(msg)
+        task.infos = []
+        task.log_info = lambda msg, **kw: task.infos.append(msg)
+
+        self.assertTrue(task.wanted_battle())
+        self.assertTrue(any('现世悬赏' in m for m in task.infos))
+        self.assertEqual(task.warnings, [])
+
 
 @_requires_ok
 class ListLockedMysteryPrecheckTest(unittest.TestCase):
@@ -229,6 +256,17 @@ class ListLockedMysteryPrecheckTest(unittest.TestCase):
         """线索描述但进度读不到 → False 不预判（点进详情走单帧识别兜底）。"""
         task = self._task([(0.19, 0.645, '线索：锤/钉耙/剑')])
         self.assertFalse(task._locked_mystery_precheck(self.SLOT))
+
+    def test_present_world_skipped_at_list(self):
+        """卡左缘竖排标签「现世妖怪」→ True，列表级直接跳过不开详情
+        （实机 15:55 帧位置：标签从 slot[0] 起向右 ≤0.045）。"""
+        task = self._task([(0.113, 0.30, '现世妖怪')])
+        self.assertTrue(task._present_world_precheck(self.SLOT))
+
+    def test_normal_tag_not_present_world(self):
+        """普通/协作卡标签（高级食材等）不含「现世妖怪」→ False 照常点进。"""
+        task = self._task([(0.113, 0.30, '高级食材')])
+        self.assertFalse(task._present_world_precheck(self.SLOT))
 
 
 @_requires_ok

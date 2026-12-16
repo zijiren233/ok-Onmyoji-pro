@@ -338,14 +338,16 @@ class TeamHubSelectTargetTest(unittest.TestCase):
         self.assertTrue(any('选不中目标金币妖怪' in s for s in task2.snapshots))
 
     def test_scroll_blocked_by_submenu_heals_with_a_toggle_click(self):
-        """二级展开挡滚动（实测口径）：首滑无变化 → 点选中主项收起 → 补滑生效。"""
+        """二级展开且一滑没能收起（列不变、二级仍在）→ 点选中主项收起 → 补滑生效。"""
         task = self._task()
         set_title(task, '御魂悲鸣')
         task.remove_text('御魂')
         task.add_text(0.2, 0.307, '御魂')
+        # 二级列展开态（158 同款 ≥2 行子项）
+        task.texts.extend([(0.4, 0.273, '捌层'), (0.4, 0.366, '玖层')])
 
         def on_swipe():
-            if task.swipes >= 2:    # 首滑被展开的二级挡住（列不变），收起后第二滑生效
+            if task.swipes >= 2:    # 首滑被展开的二级挡住（列不变、二级仍在），收起后第二滑生效
                 task.add_text(0.2, 0.409, '日轮之陨')
 
         task.on_swipe = on_swipe
@@ -353,9 +355,31 @@ class TeamHubSelectTargetTest(unittest.TestCase):
         self.assertEqual(task.swipes, 2)
         self.assertEqual(task.clicks, [('box', '御魂')])
 
+    def test_scroll_after_swipe_closed_submenu_never_reclicks_main(self):
+        """金币妖怪「选不中目标」事故回归（实测 16:11）：二级展开时首滑只会收起
+        二级（列不变），此时二级列已空——必须直接补滑（这一滑才真正滚动），绝不
+        能点主项把刚收起的二级再展开（下一滑又只收起，滚动永远走不到）。"""
+        task = self._task()
+        set_title(task, '御魂悲鸣')
+        task.remove_text('御魂')
+        task.add_text(0.2, 0.307, '御魂')
+        task.texts.extend([(0.4, 0.273, '捌层'), (0.4, 0.366, '玖层')])
+
+        def on_swipe():
+            if task.swipes == 1:    # 首滑收起二级：二级列清空、左列纹丝不动
+                task.texts = [(cx, cy, t) for cx, cy, t in task.texts
+                              if not (0.3 <= cx <= 0.48 and 0.23 <= cy <= 0.81)]
+            elif task.swipes >= 2:  # 二级已收起，第二滑真正滚动
+                task.add_text(0.2, 0.409, '日轮之陨')
+
+        task.on_swipe = on_swipe
+        self.assertTrue(task.scroll_column())
+        self.assertEqual(task.swipes, 2)
+        self.assertEqual(task.clicks, [])
+
     def test_scroll_from_collapsed_selection_swipes_without_clicking(self):
-        """收起态标题仍是「主项子项」：先滑后收，首滑直接生效不预点主项
-        （预点会把二级再展开——切换语义未实证，按可逆处理）。"""
+        """收起态标题仍是「主项子项」：首滑直接生效不预点主项
+        （预点会把二级再展开——收起态点主项会展开已实证）。"""
         task = self._task()
         set_title(task, '御魂悲鸣')
         task.remove_text('御魂')

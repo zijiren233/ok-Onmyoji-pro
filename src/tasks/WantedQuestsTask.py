@@ -156,6 +156,17 @@ class WantedQuestsTask(BaseBattleTask):
         m = re.fullmatch(r'(\d+)\s*/\s*\d+', prog)
         return int(m.group(1)) == 0
 
+    # 现世妖怪（享）卡：目标需前往现世（LBS），无法自动完成。列表卡左缘竖排标签
+    # 恒为「现世妖怪」（实测卡1 x0.100-0.127/卡2 x0.309-0.338/卡4 x0.730-0.755，
+    # y0.22-0.38，均从 slot[0] 向右延伸 ≤0.045），正常卡的标签（帚神/天邪鬼赤）
+    # 不含该词；漏检时详情页线索区会读到「需前往现世消灭」兜底。
+    _REALM_TAG_RE = re.compile('现世妖怪')
+
+    def _present_world_precheck(self, slot):
+        """列表卡左缘竖排标签读「现世妖怪」=现世悬赏，列表级直接跳过（不开详情）。"""
+        band = self.box_of_screen(slot[0] - 0.015, 0.20, slot[0] + 0.065, 0.40)
+        return bool(self.ocr(match=self._REALM_TAG_RE, box=band, threshold=0.05))
+
     # 普通卡显示「悬赏目标」，协作卡按自己和好友分别显示目标。
     _DETAIL_TITLE_RE = re.compile('悬赏目标|自己击败|好友击败')
 
@@ -694,6 +705,11 @@ class WantedQuestsTask(BaseBattleTask):
                 self.count += 1
                 continue
 
+            if self._present_world_precheck(slot):
+                self.log_info(f"第 {self.count} 张现世悬赏（需前往现世消灭），跳过")
+                self.count += 1
+                continue
+
             if self._locked_mystery_precheck(slot):
                 self.log_info(f"第 {self.count} 张未解锁神秘妖怪（线索+进度0 列表预判），跳过")
                 self.count += 1
@@ -735,8 +751,11 @@ class WantedQuestsTask(BaseBattleTask):
                     self.log_info("当前没有可挑战的式神碎片或推荐秘闻"
                                   f"{note}，关闭详情跳过", screenshot=True)
                 else:
-                    self.log_warning("线索区始终未读出任何类型标签（页面异常），按无线索跳过",
-                                     screenshot=True)
+                    if any('现世' in b.name for b in texts):
+                        self.log_info("现世悬赏（需前往现世消灭），关闭详情跳过")
+                    else:
+                        self.log_warning("线索区始终未读出任何类型标签（页面异常），按无线索跳过",
+                                         screenshot=True)
                 if not self._close_detail_or_back():
                     return False
                 self.count += 1
