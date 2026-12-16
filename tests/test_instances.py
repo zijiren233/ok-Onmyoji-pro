@@ -177,7 +177,7 @@ class InstanceNamingTest(_TempConfigs):
                          ('configs', os.path.normpath(self.root)))
         self.assertEqual((i.config_folder(9), i.instance_dir(9, self.root)),
                          ('configs/instance_9', os.path.join(self.root, 'instance_9')))
-        self.assertEqual(i.window_title('大号'), 'ok-Onmyoji · 大号')
+        self.assertEqual(i.window_title('大号'), '工具箱 · 大号')
 
     def test_list_ignores_look_alike_entries(self):
         self._mkdir('instance_x')
@@ -542,7 +542,7 @@ class InstanceLockTest(_LockCase):
         from src import instances
         self.assertNotEqual(instances.lock_name(1), instances.lock_name(2))
         self.assertNotEqual(instances.lock_name(3), instances.lock_name(3, instances.STARTING_SUFFIX))
-        self.assertRegex(instances.lock_name(3), r'^Local\\ok-Onmyoji-instance-[0-9a-f]{16}-3$')
+        self.assertRegex(instances.lock_name(3), r'^Local\\工具箱-instance-[0-9a-f]{16}-3$')
 
 
 @_requires_ok
@@ -664,7 +664,7 @@ class InstanceGuardTest(_LockCase):
                 bootstrap.guard_single_instance()
         self.assertEqual(caught.exception.code, 2)
         title, text = show.call_args.args
-        self.assertEqual(title, 'ok-Onmyoji · 占着的窗口')
+        self.assertEqual(title, '工具箱 · 占着的窗口')
         self.assertIn('窗口「占着的窗口」已经在运行了', text)
         self.assertIn('多开助手', text)
 
@@ -972,7 +972,7 @@ class MyTabTest(_LockCase):
         self.assertEqual(seen['validator']('大号'), '已经有叫「大号」的窗口了')   # 校验带着别的窗口的名字
         self.assertIsNone(seen['validator']('主号'))
         self.assertEqual(self.instances.load_instance_name(1), '主号')
-        self.assertEqual(self.config['gui_title'], 'ok-Onmyoji · 主号')     # 本窗口标题即时生效
+        self.assertEqual(self.config['gui_title'], '工具箱 · 主号')     # 本窗口标题即时生效
         self.assertEqual(self.tab._rows[1]['title'].text(), '主号')
 
     def test_rename_current_window_rewrites_the_window_title_and_title_bar(self):
@@ -1003,9 +1003,9 @@ class MyTabTest(_LockCase):
         with mock.patch.object(og, 'app', types.SimpleNamespace(main_window=window)), \
                 mock.patch.object(self.mytab, 'prompt_name', return_value='主号'):
             self.tab._rename(1)
-        self.assertEqual(window.windowTitle(), 'ok-Onmyoji · 主号 dev   ')
-        self.assertEqual(window.title_bar.title, 'ok-Onmyoji · 主号')
-        self.assertEqual(self.config['gui_title'], 'ok-Onmyoji · 主号')
+        self.assertEqual(window.windowTitle(), '工具箱 · 主号 dev   ')
+        self.assertEqual(window.title_bar.title, '工具箱 · 主号')
+        self.assertEqual(self.config['gui_title'], '工具箱 · 主号')
 
     def test_rename_other_window(self):
         with mock.patch.object(self.mytab, 'prompt_name', return_value='二号'):
@@ -1129,5 +1129,5 @@ class InstanceConfigWiringTest(unittest.TestCase):
         with open(os.path.join(REPO_ROOT, 'README.md'), encoding='utf-8') as f:
             readme = f.read()
         self.assertIn('多开助手', readme)
-        self.assertIn('ok-Onmyoji · ', readme)
+        self.assertIn('工具箱 · ', readme)
         self.assertNotIn('角色信息', readme)

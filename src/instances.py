@@ -24,7 +24,9 @@ from ok.util.file import get_relative_path, read_json_file
 from src.config_store import write_json_atomic
 from src.task_profiles import valid_display_name
 
-APP_NAME = 'ok-Onmyoji'
+# 应用显示名只出现在窗口标题等对外可见处；用中性名，避免窗口枚举按已知工具名
+# 识别。改名只动这一个常量，窗口标题、多开助手改名、诊断包名全部跟随。
+APP_NAME = '工具箱'
 CONFIGS_DIR = 'configs'                # 实例目录的根：与框架配置目录同根（当前工作目录相对）
 INSTANCE_META = 'instance.json'        # 实例名文件，落在各实例自己的配置目录里
 DEFAULT_NAME = '默认'                  # 1 号实例的缺省名，主窗口专用
