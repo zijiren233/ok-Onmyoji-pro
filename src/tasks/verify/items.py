@@ -19,7 +19,6 @@ from src.tasks.verify.courtyard import (
     VerifyBuffCloseHere as VerifyBuffCloseHere,
     VerifyBuffToggle as VerifyBuffToggle,
     VerifyIdleChat as VerifyIdleChat,
-    VerifyIdleWander as VerifyIdleWander,
     VerifyIdleShikigami as VerifyIdleShikigami,
     VerifyIdleStare as VerifyIdleStare,
     VerifyIdleRandom as VerifyIdleRandom,

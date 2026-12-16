@@ -134,11 +134,6 @@ class VerifyIdleChat(_VerifyIdleBase):
     DESC = "停在主页运行。点右上角聊天气泡→OCR 确认面板→围观→收起→确认已关。面板打开时会自动截图。"
 
 
-class VerifyIdleWander(_VerifyIdleBase):
-    ICON, SECTION, TITLE, ACTION = "🐟", "摸鱼", "庭院闲逛", "wander"
-    DESC = "停在主页运行。在角色右侧空地点 1~2 下让角色走动。"
-
-
 class VerifyIdleShikigami(_VerifyIdleBase):
     ICON, SECTION, TITLE, ACTION = "🐟", "摸鱼", "瞄一眼式神录", "shikigami"
     DESC = "停在主页运行。从底栏进式神录看一眼再 Back 退出。"
@@ -168,7 +163,7 @@ class VerifySwipeMessages(VerifyTask):
             "无效时依赖滑动的页面（章节地图等）无法正常操作。")
     IN_ALL = False    # 会拖动主页画面且结论需人工查看，不进全量自检
 
-    _DRAG = (0.66, 0.60, 0.46, 0.60)   # 主页角色右侧空地（与摸鱼闲逛同一片区域），向左拖 0.2 屏
+    _DRAG = (0.66, 0.60, 0.46, 0.60)   # 主页角色右侧空地（无入口无灯笼的空档），向左拖 0.2 屏
 
     def _scene_shift(self, a, b):
         """画面主体（去掉四周固定 UI）从 a 到 b 的位移：相位相关，返回 (dx, dy)。"""

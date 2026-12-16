@@ -32,7 +32,6 @@ from src.tasks.verify.items import (
     VerifyIdleRandom,
     VerifyIdleShikigami,
     VerifyIdleStare,
-    VerifyIdleWander,
     VerifyLoopConfig,
     VerifyLoopExplore,
     VerifyLoopRaid,
@@ -82,7 +81,7 @@ RUNNABLE = (
         VerifyRaidPage, VerifyRaidLevel, VerifyRyouPage, VerifyShikigamiSouls, VerifyRaidPreset,
         VerifyBondlingPage,
         VerifyBuffState, VerifyBuffOpen, VerifyBuffToggle, VerifyBuffClose, VerifyBuffCloseHere,
-        VerifyIdleChat, VerifyIdleWander, VerifyIdleShikigami, VerifyIdleStare, VerifyIdleRandom,
+        VerifyIdleChat, VerifyIdleShikigami, VerifyIdleStare, VerifyIdleRandom,
         VerifySwipeMessages,
         VerifyLoopReadTickets, VerifyLoopConfig,
     ]

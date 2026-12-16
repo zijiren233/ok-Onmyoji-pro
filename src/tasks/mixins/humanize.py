@@ -60,8 +60,10 @@ class HumanizeMixin:
     # 达上限后休息 Long Rest Minutes 分钟并清零累计；状态在进程内通过 _SCHEDULE_STATE 跨任务共享。
     _SCHEDULE_STATE = {'date': None, 'active': 0.0, 'rest_until': None, 'rest_why': ''}
 
-    IDLE_ACTIONS = ('chat', 'wander', 'shikigami', 'stare')
-    IDLE_LABELS = {'chat': '开聊天围观', 'wander': '庭院闲逛',
+    # 庭院闲逛（空地随机点击让角色走动）已删除：主页乱点会导致位移、还可能误触
+    # 附近入口；摸鱼只保留不动地面的动作
+    IDLE_ACTIONS = ('chat', 'shikigami', 'stare')
+    IDLE_LABELS = {'chat': '开聊天围观',
                    'shikigami': '瞄一眼式神录', 'stare': '原地发呆'}
 
     # 聊天面板为左半屏非模态浮层：最左列为频道标签，中部为消息区，右缘中部为「◀」收起按钮
@@ -389,13 +391,6 @@ class HumanizeMixin:
             return 'closed_by_collapse'
         self.log_warning("聊天面板未能正常关闭，交由收尾流程兜底")
         return 'left_open'
-
-    def _idle_wander(self):
-        """在庭院右上方空地随机点击 1~2 次让角色走动，避开角色、地面灯笼、入口与底栏。"""
-        for _ in range(random.randint(1, 2)):
-            self.click_relative(random.uniform(0.63, 0.74), random.uniform(0.56, 0.67),
-                                after_sleep=random.uniform(1.0, 2.5))
-        return 'ok'
 
     def _idle_shikigami(self):
         """进入式神录短暂停留后返回主页，返回 entered 或 entry_not_found。"""
