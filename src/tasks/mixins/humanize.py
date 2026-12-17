@@ -1,4 +1,5 @@
 """拟人行为与留证 Mixin：包含随机点击与延时、时间制休息/摸鱼、宏观作息状态机及异常留证截图。"""
+import math
 import os
 import random
 import re
@@ -218,9 +219,20 @@ class HumanizeMixin:
             self._bump('rest' if clock == self._REST_CLOCK else 'idle')
 
     def sleep(self, timeout):
-        """单人会话且开启 Humanize 时对 >=0.25s 的等待加入随机抖动；>=30s 的长等待仅向上浮动以保证下限。"""
-        if timeout >= 0.25 and self._humanize_gap_minutes() is not None and self.humanize_allowed():
-            timeout *= random.uniform(1.0, 1.2) if timeout >= 30 else random.uniform(0.9, 1.3)
+        """对 >=0.05s 的等待加入拟人抖动：对数正态幅度伸缩（单人 ±15%，多人
+        玩法/组队状态减半 ±8%——多人同步点更敏感但也不能零抖动地整拍发送）；
+        >=30s 的长等待仅向上浮动以保证下限；>=0.8s 的等待小概率额外停顿模拟
+        走神。等待抖动不依赖「Humanize Enable」：固定节拍的暴露面与开关无关。"""
+        if timeout >= 0.05:
+            status = str(self.config.get("UserStatus") or "单人") if isinstance(self.config, dict) else "单人"
+            team = self.TEAM_SESSION or status != "单人"
+            amp = 0.08 if team else 0.15
+            if timeout >= 30:
+                timeout *= random.uniform(1.0, 1.0 + amp)
+            else:
+                timeout *= math.exp(random.gauss(0, amp))
+                if timeout >= 0.8 and random.random() < 0.07:
+                    timeout += random.uniform(0.2, 0.6)  # 走神停顿
         return super().sleep(timeout)
 
     @staticmethod

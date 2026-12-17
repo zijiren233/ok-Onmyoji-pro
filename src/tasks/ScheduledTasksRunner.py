@@ -12,6 +12,8 @@ schedule.json 通信，互不引用——面板改行即时生效，引擎只认
 """
 from datetime import datetime
 
+import random
+
 from ok import TaskDisabledException, TriggerTask
 from src import scheduler_model as sm
 from src.globals import TASK_MAP
@@ -221,6 +223,12 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
                              notify=streak == 1 or streak % 10 == 0)
             return
         if not self._advance_row(plan_id, row, now, nxt):
+            return
+
+        # 拟人化启动抖动：cron 到点后在 2~50 秒内随机延迟再启动，避免「分钟边界
+        # ±1s 精确开跑」的机器指纹（next_run 已推进，中断重试不会重复触发）
+        self.sleep(random.uniform(2, 50))
+        if not self.enabled:
             return
 
         try:

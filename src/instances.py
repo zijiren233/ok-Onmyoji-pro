@@ -27,6 +27,7 @@ from src.task_profiles import valid_display_name
 # 应用显示名只出现在窗口标题等对外可见处；用中性名，避免窗口枚举按已知工具名
 # 识别。改名只动这一个常量，窗口标题、多开助手改名、诊断包名全部跟随。
 APP_NAME = '工具箱'
+_DISGUISED_EXE_NAME = '工具箱.exe'     # 进程伪装：pythonw.exe 的中性名副本（见 ensure_disguised_exe）
 CONFIGS_DIR = 'configs'                # 实例目录的根：与框架配置目录同根（当前工作目录相对）
 INSTANCE_META = 'instance.json'        # 实例名文件，落在各实例自己的配置目录里
 DEFAULT_NAME = '默认'                  # 1 号实例的缺省名，主窗口专用
@@ -341,6 +342,24 @@ def _entry_scripts():
     return {os.path.normcase(os.path.join(root, name)) for name in _ENTRY_NAMES}
 
 
+def ensure_disguised_exe():
+    """中性进程名解释器副本：把 pythonw.exe 复制为 工具箱.exe，进程枚举看到的
+    不再是 python。副本落后于源（python 更新过）时重拷；运行中占用导致拷贝失败
+    时沿用旧副本。非 GUI 解释器（控制台 python）不伪装——它们是一次性短命进程。
+    失败返回 None，调用方退回 sys.executable。"""
+    src = sys.executable or ''
+    if os.path.basename(src).lower() != 'pythonw.exe':
+        return None
+    dst = os.path.join(os.path.dirname(src), _DISGUISED_EXE_NAME)
+    try:
+        if os.path.isfile(dst) and os.path.getmtime(src) <= os.path.getmtime(dst):
+            return dst
+        shutil.copyfile(src, dst)
+        return dst
+    except OSError:
+        return dst if os.path.isfile(dst) else None
+
+
 def launch_instance(instance_id):
     """以 --instance N 另起一个进程，返回 Popen；找不到程序入口，或实例配置目录已经
     不在（行上的状态最多是一秒前的旧账），抛 OSError——不带目录硬拉，进程会把目录
@@ -350,8 +369,9 @@ def launch_instance(instance_id):
         raise OSError(f'未找到程序入口 {main_py}')
     if not os.path.isdir(instance_dir(instance_id)):
         raise OSError(f'窗口 #{instance_id} 的配置目录不存在，可能刚被删除')
+    exe = ensure_disguised_exe() or sys.executable
     return subprocess.Popen(
-        [sys.executable, main_py, '--instance', str(instance_id)],
+        [exe, main_py, '--instance', str(instance_id)],
         cwd=os.path.dirname(main_py),
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
 

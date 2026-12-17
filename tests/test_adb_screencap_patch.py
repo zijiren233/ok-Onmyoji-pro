@@ -6,6 +6,7 @@
 ID、input 的 -d 逻辑屏 ID；用带前缀/多屏/游戏缺失/纯损坏等桩帧验证各分支。
 """
 
+import re
 import unittest
 
 from tests._support import requires_ok
@@ -158,25 +159,32 @@ class AdbMultiDisplayPatchTest(unittest.TestCase):
     # ---------- 输入补丁 ----------
 
     def test_input_routed_to_game_display(self):
-        """定位到游戏屏后 tap/keyevent 带上 -d 逻辑屏 ID；定位只做一次（缓存）。"""
+        """定位到游戏屏后点击/按键带上 -d 逻辑屏 ID；点击带 60~160ms 按压时长，
+        定位只做一次（缓存）。"""
+        import re
         dm, inter = self._interaction({**GAME_DUMP_RESP}, packages=[GAME_PACKAGE])
         inter.click(100.6, 200.4)
-        self.assertEqual(dm.cmds,
-                         ["dumpsys activity activities", "dumpsys display",
-                          f"input -d {GAME_LOGICAL_ID} tap 101 200"])
+        self.assertEqual(dm.cmds[:2], ["dumpsys activity activities", "dumpsys display"])
+        m = re.fullmatch(rf"input -d {GAME_LOGICAL_ID} swipe 101 200 (-?\d+) (-?\d+) (\d+)",
+                         dm.cmds[2])
+        self.assertIsNotNone(m, dm.cmds[2])
+        self.assertTrue(99 <= int(m.group(1)) <= 103, dm.cmds[2])
+        self.assertTrue(198 <= int(m.group(2)) <= 202, dm.cmds[2])
+        self.assertTrue(60 <= int(m.group(3)) <= 160, dm.cmds[2])
         inter.send_key('KEYCODE_BACK')
         self.assertEqual(dm.cmds[-1],
                          f"input -d {GAME_LOGICAL_ID} keyevent KEYCODE_BACK")
         inter.click(5, 6)
         # 第二次点击走缓存：没有新增 dumpsys
-        self.assertEqual(dm.cmds[-1], f"input -d {GAME_LOGICAL_ID} tap 5 6")
+        self.assertTrue(dm.cmds[-1].startswith(f"input -d {GAME_LOGICAL_ID} swipe 5 6 "),
+                        dm.cmds[-1])
         self.assertEqual(len(dm.cmds), 5)
 
     def test_input_falls_back_without_game_display(self):
         """未配置游戏包（单屏口径）：input 不带 -d，也不做 dumpsys。"""
         dm, inter = self._interaction({}, packages=None)
         inter.click(5, 6)
-        self.assertEqual(dm.cmds, ["input tap 5 6"])
+        self.assertTrue(dm.cmds[0].startswith("input swipe 5 6 "), dm.cmds)
         inter.send_key('KEYCODE_BACK')
         self.assertEqual(dm.cmds[-1], "input keyevent KEYCODE_BACK")
 
@@ -184,10 +192,10 @@ class AdbMultiDisplayPatchTest(unittest.TestCase):
         """定位到游戏屏时 swipe 改走 shell input（u2 注入无法指定屏幕）。"""
         dm, inter = self._interaction({**GAME_DUMP_RESP}, packages=[GAME_PACKAGE],
                                       use_u2=True)
-        inter.swipe(1, 2, 30, 41, 0.3)
-        self.assertEqual(dm.cmds,
-                         ["dumpsys activity activities", "dumpsys display",
-                          f"input -d {GAME_LOGICAL_ID} swipe 1 2 30 41 0.3"])
+        inter.swipe(1, 2, 30, 41, 300)  # 框架传毫秒
+        m = re.fullmatch(rf"input -d {GAME_LOGICAL_ID} swipe 1 2 30 41 (\d+)", dm.cmds[-1])
+        self.assertIsNotNone(m, dm.cmds[-1])
+        self.assertTrue(255 <= int(m.group(1)) <= 360, dm.cmds[-1])
         self.assertEqual(inter.u2_calls, [])
 
     def test_swipe_keeps_u2_when_not_located(self):
@@ -226,9 +234,9 @@ class AdbMultiDisplayPatchTest(unittest.TestCase):
         self.assertGreaterEqual(len(nemu_impl.drops), 20)
         # 每点延迟 = 1000ms/点数（≤30ms 钳位）：总时长接近 1 秒而非固定 10ms/点
         self.assertGreaterEqual(sum(sleeps[:-1]), 0.5)
-        self.assertLessEqual(max(sleeps[:-1]), 0.030 + 0.001)
+        self.assertLessEqual(max(sleeps[:-1]), 0.030 * 1.4 + 0.001)
         # 尾部 0.1s 收尾
-        self.assertEqual(sleeps[-1], 0.1)
+        self.assertTrue(0.05 <= sleeps[-1] <= 0.18, sleeps[-1])
 
     def test_screencap_and_input_share_locator_cache(self):
         """截屏先定位过后，输入不再重复 dumpsys（共用同一份定位缓存）。"""
@@ -239,7 +247,8 @@ class AdbMultiDisplayPatchTest(unittest.TestCase):
         self.assertIsNotNone(do_screencap(manager, device))
         dm, inter = self._interaction({}, packages=[GAME_PACKAGE])
         inter.click(7, 8)
-        self.assertEqual(dm.cmds, [f"input -d {GAME_LOGICAL_ID} tap 7 8"])
+        self.assertTrue(dm.cmds[0].startswith(f"input -d {GAME_LOGICAL_ID} swipe 7 8 "),
+                        dm.cmds)
 
 
 if __name__ == '__main__':

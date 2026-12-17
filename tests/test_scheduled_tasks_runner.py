@@ -21,6 +21,7 @@ class ScheduledTasksRunnerTest(unittest.TestCase):
         self.enterContext(patch.object(og, 'my_app', SimpleNamespace(logged_in=True)))
         self.runner = ScheduledTasksRunner(SimpleNamespace(scene=None), None)
         self.runner._enabled = True
+        self.runner.sleep = Mock()  # 启动抖动不进真实等待（用例只验证调度语义）
         self.runner._humanize_reset = Mock()
         self.runner.humanize_schedule_blocked = Mock(return_value=(False, ''))
         self.runner.log_info = Mock()

@@ -5,8 +5,8 @@ main.py（正常启动）与 main_debug.py（调试模式）共用这份装配�
 
 补丁分两层，安装顺序固定：
 - 框架层：日志过滤、窗口闪烁容差、adb 截屏/输入的多显示器适配（告警前缀 +
-  游戏屏定位）、MuMu Ipc 快速捕获（游戏屏 + BGR 色彩）、
-  后台模式守卫（require_bg 校验 + 最小化指引）、
+  游戏屏定位）、MuMu Ipc 快速捕获（游戏屏 + BGR 色彩）、输入拟人化（二维落点
+  抖动、按压时长、滑动节拍）、后台模式守卫（require_bg 校验 + 最小化指引）、
   多开日志分目录、多窗口设备枚举；
 - UI 层：src/ui 下各 *_patch 模块（数字框行编辑区 → 配置档案 → 收藏 → 流程图 →
   日志 → 诊断页复制路径 → 截图保留），顺序敏感：flow_patch 会在「流程」页签短路
@@ -18,6 +18,7 @@ main.py（正常启动）与 main_debug.py（调试模式）共用这份装配�
 import ctypes
 import logging
 import os
+import subprocess
 import sys
 import time
 
@@ -172,6 +173,7 @@ def install_adb_input_fix():
         NemuIpcCaptureMethod,
     )
     from ok.device.interaction_methods.swipe import insert_swipe
+    import random as _random
 
     def with_display(info, base):
         """拼 input 子命令；定位到游戏屏时带 -d 指定屏幕。"""
@@ -192,31 +194,42 @@ def install_adb_input_fix():
         BaseInteraction.click(self, x, y, name=name)
         x, y = round(x), round(y)
         if isinstance(self.capture, NemuIpcCaptureMethod):
-            self.capture.nemu_impl.click_nemu_ipc(x, y)
+            # 共享内存注入有按压时长概念：真人点击按压约 60~160ms
+            self.capture.nemu_impl.down(x, y)
+            time.sleep(_random.uniform(0.06, 0.16))
+            self.capture.nemu_impl.up()
+            time.sleep(_random.uniform(0.04, 0.10))
             return
-        self.device_manager.shell(input_cmd(self, f"tap {x} {y}"))
+        # input tap 没有时长参数（按下即抬起，零按压时长是强指纹）：
+        # 用同行程 swipe 带出 60~160ms 按压，并带 0~2px 落指漂移
+        press_ms = _random.randint(60, 160)
+        jx = _random.randint(0, 2) * (1 if _random.random() < 0.5 else -1)
+        jy = _random.randint(0, 2) * (1 if _random.random() < 0.5 else -1)
+        self.device_manager.shell(input_cmd(
+            self, f"swipe {x} {y} {x + jx} {y + jy} {press_ms}"))
 
     def swipe(self, from_x, from_y, to_x, to_y, duration, settle_time=0):
         if isinstance(self.capture, NemuIpcCaptureMethod):
             # 框架传来的 duration 是毫秒。nemu 触摸注入原本每点固定 10ms（约
             # 1500px/s），请求 0.8~1.0 秒的慢滑实际 0.3 秒就松手，列表会惯性
-            # 飞滚——按请求时长把时间摊到每个触点（4~30ms），对齐 input swipe
-            # 的拖动节奏
+            # 飞滚——按请求时长把时间摊到每个触点（4~30ms 基准），每点再乘
+            # 0.7~1.4 的随机抖动打破节拍；松手前后的收尾也随机化
             points = insert_swipe(p0=(from_x, from_y), p3=(to_x, to_y))
             per_point = duration / 1000.0 / max(len(points), 1)
             per_point = min(max(per_point, 0.004), 0.030)
             for point in points:
                 self.capture.nemu_impl.down(*point)
-                time.sleep(per_point)
+                time.sleep(per_point * _random.uniform(0.7, 1.4))
             self.capture.nemu_impl.up()
             if settle_time and settle_time > 0:
                 time.sleep(settle_time)
-            time.sleep(0.1)
+            time.sleep(_random.uniform(0.05, 0.18))
             return
         info = _resolve_game_display(self.device_manager, self.device_manager.device)
         if info is None and self.use_u2:
             self.swipe_u2(from_x, from_y, to_x, to_y, duration, settle_time)
             return
+        duration = int(duration * _random.uniform(0.85, 1.2))  # 时长 ±15% 打破整数节拍
         self.device_manager.device.shell(with_display(
             info, f"swipe {round(from_x)} {round(from_y)} {round(to_x)} {round(to_y)} {duration}"))
 
@@ -224,6 +237,81 @@ def install_adb_input_fix():
     ADBInteraction.input_text = input_text
     ADBInteraction.click = click
     ADBInteraction.swipe = swipe
+
+
+def install_humanize_input_fix():
+    """输入层拟人化补丁，覆盖三类恒定指纹：
+
+    1. 框架 Box.relative_with_variance 的「抖动」把同一个 uniform(0, 0.1) 同时加
+       到 x 和 y——偏移不足 1 像素（取整后几乎恒为 0）且 x/y 完全相关，等于所有
+       click_box 都点在目标框的同一像素。改为以框尺寸定标的独立二维高斯抖动
+       （σ = 短边 × 0.12，钳位盒内），每次落点自然散布；
+    2. nemu 共享内存包装层的 click_nemu_ipc 固定 10~20ms 按压 + 50ms 定长回位
+       （真人点击按压约 60~160ms）——按压与收尾都随机化；
+    3. PostMessage（桌面版窗口消息）点击/按键的 down_time 固定 0.01~0.02s——
+       按压改为 50~130ms，移动到按下之间加入 20~60ms 反应停顿。"""
+    import random
+
+    from ok.device.interaction_methods.base import BaseInteraction
+    from ok.device.interaction_methods.post_message import PostMessageInteraction
+    from ok.feature.Box import Box
+
+    def relative_with_variance(self, relative_x=0.5, relative_y=0.5):
+        """以 (relative_x, relative_y) 为中心的独立二维高斯抖动：σ 按框短边定标，
+        钳位到盒内（各留 1px 边距），x/y 互不相关。"""
+        center_x = self.x + self.width * relative_x
+        center_y = self.y + self.height * relative_y
+        sigma = max(1.0, min(self.width, self.height) * 0.12)
+        jx = min(max(random.gauss(0, sigma), -self.width / 2 + 1), self.width / 2 - 1)
+        jy = min(max(random.gauss(0, sigma), -self.height / 2 + 1), self.height / 2 - 1)
+        return int(round(center_x + jx)), int(round(center_y + jy))
+
+    Box.relative_with_variance = relative_with_variance
+
+    def click_nemu_ipc(self, x, y):
+        """真人点击节奏：按压 60~160ms，抬起后 40~100ms 回位。"""
+        self.nemu_ipc.down(x, y)
+        time.sleep(random.uniform(0.06, 0.16))
+        self.nemu_ipc.up()
+        time.sleep(random.uniform(0.04, 0.10))
+
+    from ok.capture.adb.nemu_ipc import NemuIpc
+    NemuIpc.click_nemu_ipc = click_nemu_ipc
+
+    def _human_press():
+        return random.uniform(0.05, 0.13)
+
+    def pm_click(self, x=-1, y=-1, move_back=False, name=None, down_time=0.01, move=True, key="left"):
+        import win32con
+        BaseInteraction.click(self, x, y, name=name)
+        press = _human_press()
+        if move:
+            long_position = self.move(x, y)
+            time.sleep(random.uniform(0.02, 0.06))  # 移动到按下之间的反应停顿
+        else:
+            long_position = self.update_mouse_pos(x, y, activate=True)
+        if key == "left":
+            btn_down, btn_mk, btn_up = (win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON,
+                                        win32con.WM_LBUTTONUP)
+        elif key == "middle":
+            btn_down, btn_mk, btn_up = (win32con.WM_MBUTTONDOWN, win32con.MK_MBUTTON,
+                                        win32con.WM_MBUTTONUP)
+        else:
+            btn_down, btn_mk, btn_up = (win32con.WM_RBUTTONDOWN, win32con.MK_RBUTTON,
+                                        win32con.WM_RBUTTONUP)
+        self.post(btn_down, btn_mk, long_position)
+        time.sleep(press)
+        self.post(btn_up, 0, long_position)
+
+    PostMessageInteraction.click = pm_click
+
+    def pm_send_key(self, key, down_time=0.01):
+        BaseInteraction.send_key(self, key, down_time)
+        self.send_key_down(key)
+        time.sleep(_human_press())
+        self.send_key_up(key)
+
+    PostMessageInteraction.send_key = pm_send_key
 
 
 def _mumu_ipc_dll_paths(emulator):
@@ -570,8 +658,34 @@ def install_background_guard():
     communicate.notification.emit = emit_localized
 
 
+def maybe_relaunch_disguised():
+    """进程伪装换壳：正常入口仍跑在 pythonw.exe 进程名下时，改用中性名解释器
+    副本（工具箱.exe，见 instances.ensure_disguised_exe）重新拉起自身并以相对
+    入口 main.py 传参——进程枚举与命令行不再暴露 python 解释器名与应用安装
+    路径。换壳发生在单实例守卫之前：旧进程未持锁即退出，无锁竞争。调试入口、
+    控制台解释器与换壳失败的场合就地继续（旧进程名运行，只少一层伪装）。"""
+    if os.path.basename(sys.executable or '').lower() != 'pythonw.exe':
+        return
+    entry = sys.argv[0] if sys.argv else ''
+    if not entry.lower().endswith('main.py'):
+        return
+    from src.instances import ensure_disguised_exe
+    target = ensure_disguised_exe()
+    if not target:
+        return
+    args = [target, 'main.py'] + [str(a) for a in sys.argv[1:]]
+    try:
+        subprocess.Popen(args, cwd=os.path.dirname(os.path.abspath(entry)))
+    except OSError:
+        logger.warning("进程伪装换壳失败，以原解释器名继续运行")
+        return
+    sys.exit(0)
+
+
 def main(debug=False):
     """装配全部补丁并启动应用。debug=True 时开启框架调试模式。"""
+    if not debug:
+        maybe_relaunch_disguised()
     guard_single_instance()
     install_log_filter()
     try:
@@ -590,6 +704,10 @@ def main(debug=False):
         install_adb_input_fix()
     except Exception as e:
         logger.warning(f"adb 输入多显示器适配补丁安装失败: {e}")
+    try:
+        install_humanize_input_fix()
+    except Exception as e:
+        logger.warning(f"输入拟人化补丁安装失败: {e}")
     try:
         install_mumu_ipc_capture_fix()
     except Exception as e:
