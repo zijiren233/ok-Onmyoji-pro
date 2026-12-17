@@ -4,7 +4,8 @@ ok-script 是外部框架，本应用对它的少量定制都以运行时补丁�
 main.py（正常启动）与 main_debug.py（调试模式）共用这份装配逻辑。
 
 补丁分两层，安装顺序固定：
-- 框架层：日志过滤、窗口闪烁容差、后台模式守卫（require_bg 校验 + 最小化指引）、
+- 框架层：日志过滤、窗口闪烁容差、adb 截屏告警前缀适配（多显示器镜像）、
+  后台模式守卫（require_bg 校验 + 最小化指引）、
   多开日志分目录、多窗口设备枚举；
 - UI 层：src/ui 下各 *_patch 模块（数字框行编辑区 → 配置档案 → 收藏 → 流程图 →
   日志 → 诊断页复制路径 → 截图保留），顺序敏感：flow_patch 会在「流程」页签短路
@@ -65,6 +66,36 @@ def install_window_flicker_fix():
                     logger.debug(f"窗口尺寸稳定化：executor resume 失败（忽略）: {e}")
 
     hwnd_mod.HwndWindow.do_update_window_size = stable_do_update
+
+
+def install_adb_screencap_fix():
+    """适配多显示器镜像（MuMu 安卓 15 等）：设备端 screencap 在 PNG 数据前打印
+    「Multiple displays」告警行，框架整段按 PNG 解码必然失败，adb 捕获恒为 0x0、
+    任务卡在启动校验。解码前丢弃 PNG 魔数之前的所有字节，其余逻辑与框架一致；
+    分辨率探测与运行期「ADB command line」捕获都走这里，补一处即可。"""
+    import cv2
+    import numpy as np
+    from ok.device import DeviceManager as dm_mod
+
+    png_magic = b'\x89PNG\r\n\x1a\n'
+
+    def do_screencap(self, device):
+        if device is None:
+            return None
+        try:
+            png_bytes = self.shell_device(device, "screencap -p", encoding=None, timeout=10)
+            if png_bytes is not None and len(png_bytes) > 0:
+                head = png_bytes.find(png_magic)
+                if head > 0:  # PNG 魔数前是设备端告警文本，丢弃
+                    png_bytes = png_bytes[head:]
+                image = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if image is not None:
+                    return image
+                dm_mod.logger.error("Screencap image decode error, probably disconnected")
+        except Exception as e:
+            dm_mod.logger.error('screencap', e)
+
+    dm_mod.DeviceManager.do_screencap = do_screencap
 
 
 def install_ui_patches():
@@ -293,6 +324,10 @@ def main(debug=False):
         install_window_flicker_fix()
     except Exception as e:
         logger.warning(f"窗口闪烁容差补丁安装失败: {e}")
+    try:
+        install_adb_screencap_fix()
+    except Exception as e:
+        logger.warning(f"adb 截屏告警前缀适配补丁安装失败: {e}")
     try:
         install_background_guard()
     except Exception as e:
