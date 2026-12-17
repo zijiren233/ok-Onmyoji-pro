@@ -69,21 +69,66 @@ def install_window_flicker_fix():
 
 
 def install_adb_screencap_fix():
-    """适配多显示器镜像（MuMu 安卓 15 等）：设备端 screencap 在 PNG 数据前打印
-    「Multiple displays」告警行，框架整段按 PNG 解码必然失败，adb 捕获恒为 0x0、
-    任务卡在启动校验。解码前丢弃 PNG 魔数之前的所有字节，其余逻辑与框架一致；
-    分辨率探测与运行期「ADB command line」捕获都走这里，补一处即可。"""
+    """适配多显示器镜像（MuMu 安卓 15 等）的两个问题，分辨率探测与运行期
+    「ADB command line」捕获共用本实现：
+
+    1. 设备端 screencap 在 PNG 数据前打印「Multiple displays」告警行，框架整段
+       按 PNG 解码必然失败（adb 捕获恒为 0x0、任务卡在启动校验）——解码前把
+       PNG 魔数之前的字节全部丢弃；
+    2. 默认抓的是第一块屏（MuMu 主页），游戏跑在另一块虚拟屏——按配置的游戏包
+       从 dumpsys activity 定位其所在逻辑屏，经 dumpsys display 的 viewports
+       映射成 screencap -d 的物理屏 ID 指定抓取。定位结果按设备缓存，解码失败
+       时丢弃缓存下帧重定位；单屏设备与查不到游戏包时保持框架原行为（抓默认屏）。"""
+    import re
+
     import cv2
     import numpy as np
     from ok.device import DeviceManager as dm_mod
 
     png_magic = b'\x89PNG\r\n\x1a\n'
+    # serial -> {'sf': 物理屏 ID}；只有成功定位才缓存
+    display_cache = {}
+
+    def resolve_game_display(self, device):
+        """游戏包所在屏的 screencap -d ID；单屏设备返回 None（走默认抓取）。"""
+        key = device.serial
+        if key in display_cache:
+            return display_cache[key]
+        packages = getattr(self, 'packages', None) or []
+        if not packages:
+            return None
+        try:
+            acts = self.shell_device(device, "dumpsys activity activities",
+                                     encoding='utf-8', timeout=30)
+            disps = self.shell_device(device, "dumpsys display", encoding='utf-8', timeout=30)
+        except Exception as e:
+            dm_mod.logger.debug(f'游戏屏定位 dumpsys 失败，下帧重试: {e}')
+            return None
+        game_logical = None
+        sections = re.split(r'Display #(\d+)', acts)
+        for i in range(1, len(sections) - 1, 2):
+            if any(p in sections[i + 1] for p in packages):
+                game_logical = int(sections[i])
+                break
+        if game_logical is None:
+            return None
+        m = re.search(rf"displayId={game_logical}, uniqueId='local:(\d+)'", disps)
+        if not m:
+            return None
+        info = {'sf': int(m.group(1))}
+        display_cache[key] = info
+        dm_mod.logger.info(f"adb 截屏定位游戏所在虚拟屏: {info['sf']}")
+        return info
 
     def do_screencap(self, device):
         if device is None:
             return None
         try:
-            png_bytes = self.shell_device(device, "screencap -p", encoding=None, timeout=10)
+            cmd = "screencap -p"
+            info = resolve_game_display(self, device)
+            if info:
+                cmd = f"screencap -d {info['sf']} -p"
+            png_bytes = self.shell_device(device, cmd, encoding=None, timeout=10)
             if png_bytes is not None and len(png_bytes) > 0:
                 head = png_bytes.find(png_magic)
                 if head > 0:  # PNG 魔数前是设备端告警文本，丢弃
@@ -91,6 +136,7 @@ def install_adb_screencap_fix():
                 image = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
                 if image is not None:
                     return image
+                display_cache.pop(device.serial, None)  # 解码失败：下帧重新定位屏幕
                 dm_mod.logger.error("Screencap image decode error, probably disconnected")
         except Exception as e:
             dm_mod.logger.error('screencap', e)
