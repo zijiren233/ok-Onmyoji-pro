@@ -803,10 +803,18 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             hit = self.ocr(match=re.compile('宝箱'), box=chest_box)
             if not hit:
                 return
+            # 模板定位宝箱图标主体（Explore_Chest，箱体红金花纹不透明、无 OCR 文本框
+            # 松紧问题）；同一排还有妖气倒计时图标，搜索框按列收敛到宝箱一列。
+            # 皮肤/活动换了图标模板没跟上时退回文字框推算：图标在上、文字在下，
+            # 实测箱体主体 806~858px、中心 830px，文字上缘 897px（@1920×1080），
+            # 2.0~2.4 倍字高都落在箱体内，取 2.4 避开下方的计时条与标签
+            if icons := self.find_feature('Explore_Chest', box=self.B('Explore_Chest'),
+                                          threshold=0.7):
+                self.click_box(icons[0], after_sleep=1.2)
+                return
             h, w = self.frame.shape[:2]
-            # 图标在上、文字在下：点文字框上缘约 3 倍字高处的图标（补偿量沿用旧口径）
             self.click_relative((hit[0].x + hit[0].width / 2) / w,
-                                max((hit[0].y - int(hit[0].height * 3.0)) / h, 0.02), after_sleep=1.2)
+                                max((hit[0].y - int(hit[0].height * 2.4)) / h, 0.02), after_sleep=1.2)
 
         reward_box = self.box_of_screen(0.30, 0.35, 0.70, 0.88)
 

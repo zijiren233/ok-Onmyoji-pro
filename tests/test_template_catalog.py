@@ -64,3 +64,31 @@ class TemplateCatalogTest(unittest.TestCase):
                     self.assertEqual(engine.feature_dict[name].mat.shape[:2], (box.height, box.width))
                     self.assertTrue(0 <= box.x < box.x + box.width <= width)
                     self.assertTrue(0 <= box.y < box.y + box.height <= height)
+
+    def test_explore_chest_replay_hit_and_negative(self):
+        """宝箱图标模板：源帧命中在箱体中心，庭院全帧不误报。"""
+        import cv2
+        import numpy as np
+        from ok.feature.FeatureSet import FeatureSet
+
+        assets = Path(__file__).resolve().parents[1] / "assets"
+        engine = FeatureSet(False, str(assets / "coco_annotations.json"), 0.002, 0.002,
+                            template_folder=str(assets / "templates"))
+        frame = cv2.imdecode(
+            np.fromfile(assets / "images" / "manual_Explore_Chest.png", dtype=np.uint8),
+            cv2.IMREAD_COLOR)
+        engine.check_size(frame)
+        engine.process_data()
+        boxes = engine.find_feature(frame, 'Explore_Chest', threshold=0.7)
+        self.assertEqual(len(boxes), 1)
+        height, width = frame.shape[:2]
+        center_x = (boxes[0].x + boxes[0].width / 2) / width
+        center_y = (boxes[0].y + boxes[0].height / 2) / height
+        self.assertAlmostEqual(center_x, 0.199, delta=0.006)
+        self.assertAlmostEqual(center_y, 0.770, delta=0.006)
+        # 反例：庭院全帧没有宝箱入口，不应误报（同排妖气倒计时图标也不该命中）
+        yard = cv2.imdecode(
+            np.fromfile(assets / "images" / "0.png", dtype=np.uint8), cv2.IMREAD_COLOR)
+        engine.check_size(yard)
+        engine.process_data()
+        self.assertEqual(engine.find_feature(yard, 'Explore_Chest', threshold=0.7), [])
