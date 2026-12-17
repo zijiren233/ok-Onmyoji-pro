@@ -1,5 +1,6 @@
 """MuMu Ipc 快速捕获补丁：游戏屏定位（nemu 屏号 = Android 逻辑屏号）、
-RGB→BGR 颜色归一、捕获失败重定位、遗留 capture 配置归一为 Ipc。
+BGR 帧直传（包装层输出已是 BGR，不做通道转换）、捕获失败重定位、
+遗留 capture 配置归一为 Ipc。
 """
 
 import unittest
@@ -14,7 +15,10 @@ class FakeImpl:
 
 
 class FakeWrapper:
-    """NemuIpc 桩：按调用参数构造，screenshot 可按 shots 次数返回/报错。"""
+    """NemuIpc 桩：按调用参数构造，screenshot 可按 shots 次数返回/报错。
+
+    返回帧模拟包装层的实际输出——BGR 口径（dll RGBA 经 BGRA2RGB 恰好落成 BGR）。
+    """
 
     fail_after = 0
 
@@ -28,10 +32,10 @@ class FakeWrapper:
         self.shots += 1
         if 0 < self.fail_after and self.shots <= self.fail_after:
             raise RuntimeError('capture failed')
-        rgb = np.zeros((4, 8, 3), np.uint8)
-        rgb[:, :, 0] = 10   # R
-        rgb[:, :, 2] = 200  # B
-        return rgb
+        bgr = np.zeros((4, 8, 3), np.uint8)
+        bgr[:, :, 0] = 200  # B
+        bgr[:, :, 2] = 10   # R
+        return bgr
 
 
 @requires_ok
@@ -117,7 +121,8 @@ class MumuIpcCapturePatchTest(unittest.TestCase):
         return cap
 
     def test_capture_routes_to_game_display_and_bgr(self):
-        """定位到游戏屏：初始 display_id=逻辑屏号，RGB 帧转 BGR，缓存后不再 dumpsys。"""
+        """定位到游戏屏：初始 display_id=逻辑屏号，BGR 帧原样直传（不做转换），
+        缓存后不再 dumpsys。"""
         dm = self._manager(packages=[GAME_PACKAGE])
         cap = self._capture(dm)
         frame = cap.do_get_frame()
@@ -125,7 +130,7 @@ class MumuIpcCapturePatchTest(unittest.TestCase):
         # display_id = Android 逻辑屏号（游戏屏）
         self.assertEqual(self.nemu_calls[0]['display_id'], GAME_LOGICAL_ID)
         self.assertEqual(cap.nemu_impl.nemu_ipc.display_id, GAME_LOGICAL_ID)
-        # RGB→BGR：原 R 通道(10)换到第 3 通道，原 B 通道(200)换到第 1 通道
+        # 直传不换通道：ch0 仍是 B(200)；若被当成 RGB 再转换会翻成 10
         self.assertEqual(int(frame[0, 0, 0]), 200)
         self.assertEqual(int(frame[0, 0, 2]), 10)
         self.assertEqual(cap.nemu_impl.kwargs.get('instance_id'), 0)

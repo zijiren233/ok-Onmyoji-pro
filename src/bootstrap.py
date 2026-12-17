@@ -271,13 +271,13 @@ def install_mumu_ipc_capture_fix():
        ——复用 adb 补丁的游戏屏定位，nemu 的屏号与 Android 逻辑屏号一致，把定位
        到的逻辑屏号设为捕获屏；每帧重查定位（缓存命中无开销），游戏启动后自动
        切屏，定位不到时回落 0 号屏；
-    2. Nemu 帧是 RGB 且应用的颜色逻辑（模板匹配/HSV 判色）按 BGR 处理——捕获后
-       转回 BGR；
+    2. Nemu 帧的颜色口径：包装层虽标注 RGB，但 dll 给的是 RGBA 而它按 BGRA2RGB
+       转换，通道恰好落成 BGR（与 adb 解码帧一致，实测 ch0 对 adb B 相关性 0.96）
+       ——与应用的 BGR 颜色逻辑吻合，保持原样直传，不要"纠正"成 RGB；
     3. 旧 12.0 布局的「后台保活黑帧」拦截保留；新渲染架构（nx_device 布局，15.0
        等）下保活开启时共享内存帧仍实时更新（实测），跳过该拦截；
     4. 捕获异常（游戏屏消失/模拟器重启）时丢弃定位缓存并返回 None，下帧重定位，
        避免死循环报错。"""
-    import cv2
     from ok.device import DeviceManager as dm_mod
     from ok.device.capture_methods.nemu_ipc import NemuIpcCaptureMethod
 
@@ -301,8 +301,8 @@ def install_mumu_ipc_capture_fix():
             _game_display_cache.pop(self.device_manager.device.serial, None)
             dm_mod.logger.error(f'Ipc 捕获失败，下帧重定位游戏屏: {e}')
             return None
-        # Nemu 帧为 RGB，应用按 BGR 处理
-        return cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+        # 包装层输出已是 BGR（dll RGBA 经 BGRA2RGB 恰好落成 BGR），直传勿转换
+        return frame
 
     def init_nemu(self):
         if not self.nemu_impl:
