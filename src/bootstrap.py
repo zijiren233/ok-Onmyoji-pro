@@ -4,8 +4,8 @@ ok-script 是外部框架，本应用对它的少量定制都以运行时补丁�
 main.py（正常启动）与 main_debug.py（调试模式）共用这份装配逻辑。
 
 补丁分两层，安装顺序固定：
-- 框架层：日志过滤、窗口闪烁容差、adb 截屏告警前缀适配（多显示器镜像）、
-  后台模式守卫（require_bg 校验 + 最小化指引）、
+- 框架层：日志过滤、窗口闪烁容差、adb 截屏/输入的多显示器适配（告警前缀 +
+  游戏屏定位）、后台模式守卫（require_bg 校验 + 最小化指引）、
   多开日志分目录、多窗口设备枚举；
 - UI 层：src/ui 下各 *_patch 模块（数字框行编辑区 → 配置档案 → 收藏 → 流程图 →
   日志 → 诊断页复制路径 → 截图保留），顺序敏感：flow_patch 会在「流程」页签短路
@@ -68,64 +68,76 @@ def install_window_flicker_fix():
     hwnd_mod.HwndWindow.do_update_window_size = stable_do_update
 
 
+# serial -> {'logical': 逻辑屏 ID（input -d 用）, 'sf': 物理屏 ID（screencap -d 用）}
+# 只有成功定位才缓存
+_game_display_cache = {}
+
+
+def _resolve_game_display(manager, device):
+    """按配置的游戏包定位游戏所在屏（结果按设备序列号缓存）。
+
+    从 dumpsys activity 找到游戏包所在逻辑屏，经 dumpsys display 的 viewports
+    映射成 screencap -d 的物理屏 ID。返回 {'logical': 逻辑屏, 'sf': 物理屏}；
+    单屏设备、未配置游戏包或查不到游戏包（游戏没启动）时返回 None，不缓存。
+    """
+    if device is None:
+        return None
+    key = device.serial
+    if key in _game_display_cache:
+        return _game_display_cache[key]
+    packages = getattr(manager, 'packages', None) or []
+    if not packages:
+        return None
+    import re
+
+    from ok.device import DeviceManager as dm_mod
+    try:
+        acts = manager.shell_device(device, "dumpsys activity activities",
+                                    encoding='utf-8', timeout=30)
+        disps = manager.shell_device(device, "dumpsys display", encoding='utf-8', timeout=30)
+    except Exception as e:
+        dm_mod.logger.debug(f'游戏屏定位 dumpsys 失败，稍后重试: {e}')
+        return None
+    game_logical = None
+    sections = re.split(r'Display #(\d+)', acts)
+    for i in range(1, len(sections) - 1, 2):
+        if any(p in sections[i + 1] for p in packages):
+            game_logical = int(sections[i])
+            break
+    if game_logical is None:
+        return None
+    m = re.search(rf"displayId={game_logical}, uniqueId='local:(\d+)'", disps)
+    if not m:
+        return None
+    info = {'logical': game_logical, 'sf': int(m.group(1))}
+    _game_display_cache[key] = info
+    dm_mod.logger.info(f"adb 定位游戏所在虚拟屏: 逻辑屏 {info['logical']}"
+                       f"（screencap 物理屏 {info['sf']}）")
+    return info
+
+
 def install_adb_screencap_fix():
-    """适配多显示器镜像（MuMu 安卓 15 等）的两个问题，分辨率探测与运行期
+    """适配多显示器镜像（MuMu 安卓 15 等）的截屏，分辨率探测与运行期
     「ADB command line」捕获共用本实现：
 
     1. 设备端 screencap 在 PNG 数据前打印「Multiple displays」告警行，框架整段
        按 PNG 解码必然失败（adb 捕获恒为 0x0、任务卡在启动校验）——解码前把
        PNG 魔数之前的字节全部丢弃；
-    2. 默认抓的是第一块屏（MuMu 主页），游戏跑在另一块虚拟屏——按配置的游戏包
-       从 dumpsys activity 定位其所在逻辑屏，经 dumpsys display 的 viewports
-       映射成 screencap -d 的物理屏 ID 指定抓取。定位结果按设备缓存，解码失败
-       时丢弃缓存下帧重定位；单屏设备与查不到游戏包时保持框架原行为（抓默认屏）。"""
-    import re
-
+    2. 默认抓的是第一块屏（MuMu 主页），游戏跑在另一块虚拟屏——按游戏所在屏
+       的物理屏 ID 用 screencap -d 指定抓取（定位见 _resolve_game_display），
+       解码失败时丢弃缓存下帧重定位；单屏设备保持框架原行为（抓默认屏）。"""
     import cv2
     import numpy as np
     from ok.device import DeviceManager as dm_mod
 
     png_magic = b'\x89PNG\r\n\x1a\n'
-    # serial -> {'sf': 物理屏 ID}；只有成功定位才缓存
-    display_cache = {}
-
-    def resolve_game_display(self, device):
-        """游戏包所在屏的 screencap -d ID；单屏设备返回 None（走默认抓取）。"""
-        key = device.serial
-        if key in display_cache:
-            return display_cache[key]
-        packages = getattr(self, 'packages', None) or []
-        if not packages:
-            return None
-        try:
-            acts = self.shell_device(device, "dumpsys activity activities",
-                                     encoding='utf-8', timeout=30)
-            disps = self.shell_device(device, "dumpsys display", encoding='utf-8', timeout=30)
-        except Exception as e:
-            dm_mod.logger.debug(f'游戏屏定位 dumpsys 失败，下帧重试: {e}')
-            return None
-        game_logical = None
-        sections = re.split(r'Display #(\d+)', acts)
-        for i in range(1, len(sections) - 1, 2):
-            if any(p in sections[i + 1] for p in packages):
-                game_logical = int(sections[i])
-                break
-        if game_logical is None:
-            return None
-        m = re.search(rf"displayId={game_logical}, uniqueId='local:(\d+)'", disps)
-        if not m:
-            return None
-        info = {'sf': int(m.group(1))}
-        display_cache[key] = info
-        dm_mod.logger.info(f"adb 截屏定位游戏所在虚拟屏: {info['sf']}")
-        return info
 
     def do_screencap(self, device):
         if device is None:
             return None
         try:
             cmd = "screencap -p"
-            info = resolve_game_display(self, device)
+            info = _resolve_game_display(self, device)
             if info:
                 cmd = f"screencap -d {info['sf']} -p"
             png_bytes = self.shell_device(device, cmd, encoding=None, timeout=10)
@@ -136,12 +148,66 @@ def install_adb_screencap_fix():
                 image = cv2.imdecode(np.frombuffer(png_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
                 if image is not None:
                     return image
-                display_cache.pop(device.serial, None)  # 解码失败：下帧重新定位屏幕
+                _game_display_cache.pop(device.serial, None)  # 解码失败：下帧重新定位屏幕
                 dm_mod.logger.error("Screencap image decode error, probably disconnected")
         except Exception as e:
             dm_mod.logger.error('screencap', e)
 
     dm_mod.DeviceManager.do_screencap = do_screencap
+
+
+def install_adb_input_fix():
+    """适配多显示器镜像（MuMu 安卓 15 等）的输入路由：游戏跑在另一块虚拟屏上时，
+    adb 的 input tap/swipe/keyevent/text 不带屏幕参数默认落在第一块屏（模拟器
+    主页），点击看似执行了实际全落空。按 _resolve_game_display 定位的逻辑屏给
+    各类 input 命令加 -d 参数；uiautomator2 的低层触摸注入不支持指定屏幕，
+    定位到游戏屏时 swipe 改走 shell input 路径。未定位到游戏屏（单屏设备）
+    时保持框架原行为。"""
+    from ok.device.interaction_methods.adb import (
+        ADBInteraction,
+        ADB_KEY_MAP,
+        BaseInteraction,
+        NemuIpcCaptureMethod,
+    )
+
+    def with_display(info, base):
+        """拼 input 子命令；定位到游戏屏时带 -d 指定屏幕。"""
+        return f"input -d {info['logical']} {base}" if info else f"input {base}"
+
+    def input_cmd(self, base):
+        return with_display(_resolve_game_display(self.device_manager,
+                                                  self.device_manager.device), base)
+
+    def send_key(self, key, down_time=0.02):
+        key = ADB_KEY_MAP.get(str(key).lower(), key)
+        self.device_manager.device.shell(input_cmd(self, f"keyevent {key}"))
+
+    def input_text(self, text):
+        self.device_manager.shell(input_cmd(self, f"text {text}"))
+
+    def click(self, x=-1, y=-1, move_back=False, name=None, down_time=0.01, move=True, key=None):
+        BaseInteraction.click(self, x, y, name=name)
+        x, y = round(x), round(y)
+        if isinstance(self.capture, NemuIpcCaptureMethod):
+            self.capture.nemu_impl.click_nemu_ipc(x, y)
+            return
+        self.device_manager.shell(input_cmd(self, f"tap {x} {y}"))
+
+    def swipe(self, from_x, from_y, to_x, to_y, duration, settle_time=0):
+        if isinstance(self.capture, NemuIpcCaptureMethod):
+            self.swipe_nemu(from_x, from_y, to_x, to_y, duration, settle_time)
+            return
+        info = _resolve_game_display(self.device_manager, self.device_manager.device)
+        if info is None and self.use_u2:
+            self.swipe_u2(from_x, from_y, to_x, to_y, duration, settle_time)
+            return
+        self.device_manager.device.shell(with_display(
+            info, f"swipe {round(from_x)} {round(from_y)} {round(to_x)} {round(to_y)} {duration}"))
+
+    ADBInteraction.send_key = send_key
+    ADBInteraction.input_text = input_text
+    ADBInteraction.click = click
+    ADBInteraction.swipe = swipe
 
 
 def install_ui_patches():
@@ -373,7 +439,11 @@ def main(debug=False):
     try:
         install_adb_screencap_fix()
     except Exception as e:
-        logger.warning(f"adb 截屏告警前缀适配补丁安装失败: {e}")
+        logger.warning(f"adb 截屏多显示器适配补丁安装失败: {e}")
+    try:
+        install_adb_input_fix()
+    except Exception as e:
+        logger.warning(f"adb 输入多显示器适配补丁安装失败: {e}")
     try:
         install_background_guard()
     except Exception as e:
