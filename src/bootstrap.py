@@ -5,7 +5,8 @@ main.py（正常启动）与 main_debug.py（调试模式）共用这份装配�
 
 补丁分两层，安装顺序固定：
 - 框架层：日志过滤、窗口闪烁容差、adb 截屏/输入的多显示器适配（告警前缀 +
-  游戏屏定位）、后台模式守卫（require_bg 校验 + 最小化指引）、
+  游戏屏定位）、MuMu Ipc 快速捕获（游戏屏 + BGR 色彩）、
+  后台模式守卫（require_bg 校验 + 最小化指引）、
   多开日志分目录、多窗口设备枚举；
 - UI 层：src/ui 下各 *_patch 模块（数字框行编辑区 → 配置档案 → 收藏 → 流程图 →
   日志 → 诊断页复制路径 → 截图保留），顺序敏感：flow_patch 会在「流程」页签短路
@@ -208,6 +209,136 @@ def install_adb_input_fix():
     ADBInteraction.input_text = input_text
     ADBInteraction.click = click
     ADBInteraction.swipe = swipe
+
+
+def _mumu_ipc_dll_paths(emulator):
+    """MuMu 实例的 external_renderer_ipc.dll 候选路径（与框架 NemuIpc 一致）。"""
+    import os
+    import re
+    folder = os.path.dirname(os.path.dirname(emulator.path))
+    m = re.search(r'-(\d+(?:\.\d+)+)-\d+$', getattr(emulator, 'name', '') or '')
+    runtime = m.group(1) if m else '12.0'
+    return [os.path.join(folder, 'shell', 'sdk', 'external_renderer_ipc.dll'),
+            os.path.join(folder, 'nx_device', runtime, 'shell', 'sdk',
+                         'external_renderer_ipc.dll')]
+
+
+def _mumu_new_renderer_layout(emulator):
+    """dll 在 nx_device/<版本>/ 布局下（MuMu 新渲染架构，多屏+后台保活下
+    共享内存帧仍实时更新，实测捕获正常；旧 12.0 布局保活会黑帧）。"""
+    import os
+    import re
+    folder = os.path.dirname(os.path.dirname(emulator.path))
+    m = re.search(r'-(\d+(?:\.\d+)+)-\d+$', getattr(emulator, 'name', '') or '')
+    runtime = m.group(1) if m else '12.0'
+    return os.path.exists(os.path.join(folder, 'nx_device', runtime, 'shell', 'sdk',
+                                       'external_renderer_ipc.dll'))
+
+
+def _normalize_mumu_ipc_capture(dm):
+    """MuMu adb 设备遗留的非 adb 截图配置归一为 Ipc（连接面板显示的口径）。
+
+    设备配置里的 capture 落在 adb 设备上时框架只认 'ipc'，其余值（如旧版窗口
+    捕获写的 BitBlt_RenderFull）都会按 adb 截屏跑，而连接面板却显示 Ipc——
+    运行后端与显示不一致。仅当首选设备是 MuMu adb 设备且 ipc dll 存在时改写；
+    'adb'/'windows'/'ipc' 三个合法值原样保留。
+    """
+    value = dm.config.get('capture')
+    if value in ('adb', 'windows', 'ipc'):
+        return
+    from ok.device import DeviceManager as dm_mod
+    preferred = dm.get_preferred_device() or {}
+    if preferred.get('device') != 'adb':
+        return
+    emulator = preferred.get('emulator')
+    if not emulator:
+        return
+    from ok.alas.emulator_windows import Emulator
+    if emulator.type != Emulator.MuMuPlayer12 or 'MuMuPlayerGlobal' in emulator.path:
+        return
+    if not any(os.path.exists(p) for p in _mumu_ipc_dll_paths(emulator)):
+        dm_mod.logger.warning(f'MuMu Ipc dll 不存在，保持 adb 截屏: {emulator.path}')
+        return
+    dm.config['capture'] = 'ipc'
+    dm_mod.logger.info(f'MuMu adb 设备的截图方式归一为 Ipc（原值 {value}）')
+
+
+def install_mumu_ipc_capture_fix():
+    """MuMu 多显示器镜像下启用 Ipc 共享内存捕获（实测约 17ms/帧，adb 截屏约
+    0.9s/帧，识别速度差距主要在此）：
+
+    1. 框架的 Ipc 捕获把 display_id 写死为 0（MuMu 主页屏），游戏在另一块虚拟屏
+       ——复用 adb 补丁的游戏屏定位，nemu 的屏号与 Android 逻辑屏号一致，把定位
+       到的逻辑屏号设为捕获屏；每帧重查定位（缓存命中无开销），游戏启动后自动
+       切屏，定位不到时回落 0 号屏；
+    2. Nemu 帧是 RGB 且应用的颜色逻辑（模板匹配/HSV 判色）按 BGR 处理——捕获后
+       转回 BGR；
+    3. 旧 12.0 布局的「后台保活黑帧」拦截保留；新渲染架构（nx_device 布局，15.0
+       等）下保活开启时共享内存帧仍实时更新（实测），跳过该拦截；
+    4. 捕获异常（游戏屏消失/模拟器重启）时丢弃定位缓存并返回 None，下帧重定位，
+       避免死循环报错。"""
+    import cv2
+    from ok.device import DeviceManager as dm_mod
+    from ok.device.capture_methods.nemu_ipc import NemuIpcCaptureMethod
+
+    def do_get_frame(self):
+        if self.exit_event.is_set():
+            return None
+        self.init_nemu()
+        if not self.nemu_impl:
+            return None
+        impl = self.nemu_impl.nemu_ipc
+        info = _resolve_game_display(self.device_manager, self.device_manager.device)
+        if info:
+            if impl.display_id != info['logical']:
+                impl.display_id = info['logical']
+                dm_mod.logger.info(f'Ipc 捕获切换到游戏屏 {info["logical"]}')
+        elif impl.display_id != 0:
+            impl.display_id = 0
+        try:
+            frame = self.nemu_impl.screenshot(timeout=0.5)
+        except Exception as e:
+            _game_display_cache.pop(self.device_manager.device.serial, None)
+            dm_mod.logger.error(f'Ipc 捕获失败，下帧重定位游戏屏: {e}')
+            return None
+        # Nemu 帧为 RGB，应用按 BGR 处理
+        return cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+
+    def init_nemu(self):
+        if not self.nemu_impl:
+            if _mumu_new_renderer_layout(self.emulator):
+                # 新渲染架构（nx_device 布局）：后台保活开启时共享内存帧仍实时更新，
+                # 框架针对旧 12.0 布局的「保活黑帧」拦截不适用，跳过
+                dm_mod.logger.info('MuMu 新渲染架构，跳过后台保活黑帧检查'
+                                   '（旧 12.0 布局仍按框架口径拦截）')
+            else:
+                self.check_mumu_app_keep_alive_400()
+            from ok.capture.adb.nemu_ipc import NemuIpc
+            self.nemu_impl = NemuIpc(
+                nemu_folder=self.base_folder(),
+                instance_id=self.emulator.player_id,
+                display_id=self._game_display_id(),
+                runtime_version=self.runtime_version()
+            )
+
+    def _game_display_id(self):
+        info = _resolve_game_display(self.device_manager, self.device_manager.device)
+        return info['logical'] if info else 0
+
+    NemuIpcCaptureMethod.do_get_frame = do_get_frame
+    NemuIpcCaptureMethod.init_nemu = init_nemu
+    NemuIpcCaptureMethod._game_display_id = _game_display_id
+
+    orig_do_start = dm_mod.DeviceManager.do_start
+
+    def do_start(self, notify=True):
+        try:
+            _normalize_mumu_ipc_capture(self)
+        except Exception as e:
+            dm_mod.logger.warning(f'MuMu 截图方式归一失败: {e}')
+        return orig_do_start(self, notify=notify)
+
+    dm_mod.DeviceManager.do_start = do_start
 
 
 def install_ui_patches():
@@ -444,6 +575,10 @@ def main(debug=False):
         install_adb_input_fix()
     except Exception as e:
         logger.warning(f"adb 输入多显示器适配补丁安装失败: {e}")
+    try:
+        install_mumu_ipc_capture_fix()
+    except Exception as e:
+        logger.warning(f"MuMu Ipc 快速捕获补丁安装失败: {e}")
     try:
         install_background_guard()
     except Exception as e:
