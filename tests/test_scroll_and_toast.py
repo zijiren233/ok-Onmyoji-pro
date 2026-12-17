@@ -279,8 +279,13 @@ class SwipeListToTopTest(unittest.TestCase):
                 pass
 
         t.swipe = drag
+        t.infos = []
+        t.log_info = lambda msg, **kw: t.infos.append(msg)
         self.assertTrue(t._swipe_list_to_top(0.59, 0.30, 0.74, scrollbar=geom))
         self.assertEqual(len(gestures), 1)
+        # 拖滑块回顶时日志带当前滑块百分比
+        self.assertTrue(any('拖动滑块回顶：当前滑块 ' in m and '%' in m for m in t.infos),
+                        t.infos)
         x, y, to_x, to_y, duration = gestures[0]
         self.assertAlmostEqual(x / 1920, (geom[0] + geom[1]) / 2, delta=0.002)
         self.assertAlmostEqual(y / 1080, (0.497 + 0.531) / 2, delta=0.002)

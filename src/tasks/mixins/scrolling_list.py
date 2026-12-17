@@ -188,6 +188,7 @@ class ScrollingListMixin:
             for _ in range(2):
                 if ratio is None or ratio <= self.AT_TOP_RATIO:
                     break
+                self.log_info(f'拖动滑块回顶：当前滑块 {ratio:.0%}')
                 thumb_y = track_y0 + ratio * (track_y1 - track_y0)
                 self._drag_list_thumb((strip_x0 + strip_x1) / 2, thumb_y, track_y0 - 0.02)
                 self.sleep(0.9)
@@ -209,6 +210,7 @@ class ScrollingListMixin:
                 if thumb is None:
                     break
                 left, right, thumb_y = thumb
+                self.log_info(f'拖动滑块回顶：当前滑块 {thumb_y:.0%}')
                 self._drag_list_thumb((left + right) / 2, thumb_y, list_box[1] - 0.02)
                 self.sleep(0.9)
                 if stop is not None and stop():
@@ -220,18 +222,22 @@ class ScrollingListMixin:
         seen = page_texts() if page_texts is not None else None
         stale = 0
         for i in range(max_rounds):
-            self.log_info(f'列表滚动到顶：第 {i + 1}/{max_rounds} 轮')
             # 慢滑让相邻视口重叠，以免惯性跳过一页。
             self._swipe(mid_x, y_near_top, mid_x, y_near_bottom, 0.8)
             self.sleep(0.9)
             if stop is not None and stop():
                 return True
-            if scrollbar is not None:
-                ratio = self._scrollbar_thumb_ratio(*scrollbar)
-                if ratio is not None:
-                    if ratio <= self.AT_TOP_RATIO:
-                        return True
-                    continue
+            ratio = self._scrollbar_thumb_ratio(*scrollbar) if scrollbar is not None else None
+            if ratio is not None:
+                self.log_info(f'列表滚动到顶：第 {i + 1}/{max_rounds} 轮（滑块 {ratio:.0%}）')
+            elif scrollbar is not None:
+                self.log_info(f'列表滚动到顶：第 {i + 1}/{max_rounds} 轮（滑块不可读）')
+            else:
+                self.log_info(f'列表滚动到顶：第 {i + 1}/{max_rounds} 轮')
+            if ratio is not None:
+                if ratio <= self.AT_TOP_RATIO:
+                    return True
+                continue
             if page_texts is not None:
                 now = page_texts()
                 stale = stale + 1 if now == seen else 0
@@ -240,18 +246,21 @@ class ScrollingListMixin:
                 seen = now
         return False
 
-    def _swipe_list_to_bottom(self, mid_x, y_near_top, y_near_bottom, page_texts, stop, max_rounds=None):
+    def _swipe_list_to_bottom(self, mid_x, y_near_top, y_near_bottom, page_texts, stop, max_rounds=None,
+                              scrollbar=None):
         """逐页上滑，连续两次文字无变化后结束搜索。"""
         if max_rounds is None:
             max_rounds = self._scan_rounds()
         seen = page_texts()
         stale = 0
         for i in range(max_rounds):
-            self.log_info(f'列表滚动到底：第 {i + 1}/{max_rounds} 轮')
             self._swipe(mid_x, y_near_bottom, mid_x, y_near_top, 0.8)
             self.sleep(0.9)
             if stop():
                 return True
+            ratio = self._scrollbar_thumb_ratio(*scrollbar) if scrollbar is not None else None
+            detail = f'（滑块 {ratio:.0%}）' if ratio is not None else ''
+            self.log_info(f'列表滚动到底：第 {i + 1}/{max_rounds} 轮{detail}')
             now = page_texts()
             # 滑块差分可能因位移太小而消失，列表文字仍变化时继续翻。
             stale = stale + 1 if now == seen else 0
@@ -292,7 +301,8 @@ class ScrollingListMixin:
             scrollbar=scrollbar, list_box=box, page_texts=page_texts, stop=scan)
         if target is None:
             self._swipe_list_to_bottom(
-                mid_x, y_near_top, y_near_bottom, page_texts=page_texts, stop=scan)
+                mid_x, y_near_top, y_near_bottom, page_texts=page_texts, stop=scan,
+                scrollbar=scrollbar)
         return target
 
     def _locate_in_column(self, name, box):
