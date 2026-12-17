@@ -197,6 +197,39 @@ class AdbMultiDisplayPatchTest(unittest.TestCase):
         self.assertEqual(dm.cmds, [])
         self.assertEqual(inter.u2_calls, [(1, 2, 30, 41, 0.3, 0)])
 
+    def test_nemu_swipe_honors_duration(self):
+        """nemu 触摸滑动按请求时长（毫秒）分摊触点延迟，慢滑不再快松手。"""
+        from unittest.mock import patch
+
+        class FakeNemuImpl:
+            def __init__(self):
+                self.drops = []
+                self.ups = 0
+
+            def down(self, x, y):
+                self.drops.append((x, y))
+
+            def up(self):
+                self.ups += 1
+
+        dm, inter = self._interaction({}, packages=[GAME_PACKAGE])
+        from ok.device.capture_methods.nemu_ipc import NemuIpcCaptureMethod
+        capture = NemuIpcCaptureMethod.__new__(NemuIpcCaptureMethod)
+        nemu_impl = FakeNemuImpl()
+        capture.nemu_impl = nemu_impl
+        inter.capture = capture
+
+        sleeps = []
+        with patch('time.sleep', side_effect=lambda s: sleeps.append(s)):
+            inter.swipe(0, 0, 600, 0, 1000)  # 1000ms 长滑
+        self.assertEqual(nemu_impl.ups, 1)
+        self.assertGreaterEqual(len(nemu_impl.drops), 20)
+        # 每点延迟 = 1000ms/点数（≤30ms 钳位）：总时长接近 1 秒而非固定 10ms/点
+        self.assertGreaterEqual(sum(sleeps[:-1]), 0.5)
+        self.assertLessEqual(max(sleeps[:-1]), 0.030 + 0.001)
+        # 尾部 0.1s 收尾
+        self.assertEqual(sleeps[-1], 0.1)
+
     def test_screencap_and_input_share_locator_cache(self):
         """截屏先定位过后，输入不再重复 dumpsys（共用同一份定位缓存）。"""
         do_screencap = self._patched_do_screencap()

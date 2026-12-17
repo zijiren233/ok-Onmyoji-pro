@@ -219,7 +219,8 @@ class ScrollingListMixin:
 
         seen = page_texts() if page_texts is not None else None
         stale = 0
-        for _ in range(max_rounds):
+        for i in range(max_rounds):
+            self.log_info(f'列表滚动到顶：第 {i + 1}/{max_rounds} 轮')
             # 慢滑让相邻视口重叠，以免惯性跳过一页。
             self._swipe(mid_x, y_near_top, mid_x, y_near_bottom, 0.8)
             self.sleep(0.9)
@@ -245,7 +246,8 @@ class ScrollingListMixin:
             max_rounds = self._scan_rounds()
         seen = page_texts()
         stale = 0
-        for _ in range(max_rounds):
+        for i in range(max_rounds):
+            self.log_info(f'列表滚动到底：第 {i + 1}/{max_rounds} 轮')
             self._swipe(mid_x, y_near_bottom, mid_x, y_near_top, 0.8)
             self.sleep(0.9)
             if stop():

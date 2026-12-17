@@ -162,14 +162,16 @@ def install_adb_input_fix():
     adb 的 input tap/swipe/keyevent/text 不带屏幕参数默认落在第一块屏（模拟器
     主页），点击看似执行了实际全落空。按 _resolve_game_display 定位的逻辑屏给
     各类 input 命令加 -d 参数；uiautomator2 的低层触摸注入不支持指定屏幕，
-    定位到游戏屏时 swipe 改走 shell input 路径。未定位到游戏屏（单屏设备）
-    时保持框架原行为。"""
+    定位到游戏屏时 swipe 改走 shell input 路径；nemu 触摸注入按请求时长摊分
+    触点延迟（框架原本固定 10ms/点，慢滑请求实际快滑，列表惯性飞滚）。
+    未定位到游戏屏（单屏设备）时保持框架原行为。"""
     from ok.device.interaction_methods.adb import (
         ADBInteraction,
         ADB_KEY_MAP,
         BaseInteraction,
         NemuIpcCaptureMethod,
     )
+    from ok.device.interaction_methods.swipe import insert_swipe
 
     def with_display(info, base):
         """拼 input 子命令；定位到游戏屏时带 -d 指定屏幕。"""
@@ -196,7 +198,20 @@ def install_adb_input_fix():
 
     def swipe(self, from_x, from_y, to_x, to_y, duration, settle_time=0):
         if isinstance(self.capture, NemuIpcCaptureMethod):
-            self.swipe_nemu(from_x, from_y, to_x, to_y, duration, settle_time)
+            # 框架传来的 duration 是毫秒。nemu 触摸注入原本每点固定 10ms（约
+            # 1500px/s），请求 0.8~1.0 秒的慢滑实际 0.3 秒就松手，列表会惯性
+            # 飞滚——按请求时长把时间摊到每个触点（4~30ms），对齐 input swipe
+            # 的拖动节奏
+            points = insert_swipe(p0=(from_x, from_y), p3=(to_x, to_y))
+            per_point = duration / 1000.0 / max(len(points), 1)
+            per_point = min(max(per_point, 0.004), 0.030)
+            for point in points:
+                self.capture.nemu_impl.down(*point)
+                time.sleep(per_point)
+            self.capture.nemu_impl.up()
+            if settle_time and settle_time > 0:
+                time.sleep(settle_time)
+            time.sleep(0.1)
             return
         info = _resolve_game_display(self.device_manager, self.device_manager.device)
         if info is None and self.use_u2:
