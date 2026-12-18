@@ -3,7 +3,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE, requires_ok
 from tests._vision_frames import VisionFrameTest
@@ -76,13 +76,26 @@ class ReportRewardOverlayTest(VisionFrameTest):
     def test_reward_must_close_before_using_underlying_report(self):
         task = self.task(AbyssShadowsTask)
         task.snapshot = task.wait_click_ocr = Mock()
+        self.executor.sleep = lambda *_: None   # 确认窗轮询的小睡不落框架 executor
         self.set_frame('291')
         reward = self.executor.frame
         self.set_frame('290')
         report = self.executor.frame
+
+        class _StepClock:
+            """navigation.time 替身：每次 time.time() 前进 0.5s，补点窗不空转真实秒数。"""
+            t = 1000.0
+
+            @staticmethod
+            def time():
+                _StepClock.t += 0.5
+                return _StepClock.t
+
+        from src.tasks.mixins import navigation
         for size in _SIZES:
             for closes in (True, False):
-                with self.subTest(size=size, closes=closes):
+                with self.subTest(size=size, closes=closes), \
+                        patch.object(navigation, 'time', _StepClock):
                     self.executor.frame = cv2.resize(reward, size, interpolation=cv2.INTER_CUBIC)
                     self.executor.method = SimpleNamespace(width=size[0], height=size[1])
                     def tap(rect, **_):

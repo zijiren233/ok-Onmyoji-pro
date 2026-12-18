@@ -45,8 +45,9 @@ class StoneShopFrameTest(VisionFrameTest):
             show(transitions[(current, action)])
 
         def wait_on_map(seconds):
+            if seconds != 3:      # 补点轮询的 0.3~0.6s 小睡不动场景，只校验整秒地图等待
+                return
             self.assertEqual(task._stone_screen(), 'search')
-            self.assertEqual(seconds, 3)
             self.actions.append('wait_on_map')
             if after_map_wait:
                 show(after_map_wait)

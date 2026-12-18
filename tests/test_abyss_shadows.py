@@ -789,7 +789,7 @@ class BattleScoreTargetTest(unittest.TestCase):
                     if kind == 'rel' and key == EXIT_CENTER:
                         task.texts.extend(EXIT_DIALOG)
                     elif kind == 'box' and key == '确定':
-                        task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])
+                        task.texts = [SETTLE_TXT, DAMAGE_NUM, TIP]   # 点中确认弹窗消失（消失信号口径）
                     elif kind == 'rel' and key == CONTINUE_CENTER:
                         task.texts.clear()
 
@@ -839,17 +839,17 @@ class BattleScoreTargetTest(unittest.TestCase):
             if kind == 'rel' and value == EXIT_CENTER:
                 task.texts.extend(EXIT_DIALOG)
             elif kind == 'box' and value == '确定':
-                task.texts = [SETTLE_TXT, (0.508, 0.657, '1'), TIP]
+                task.texts = [SETTLE_TXT, (0.508, 0.657, '1'), TIP]   # 点中确认弹窗消失
             elif kind == 'rel' and value == CONTINUE_CENTER:
                 task.texts.clear()
 
         task._start_challenge = start
         task.change_auto = lambda: None
         task.on_click = click
-        from unittest.mock import Mock
-        task.sleep = Mock(side_effect=[None, None])
+        sleeps = []
+        task.sleep = lambda s: sleeps.append(s)   # 确认窗轮询会带 0.3~0.6s 小睡，只校验整秒等待
         self.assertEqual(task._fight_from_page(task.CARDS[0], key), ('ok', 1))
-        self.assertEqual([call.args for call in task.sleep.call_args_list], [(1,), (1,)])
+        self.assertEqual([s for s in sleeps if s >= 1], [1, 1])
         self.assertEqual(task.clicks.count(('rel', EXIT_CENTER)), 1)
 
 
@@ -1218,7 +1218,7 @@ class FightFlowTest(unittest.TestCase):
                 task.texts.extend(EXIT_DIALOG)
             elif kind == 'box' and key == '确定':
                 order.append('ok')
-                task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])
+                task.texts = [SETTLE_TXT, DAMAGE_NUM, TIP]   # 点中确认弹窗消失（消失信号口径）
             elif kind == 'rel' and k == CONTINUE_CENTER:
                 task.texts.clear()
 
@@ -1278,10 +1278,10 @@ class FightFlowTest(unittest.TestCase):
                                       and task.clicks.count(('box', '挑战')) == 2 else [TAG, CHALLENGE_BTN, busy])
 
                 def sleep(seconds):
-                    self.assertEqual(seconds, 3)
-                    task.texts = {'busy': [TAG, CHALLENGE_BTN, busy],
-                                  'finish': [TAG, CHALLENGE_BTN, (0.5, 0.33, '挑战阶段已结束')],
-                                  'battle': [BATTLE_HP]}.get(after_cooldown, [TAG, CHALLENGE_BTN])
+                    if seconds == 3:      # 限频冷却整秒等待驱动状态；补点轮询的小睡不动场景
+                        task.texts = {'busy': [TAG, CHALLENGE_BTN, busy],
+                                      'finish': [TAG, CHALLENGE_BTN, (0.5, 0.33, '挑战阶段已结束')],
+                                      'battle': [BATTLE_HP]}.get(after_cooldown, [TAG, CHALLENGE_BTN])
 
                 task.on_click, task.sleep = click, sleep
                 task._battle_watch = lambda *args, **kw: (True, 150)
@@ -1505,9 +1505,11 @@ class FightFlowTest(unittest.TestCase):
         """红叉点不到、类型签还在 → 关闭失败返回 False；搜索框外的同名红叉不点。"""
         task = _fake_task()
         task.texts = [TAG]
-        self.assertFalse(task._close_monster_page())
+        with _window_clock(task):
+            self.assertFalse(task._close_monster_page())
         task.features = [(0.90, 0.80, 'Daily_New_Cancel')]
-        self.assertFalse(task._close_monster_page())
+        with _window_clock(task):
+            self.assertFalse(task._close_monster_page())
         self.assertNotIn(('feature', 'Daily_New_Cancel'), task.clicks)
 
     def test_close_report_clicks_top_right_x(self):
@@ -2837,6 +2839,7 @@ class AbyssOcrFrameTest(unittest.TestCase):
 
                     with (patch.object(task.executor, 'feature_set', features, create=True),
                           patch.object(task, 'wait_until', side_effect=lambda condition, **_: condition()),
+                          patch.object(task, 'sleep', lambda *_: None),
                           patch.object(task, 'wait_click_feature', side_effect=close_table),
                           patch.object(task, 'click_rect_random', side_effect=close_scroll),
                           patch.object(task, 'click_relative', side_effect=close_by_tap)):

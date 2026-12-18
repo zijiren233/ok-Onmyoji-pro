@@ -116,6 +116,16 @@ class BattleSettlementFrameTest(VisionFrameTest):
             with self.subTest(page=page):
                 task = self.battle(page)
                 task.click_rect_random = Mock()
-                task.click_box = Mock()
+                confirmed = {'done': False}
+                orig_confirmation = task._exit_confirmation
+
+                def confirmation_after_click(*args, **kwargs):
+                    # 点中确定/确认后弹窗消失（真实行为）：消失类信号依赖此建模
+                    return None if confirmed['done'] else orig_confirmation(*args, **kwargs)
+
+                task._exit_confirmation = confirmation_after_click
+                task.click_box = Mock(side_effect=lambda box=None, **kw:
+                                      confirmed.__setitem__('done', True)
+                                      if getattr(box, 'name', '') in ('确定', '确认') else None)
                 self.assertEqual(task._exit_via_topleft_confirm(), page in ('61', '276'))
                 self.assertEqual(task.click_box.called, page in ('61', '276'))

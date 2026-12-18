@@ -247,7 +247,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             click_once,
             lambda: clicked and not self.find_one('Challenge_Featrue', threshold=0.7,
                                                   box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX)),
-            window=3, signal='gone', pre_check=False)
+            window=3, signal='disappear', pre_check=False)
         if started:
             self.log_info("已点击房间挑战")
         else:

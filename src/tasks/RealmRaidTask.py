@@ -649,7 +649,7 @@ class RealmRaidTask(BaseBattleTask):
             if not self.click_entry_confirm(
                     lambda: self.ocr_and_click('^确定$', box=confirm_box, time_out=1),
                     lambda: not self.ocr(match=re.compile('^确定$'), box=confirm_box),
-                    window=3, signal='gone', pre_check=False):
+                    window=3, signal='disappear', pre_check=False):
                 self.ocr_and_click('^取消$', box=confirm_box, time_out=1)   # 模态别留给后续步骤
                 self.log_warning("刷新确认弹窗未关闭，放弃本次刷新")
                 return False

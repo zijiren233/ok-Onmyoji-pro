@@ -1260,7 +1260,7 @@ class BondlingTask(BaseBattleTask):
             if buttons := visible():
                 self.click_box(buttons[0], after_sleep=0.35)
 
-        if self.click_entry_confirm(click, lambda: not visible(), signal='gone', pre_check=False):
+        if self.click_entry_confirm(click, lambda: not visible(), signal='disappear', pre_check=False):
             return True
         self.log_warning("未能确认「放弃结契」按钮已关闭，停止结契", screenshot=True)
         return False

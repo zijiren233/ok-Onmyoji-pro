@@ -332,6 +332,17 @@ class BattleEntryMixin:
         self.click_rect_random(self.BATTLE_EXIT_RECT, after_sleep=1)
         button = self.wait_until(lambda: self._exit_confirmation(confirm_box), time_out=3, settle_time=0,
                                  post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
-        if button:
-            self.click_box(button, after_sleep=1)
-        return bool(button)
+        if not button:
+            return False
+
+        def click_confirm():
+            # 补点时重新定位确认钮（click_entry_confirm 约定）
+            hit = self._exit_confirmation(confirm_box)
+            if hit:
+                self.click_box(hit, after_sleep=1)
+
+        # 通用补点框架：以「确认弹窗消失」为消失类信号，未生效自动补点
+        return self.click_entry_confirm(
+            click_confirm,
+            entered=lambda: self._exit_confirmation(confirm_box) is None,
+            window=2, attempts=2, poll_range=(0.4, 0.5), signal='disappear')

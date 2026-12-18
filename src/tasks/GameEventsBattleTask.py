@@ -126,7 +126,7 @@ class GameEventsBattleTask(BaseBattleTask):
 
         # 图标消失是消失类信号：连续两轮不在场才认定已转场，单帧误报仍有补点机会
         if not self.click_entry_confirm(click_icon, transition_started, window=5,
-                                        signal='gone', gone_rounds=2):
+                                        signal='disappear', gone_rounds=2):
             self.log_warning("未能从庭院打开活动入口", screenshot=True)
             return False
         return self._wait_for_event_home()
@@ -292,7 +292,7 @@ class GameEventsBattleTask(BaseBattleTask):
 
         started = self.click_entry_confirm(
             click_button, lambda: self._stamina_recent() or (clicked and not self.ocr(match=_CHALLENGE_RE, box=box)),
-            window=3, signal='gone', pre_check=False)
+            window=3, signal='disappear', pre_check=False)
         if not started:
             self.log_warning("未确认罪狱试炼已开始挑战", screenshot=True)
         return started and not self._stamina_recent()

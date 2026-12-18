@@ -101,13 +101,20 @@ class EventVisionFrameTest(VisionFrameTest):
                 task.Lock_team = Mock(return_value=True)
                 task.wait_click_feature = Mock(return_value=True)
                 task.wait_until = lambda condition, **_: condition()
-                task.click_box = Mock()
+                task.executor.sleep = lambda *_: None  # 补点轮询不进真实等待
+                confirmed = {'done': False}
+                task.click_box = Mock(side_effect=lambda box=None, **kw:
+                                      confirmed.__setitem__('done', True)
+                                      if getattr(box, 'name', '') == '确定' else None)
                 read = task.ocr
 
                 def ocr(**kwargs):
                     hits = read(**kwargs)
                     if replacement and kwargs.get('match') is task.BATTLE_EXIT_PROMPT_RE:
                         self.set_frame(replacement)
+                    if confirmed['done']:
+                        # 点中确定后弹窗消失（真实行为）：退出确认的消失类信号依赖此建模
+                        hits = [h for h in hits if h.name != '确定']
                     return hits
 
                 task.ocr = ocr

@@ -818,16 +818,15 @@ class AbyssShadowsTask(BaseBattleTask):
 
     def _close_monster_page(self):
         """点击右上红叉。左上返回箭头属于弹窗下方的场景。"""
-        if not self._monster_page_open():
-            return True
-        for _ in range(2):
-            self.wait_click_feature('Daily_New_Cancel', threshold=0.8,
-                                    box=self.box_of_screen(*self.MONSTER_CLOSE_BOX),
-                                    raise_if_not_found=False, time_out=2, after_sleep=1)
-            if not self._monster_page_open():
-                return True
-        self.log_warning("怪物页关不上（右上红叉两次未生效）", screenshot=True)
-        return False
+        closed = self.click_entry_confirm(
+            lambda: self.wait_click_feature('Daily_New_Cancel', threshold=0.8,
+                                            box=self.box_of_screen(*self.MONSTER_CLOSE_BOX),
+                                            raise_if_not_found=False, time_out=2, after_sleep=1),
+            lambda: not self._monster_page_open(),
+            window=2, attempts=2, poll_range=(0.4, 0.5), signal='disappear')
+        if not closed:
+            self.log_warning("怪物页关不上（右上红叉两次未生效）", screenshot=True)
+        return closed
 
     def _deploy_preset_and_lock(self):
         """需要换队时，应用预设后锁定阵容。"""

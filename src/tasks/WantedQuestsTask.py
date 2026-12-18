@@ -124,16 +124,23 @@ class WantedQuestsTask(BaseBattleTask):
 
     def close_target_page(self):
         """交替尝试两种布局的关闭按钮。列表与详情共用页标题，以目标描述消失确认关闭。"""
-        for attempt in range(4):
-            self.click_rect_random((0.90, 0.14, 0.97, 0.22) if attempt % 2 == 0
-                                   else (0.90, 0.09, 0.97, 0.16))
-            self.sleep(0.8)
-            if not self.wait_ocr(match=self._DETAIL_TITLE_RE,
-                                 box=self.box_of_screen(0.48, 0.225, 0.79, 0.275),
-                                 raise_if_not_found=False, time_out=0.8):
-                return True
-        self.log_warning("关闭目标详情后未回到列表页")
-        return False
+        attempt_no = {'i': 0}
+
+        def click():
+            # 两种布局的关闭钮位置不同，逐次交替试探（补点时换下一布局）
+            rect = (0.90, 0.14, 0.97, 0.22) if attempt_no['i'] % 2 == 0 else (0.90, 0.09, 0.97, 0.16)
+            attempt_no['i'] += 1
+            self.click_rect_random(rect)
+
+        closed = self.click_entry_confirm(
+            click,
+            lambda: not self.ocr(match=self._DETAIL_TITLE_RE,
+                                 box=self.box_of_screen(0.48, 0.225, 0.79, 0.275)),
+            window=2, attempts=4, poll_range=(0.4, 0.5), signal='disappear',
+            gone_rounds=1, pre_check=False)
+        if not closed:
+            self.log_warning("关闭目标详情后未回到列表页")
+        return closed
 
     # 详情出现地点类型后即可以判断是否有可用路线。
     _CLUE_TYPE_RE = re.compile('探索|秘闻|妖气|勾玉|碎片')

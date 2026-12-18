@@ -320,7 +320,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
                                             box=boss_box, raise_if_not_found=False,
                                             time_out=3, after_sleep=2),
             lambda: not self.find_feature('Exploration_Final_Battle', threshold=0.7, box=boss_box),
-            window=2.0, signal='gone', pre_check=False)
+            window=2.0, signal='disappear', pre_check=False)
         if not confirmed:
             self.log_warning("补点后 Boss 入口仍未消失，快速失败重试", screenshot=True)
             return None
@@ -388,7 +388,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
             confirmed = self.click_entry_confirm(
                 lambda: self.click(target, after_sleep=0.4),
                 lambda: not self.find_feature('Exploration_Battle', threshold=0.7, box=battle_box),
-                window=2.0, signal='gone', pre_check=False)
+                window=2.0, signal='disappear', pre_check=False)
             if not confirmed:
                 # 快速失败：避免在体力不足或上限拦截时干等 BattleTime
                 self._entry_fail_streak += 1

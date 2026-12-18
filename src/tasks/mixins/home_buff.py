@@ -67,15 +67,17 @@ class HomeBuffMixin:
         """点「加成」灯笼收起面板（点识别位置：庭院图标中心 (0.302,0.075)，探索旧盲点
         (0.32,0.07) 对庭院偏 2px 会脱靶），以 buff 行文字消失复核、未收起补点一次。"""
 
-        def _rows_gone():
-            return not self.ocr(match=re.compile('|'.join(selected)),
-                                box=self.box_of_screen(*self.HOME_BUFF_PANEL_BOX))
-
-        for _attempt in range(2):
+        def click():
             if not self._click_buff_icon():
                 # 灯笼双链都点不中：退回图标实测中心盲点（三皮同位 (0.302,0.075)）
                 self.click_rect_random((0.292, 0.065, 0.312, 0.085), after_sleep=0.8)
-            if self.wait_until(_rows_gone, time_out=1, settle_time=0, raise_if_not_found=False):
-                return True
-            self.log_info("加成面板还没收起，再点一次")
-        return False
+
+        # 灯笼是开关型入口：单轮消失确认（gone_rounds=1）与原口径一致，防止 OCR 闪帧
+        # 把已收起误判成未收起而补点——补点会把刚收起的面板再打开。pre_check=False：
+        # 调用方依赖无条件首点（_open_buff_panel 空读路径也先点一下收面板）。
+        return self.click_entry_confirm(
+            click,
+            lambda: not self.ocr(match=re.compile('|'.join(selected)),
+                                 box=self.box_of_screen(*self.HOME_BUFF_PANEL_BOX)),
+            window=1, attempts=2, poll_range=(0.3, 0.4), signal='disappear',
+            gone_rounds=1, pre_check=False)

@@ -282,6 +282,12 @@ class RaidLineupTest(unittest.TestCase):
                 task.features = [(0.8, 0.6, 'RealmRaid_Attack'), (0.03, 0.05, 'Battle_Back'),
                                  (0.5, 0.5, 'Battle_Failure')]
                 task.texts = [(0.5, 0.40, '确认退出战斗吗？'), (0.58, 0.61, '确定')]
+
+                def on_click(kind, key):
+                    if kind == 'box' and key == '确定':
+                        task.texts = []   # 点中确认弹窗消失（消失信号口径）
+
+                task.on_click = on_click
                 task._raid_cap_hit = mock.Mock(return_value=False)
                 task._wait_raid_entry = mock.Mock(return_value=page)
                 task.Find_finish = mock.Mock(return_value=1)

@@ -221,6 +221,14 @@ class PlateWatchTest(unittest.TestCase):
         task.click_box = self.ui.click_box
         task.wait_click_ocr, task.find_one = self.ui.wait_click_ocr, self.ui.find_one
         task.Back_Home, task.snapshot = Mock(), Mock()
+
+        def click_and_dismiss(box=None, **kwargs):
+            self.ui.click_box(box, **kwargs)
+            # 点中确认钮后弹窗消失（真实行为）：退出确认的消失类信号依赖此建模
+            if getattr(box, 'name', '') == '确认':
+                self.ui.texts = [t for t in self.ui.texts if t[2] != '确认']
+
+        task.click_box = click_and_dismiss
         self.ui.texts = [(0.9, 0.85, '挑战'), (0.42, 0.32, '百物式盘不足'), (0.58, 0.6, '确认')]
         self.assertFalse(task._run_impl())
         self.assertFalse(task._plate_exhausted)

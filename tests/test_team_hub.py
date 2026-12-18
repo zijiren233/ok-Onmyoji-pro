@@ -598,7 +598,8 @@ class HomeBuffMixinTest(unittest.TestCase):
     """庭院加成组件：入口 OCR 主链/模板辅链、面板行同框复用、探索入口下岗断言。"""
 
     def _courtyard_task(self, with_panel=False):
-        task = _make_fake(HomeBuffMixin)
+        # 生产 MRO：BuffBattleTask 同时混 HomeBuffMixin 与导航链（click_entry_confirm 来自 HomeNavMixin）
+        task = _make_fake(HomeBuffMixin, HomeNavMixin)
         task.add_text(0.295, 0.076, '加成')  # 154/170/174/176 四帧实测同位 conf 1.0
         if with_panel:
             # 170/174/176 面板行实测（y 0.212-0.680 全同于 64）

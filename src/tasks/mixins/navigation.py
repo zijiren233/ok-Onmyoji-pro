@@ -776,12 +776,23 @@ class HomeNavMixin:
                 return False
             if hit == 'landed':
                 return True
-            self.click_box(hit, after_sleep=0.5)
+
+            def click_confirm():
+                # 补点时重新定位确认钮（click_entry_confirm 约定）
+                again = dialog()
+                if again:
+                    self.click_box(again, after_sleep=0.5)
+
+            # 通用补点框架：以「确认弹窗消失」为消失类信号，未生效自动补点
+            confirmed = self.click_entry_confirm(
+                click_confirm,
+                entered=lambda: dialog() is None,
+                window=2, attempts=2, poll_range=(0.4, 0.5), signal='disappear')
             if landed:
-                return bool(self.wait_until(landed, time_out=4, settle_time=0,
-                                            raise_if_not_found=False,
-                                            post_action=lambda: self.sleep(0.4)))
-            return True
+                return bool(confirmed and self.wait_until(landed, time_out=4, settle_time=0,
+                                                          raise_if_not_found=False,
+                                                          post_action=lambda: self.sleep(0.4)))
+            return confirmed
         finally:
             self._coop_gate_suspend = saved
 

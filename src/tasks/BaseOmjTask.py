@@ -249,10 +249,12 @@ class BaseOmjTask(HomeNavMixin, StatsMixin, DailyCapMixin, DailyStateMixin, Huma
         if not hit:
             return None
         rect = tap_rect or self.REWARD_SCROLL_TAP_RECT
-        for _ in range(attempts):
-            self.click_rect_random(rect, after_sleep=1)
-            if not self.ocr(match=self.REWARD_SCROLL_RE, box=box):
-                return True
-        self.log_warning(f"{what}点了 {attempts} 次仍未关闭", screenshot=True)
-        self.snapshot(f"{what}-未关")
-        return False
+        closed = self.click_entry_confirm(
+            lambda: self.click_rect_random(rect, after_sleep=1),
+            lambda: not self.ocr(match=self.REWARD_SCROLL_RE, box=box),
+            window=2, attempts=attempts, poll_range=(0.4, 0.5), signal='disappear',
+            pre_check=False)
+        if not closed:
+            self.log_warning(f"{what}点了 {attempts} 次仍未关闭", screenshot=True)
+            self.snapshot(f"{what}-未关")
+        return closed

@@ -11,6 +11,7 @@ import re
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from unittest import mock
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -49,6 +50,29 @@ def _recording(task):
 
 def _taps(task):
     return [c for c in task.clicks if c[0] == 'rel']
+
+
+@contextmanager
+def _window_clock(task):
+    """将入口确认窗换成假时钟，并让桩的 sleep 推进它——窗耗尽/补点路径不空转真实秒数。"""
+    from src.tasks.mixins import navigation
+    real_time, real_sleep = navigation.time, task.sleep
+
+    class Clock:
+        t = 1000.0
+
+        @staticmethod
+        def time():
+            return Clock.t
+
+    def sleep(seconds):
+        Clock.t += seconds
+
+    navigation.time, task.sleep = Clock, sleep
+    try:
+        yield Clock
+    finally:
+        navigation.time, task.sleep = real_time, real_sleep
 
 
 @_requires_ok
@@ -131,12 +155,14 @@ class RewardScrollTest(unittest.TestCase):
 
     def test_persists_retries_then_reports_false(self):
         task = self._task([PANEL_TITLE])
-        self.assertFalse(task.dismiss_reward_scroll(attempts=3))
+        with _window_clock(task):
+            self.assertFalse(task.dismiss_reward_scroll(attempts=3))
         self.assertEqual(_taps(task), [('rel', REWARD_SCROLL_TAP)] * 3)
         self.assertEqual(len(task.warnings), 1)
         self.assertEqual(task.snapshots, ['获得奖励卷轴-未关'])
         task = self._task([SCROLL_TITLE])
-        self.assertFalse(task.dismiss_reward_scroll(what="清扫奖励卷轴"))
+        with _window_clock(task):
+            self.assertFalse(task.dismiss_reward_scroll(what="清扫奖励卷轴"))
         self.assertEqual(task.snapshots, ['清扫奖励卷轴-未关'])       # 留证标签跟随调用方
 
     def test_custom_tap_rect_and_wait(self):
