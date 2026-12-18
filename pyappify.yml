@@ -2,13 +2,15 @@ name: "ok-Onmyoji"
 uac: true
 icon: "icons/icon.png"
 profiles:
+  # 不写 pip_args 的显式 -i：构建与运行时由 PyAppify 自动测速选最快 PyPI 源
+  # （pypi.org/阿里云/华为/腾讯，平手偏向阿里云），更新窗口仍可手动固定镜像。
+  # 显式 -i 会同时钉死 CI 构建（海外 runner 访问阿里云很慢）与用户运行时。
   - name: "China"
     git_url: "https://github.com/zijiren233/ok-Onmyoji-pro.git"
     admin: true
     main_script: "main.py"
     requires_python: "3.12"
     requirements: "requirements.txt"
-    pip_args: "-i https://mirrors.aliyun.com/pypi/simple"
     use_pythonw: true
     show_add_defender: true
 
