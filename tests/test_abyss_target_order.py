@@ -298,7 +298,9 @@ class AbyssTargetOrderTest(unittest.TestCase):
                     if stage == "focus":
                         task._focus("神龙暗域", task.CARDS[0])
                     elif stage == "help":
-                        task._help_stage()
+                        for targeting in ("跨区优先高血量", "区内优先高血量"):
+                            task.config["Help Target Selection"] = targeting
+                            task._help_stage()
                     else:
                         task._refight_stage()
 
@@ -443,18 +445,47 @@ class AbyssTargetOrderTest(unittest.TestCase):
                 self.assertEqual(task._cross_region_hp(), expected)
 
     def test_settings_follow_the_selected_stage_and_mode(self):
-        from src.tasks.AbyssShadowsTask import AbyssShadowsTask
+        from src.tasks.AbyssShadowsTask import AbyssShadowsTask, TARGET_OPTIONS
         from types import SimpleNamespace
 
         task = AbyssShadowsTask(SimpleNamespace(scene=None), None)
         self.assertEqual(task.default_config["Cross Region HP"], 80)
         self.assertIs(task.default_config["Help Low HP First"], False)
-        self.assertEqual(task.config_type["Cross Region HP"], {"min": 0, "max": 100})
-        cross = task.config_type["Target Selection"]["sub_configs"]
-        self.assertEqual(cross, {"跨区优先高血量": ["Cross Region HP"]})
+        self.assertEqual(task.default_config["Help Target Selection"], TARGET_OPTIONS[2])   # 默认跨区优先高血量
+        cross_hp = task.config_type["Cross Region HP"]
+        self.assertEqual({k: v for k, v in cross_hp.items() if k != "show_when"}, {"min": 0, "max": 100})
+        # 跨区开打血量由两个下拉的 OR 条件控制显隐（原生 sub_configs 是 AND 语义）
+        self.assertEqual(cross_hp["show_when"][0], ("Target Selection", "Help Target Selection"))
+        self.assertNotIn("sub_configs", task.config_type["Target Selection"])
+        self.assertEqual(task.config_type["Help Target Selection"]["options"], list(TARGET_OPTIONS))
         help_modes = task.config_type["After Round"]["sub_configs"]
         self.assertEqual(set(help_modes), {"帮打", "回打达标", "回打达标后帮打"})
         self.assertTrue(all(children == ["Help Low HP First"] for children in help_modes.values()))
+
+    def test_cross_region_hp_visibility_or_over_first_round_and_help(self):
+        """《跨区开打血量》在首轮跨区选怪或帮打跨区选怪任一启用时显示（OR 语义）。"""
+        from src.task_settings import settings_visibility
+        from src.tasks.AbyssShadowsTask import AbyssShadowsTask
+        from types import SimpleNamespace
+
+        task = AbyssShadowsTask(SimpleNamespace(scene=None), None)
+        cfg = dict(task.default_config)
+        visible = settings_visibility(cfg, task.config_type)
+        for first, help_, shown in (("区内优先高血量", "区内优先高血量", False),
+                                    ("跨区优先高血量", "区内优先高血量", True),
+                                    ("区内优先高血量", "跨区优先高血量", True),
+                                    ("跨区优先高血量", "按卡位", True),
+                                    ("按卡位", "跨区优先高血量", True)):
+            with self.subTest(first=first, help=help_):
+                cfg["Target Selection"] = first
+                cfg["Help Target Selection"] = help_
+                self.assertIs(visible("Cross Region HP"), shown)
+        # 帮打选怪仅在帮打阶段显示
+        cfg["After Round"] = "帮打"
+        self.assertTrue(visible("Help Target Selection"))
+        cfg["After Round"] = "退出"
+        self.assertFalse(visible("Help Target Selection"))
+        self.assertFalse(visible("Help Low HP First"))
 
     def test_cross_region_target_matches_reference_over_thresholds_and_hp_combinations(self):
         regions = ("黑豹暗域", "孔雀暗域", "神龙暗域")
@@ -502,11 +533,79 @@ class AbyssTargetOrderTest(unittest.TestCase):
                     actual = task._pick_help(task.CARDS[::-1], region)
                     self.assertEqual([card['idx'] for card in actual], expected)
 
+    def test_help_cross_region_picks_highest_hp_with_threshold_stop(self):
+        """帮打跨区模式：每场从各区战报选血量最高的活怪，达到《跨区开打血量》停扫；
+        各区均未达到时打全库最高；血量全部未知时按区域顺序打第一只。前三区挂怪，
+        第四区（黑豹）空：未提前停扫时它也会被读一遍但不产生候选。"""
+        regions = ("神龙暗域", "孔雀暗域", "白藏主暗域")
+        monsters = {region: {} for region in regions}
+        task = self._task(monsters)
+        task.config.update({"Help Target Selection": "跨区优先高血量", "After Round": "帮打"})
+
+        def capture(region, card, **kwargs):
+            task.events.append(("fight", region))
+            task._finish = True
+
+        task._fight_once = capture
+        for values in product((None, 0, 79, 80, 100), repeat=3):
+            for region, hp in zip(regions, values, strict=True):
+                monsters[region][5] = hp
+            for threshold in (0, 80, 100):
+                with self.subTest(hp=values, threshold=threshold):
+                    task.events.clear()
+                    task._finish = False
+                    task.config["Cross Region HP"] = threshold
+                    task._help_stage()
+                    high = [i for i, hp in enumerate(values) if hp is not None and hp >= threshold]
+                    if high:
+                        best = high[0]
+                        stops_after = high[0] + 1
+                    else:
+                        stops_after = len(regions)
+                        known = [hp for hp in values if hp is not None]
+                        best = values.index(max(known)) if known else 0   # 全未知按区域顺序打第一只
+                    reports = [("report", r) for r in regions[:stops_after]]
+                    if not high:
+                        reports.append(("report", "黑豹暗域"))   # 未提前停扫时空区也读一遍
+                    self.assertEqual(task.events, reports + [("fight", regions[best])])
+
+    def test_help_cross_region_keeps_fighting_next_highest_after_each_kill(self):
+        """帮打跨区模式：打死最高血量怪后继续打下一个最高，逐场重读战报。
+        阈值 100 只在满血怪处停扫（满血即全库最高），其余各区未达到时打全库最高。"""
+        monsters = {"神龙暗域": {2: 80}, "孔雀暗域": {3: 90}, "黑豹暗域": {5: 100}}
+        task = self._task(monsters)
+        task.config.update({"Help Target Selection": "跨区优先高血量", "After Round": "帮打",
+                            "Cross Region HP": 100})
+        task._ledger.data["p1_done"] = True
+
+        def fight(card, key, **kwargs):
+            task.events.append(("fight", key))
+            for region in monsters:
+                monsters[region].pop(card['idx'], None)   # 打死的怪从战报消失
+            return "ok", 100
+
+        task.fight_card = fight
+        self.assertTrue(task._hunt_loop())
+        self.assertEqual(self._fights(task), ["黑豹暗域#6", "孔雀暗域#4", "神龙暗域#3"])
+
+    def test_help_in_region_sweeps_highest_hp_before_moving_on(self):
+        """帮打区内模式：本区先打血量最高的怪（血量未知垫底），本区每只一轮只打一次
+        （attempted 防止钉在最高血量怪上），扫完本区再换区；限额内可再扫一轮。"""
+        monsters = {"神龙暗域": {0: 30, 1: 90, 2: None}, "孔雀暗域": {3: 70}}
+        task = self._task(monsters)
+        task.config.update({"Help Target Selection": "区内优先高血量", "After Round": "帮打",
+                            "Refight Cap": 2})
+        task._ledger.data["p1_done"] = True
+        self.assertTrue(task._hunt_loop())
+        lap = ["神龙暗域#2", "神龙暗域#1", "神龙暗域#3", "孔雀暗域#4"]
+        self.assertEqual(self._fights(task), lap + lap)
+
     def test_help_refreshes_remaining_cards_between_fights(self):
         region = "神龙暗域"
         monsters = {region: {0: 20, 1: 50, 2: 70}}
         task = self._task(monsters)
-        task.config.update({"Help Low HP First": True, "Refight Cap": 1, "After Round": "帮打"})
+        task.config.update({"Help Target Selection": "按卡位", "Help Low HP First": True,
+                            "Refight Cap": 1, "After Round": "帮打"})
         task._ledger.data["p1_done"] = True
         def fight(card, key, **kwargs):
             task.events.append(("fight", key))
@@ -522,9 +621,9 @@ class AbyssTargetOrderTest(unittest.TestCase):
     def test_legacy_help_uses_slots_without_reading_health(self):
         task = self._task({"孔雀暗域": {0: None, 1: 2}})
         task.config.pop("Help Low HP First")
-        task.config.update({"Refight Cap": 1, "After Round": "帮打"})
+        task.config.update({"Help Target Selection": "按卡位", "Refight Cap": 1, "After Round": "帮打"})
         task._ledger.data["p1_done"] = True
-        task._report_card_hp = lambda card: self.fail("默认帮打不应读取血量")
+        task._report_card_hp = lambda card: self.fail("按卡位帮打不应读取血量")
         self.assertTrue(task._hunt_loop())
         self.assertEqual(self._fights(task), ["孔雀暗域#1", "孔雀暗域#2"])
 
@@ -532,7 +631,7 @@ class AbyssTargetOrderTest(unittest.TestCase):
         region = "神龙暗域"
         monsters = {region: {0: 90, 1: 100, 2: 100}}
         task = self._task(monsters)
-        task.config.update({"After Round": "帮打", "Refight Cap": 1})
+        task.config.update({"Help Target Selection": "按卡位", "After Round": "帮打", "Refight Cap": 1})
         task._ledger.data["p1_done"] = True
         fight = task.fight_card
 

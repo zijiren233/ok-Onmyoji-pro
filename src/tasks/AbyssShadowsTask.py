@@ -340,6 +340,7 @@ class AbyssShadowsTask(BaseBattleTask):
             "Target Selection": self.TARGET_OPTIONS[1],
             "Cross Region HP": self.DEFAULT_CROSS_REGION_HP,
             "After Round": "回打达标后帮打",
+            "Help Target Selection": self.TARGET_OPTIONS[2],
             "Help Low HP First": False,
             "Preset Enable": False,
             "Team Name": "",
@@ -362,8 +363,9 @@ class AbyssShadowsTask(BaseBattleTask):
             "After Round": {"type": "drop_down", "options": list(self.AFTER_ROUND_OPTIONS),
                             "sub_configs": {stage: ["Help Low HP First"]
                                             for stage in ("帮打", "回打达标后帮打", "回打达标")}},
-            "Target Selection": {"type": "drop_down", "options": list(self.TARGET_OPTIONS),
-                                 "sub_configs": {"跨区优先高血量": ["Cross Region HP"]}},
+            # 首轮跨区与帮打跨区共用《跨区开打血量》，显隐由下方 show_when 对两个下拉做 OR
+            "Target Selection": {"type": "drop_down", "options": list(self.TARGET_OPTIONS)},
+            "Help Target Selection": {"type": "drop_down", "options": list(self.TARGET_OPTIONS)},
             "Cross Region HP": {"min": 0, "max": 100},
             # 每类一个延后阈值：自动按该类模式推导，或手动百分比（0=关闭）
             **{
@@ -387,8 +389,18 @@ class AbyssShadowsTask(BaseBattleTask):
         for key in ("Refight Cap", "After Round"):
             show_when(self.config_type, key, *mode_keys,
                       condition=lambda cfg: any(_type_mode(cfg, t) != "摸一下" for t in MODE_KEYS))
-        show_when(self.config_type, "Help Low HP First", "After Round", *mode_keys,
+        show_when(self.config_type, "Help Target Selection", "After Round", *mode_keys,
                   condition=lambda cfg: "help" in _after_round_stages(cfg))
+        # 仅《按卡位》读血量排低血量优先，其余两档本就按血量选怪
+        show_when(self.config_type, "Help Low HP First", "After Round", "Help Target Selection",
+                  *mode_keys,
+                  condition=lambda cfg: "help" in _after_round_stages(cfg)
+                  and cfg.get("Help Target Selection") == self.TARGET_OPTIONS[0])
+        # 首轮跨区选怪或帮打跨区选怪任一启用时都需要《跨区开打血量》：两个父级原生
+        # sub_configs 的显隐是 AND 语义，这里改用 show_when 对两下拉做 OR
+        show_when(self.config_type, "Cross Region HP", "Target Selection", "Help Target Selection",
+                  condition=lambda cfg: cfg.get("Target Selection") == self.TARGET_OPTIONS[2]
+                  or cfg.get("Help Target Selection") == self.TARGET_OPTIONS[2])
         # 残血战术只对设为成绩目标且阈值大于 0 的类型有意义
         show_when(self.config_type, "Low HP Tactic", *skip_keys, *mode_keys,
                   condition=lambda cfg: any(_type_mode(cfg, t) in ("奖励挡位", "自定义成绩")
@@ -433,10 +445,11 @@ class AbyssShadowsTask(BaseBattleTask):
             },
             "Challenge Order": "1 精英、2 副将、3 首领。用英文逗号排列全部编号，每个填一次。默认 3,2,1，首轮和帮打优先首领。补成绩时优先看成绩差额或剩余血量，同等条件按此顺序。",
             "Region Order": "1 神龙、2 孔雀、3 白藏主、4 黑豹。用英文逗号排列全部编号，每个填一次。默认 1,2,3,4。",
-            "Target Selection": "同一类型中，按卡位或按战报血量选怪。《区内优先高血量》在当前暗域内选同类中血量最高的怪，不跨区跑腿；《跨区优先高血量》按区域顺序查同一类怪，达到《跨区开打血量》就停止搜索，各区均未达到时选血量最高的一只。《按卡位》按类型顺序和卡位选怪，不读战报血量。",
-            "Cross Region HP": "血量达到此百分比就开打。填 100 总是选同类中血量最高的怪，填 0 选首个能读到血量的暗域。",
+            "Target Selection": "首轮奖励调度与低血量补扫的选怪（帮打选怪见《帮打选怪》）。同一类型中，按卡位或按战报血量选怪。《区内优先高血量》在当前暗域内选同类中血量最高的怪，不跨区跑腿；《跨区优先高血量》按区域顺序查同一类怪，达到《跨区开打血量》就停止搜索，各区均未达到时选血量最高的一只。《按卡位》按类型顺序和卡位选怪，不读战报血量。",
+            "Cross Region HP": "血量达到此百分比就开打（首轮跨区选怪与帮打跨区选怪共用）。填 100 总是选血量最高的怪，填 0 选首个能读到血量的暗域。",
             "After Round": "首轮打完后可退出、补成绩或帮打。三类成绩模式都设为「摸一下」时拿完名额即收工。回打只补设为奖励挡位或自定义成绩的类型；剩下的都是限时和打死类型时，回打按帮打执行。",
-            "Help Low HP First": "帮打按挑战顺序选择类型，在当前暗域内先打同类中血量最低的怪，血量未知时排在同类末尾。",
+            "Help Target Selection": "打完奖励后不再为了奖励的阶段（帮打，回打按帮打执行时同样适用）如何选怪。《跨区优先高血量》每场从各暗域战报中选血量最高的活怪开打，血量达到《跨区开打血量》就停止搜索——单场伤害贡献最大，为默认值；《区内优先高血量》按区域顺序先打本区血量最高的怪，打完本区再换区；《按卡位》按挑战顺序和卡位轮流，不读战报血量（可配《帮打低血量优先》先收掉残血怪）。",
+            "Help Low HP First": "仅《帮打选怪=按卡位》时生效：帮打按挑战顺序选择类型，在当前暗域内先打同类中血量最低的怪，血量未知时排在同类末尾。",
             "Preset Enable": "开打前应用队伍预设并锁定阵容。换队失败会结束任务。",
             "Team Name": "填写游戏中的队伍预设名称。留空时沿用当前阵容。",
             "Group Name": "填写队伍预设所在的分组。留空时在当前分组内查找。",
@@ -458,7 +471,8 @@ class AbyssShadowsTask(BaseBattleTask):
                        "Elite Low HP Skip", "General Low HP Skip", "Boss Low HP Skip",
                        "Refight Cap", "Low HP Tactic",
                        "Challenge Order", "Region Order",
-                       "Target Selection", "Cross Region HP", "After Round", "Help Low HP First",
+                       "Target Selection", "Cross Region HP", "After Round", "Help Target Selection",
+                       "Help Low HP First",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限",
                        "BattleTime", "Green Enable", "Evidence Shots")
 
@@ -1755,7 +1769,10 @@ class AbyssShadowsTask(BaseBattleTask):
         return [card for card in candidates if card in alive]
 
     def _help_stage(self):
-        """按配置的区域和类型顺序轮流挑战。"""
+        """打完奖励后不再为了奖励的阶段，按《帮打选怪》决定选怪方式。"""
+        target = self.config.get("Help Target Selection")
+        if target in self.TARGET_OPTIONS[1:]:
+            return self._help_by_hp(target == self.TARGET_OPTIONS[2])
         self.log_info("开始帮打：还活着的怪轮流打到活动结束")
         while self._stage_active():
             state = {'fought': 0}
@@ -1788,6 +1805,90 @@ class AbyssShadowsTask(BaseBattleTask):
                 self.log_info("没有还能打的怪了")
                 break
         return True
+
+    def _help_by_hp(self, cross_region):
+        """血量优先帮打。跨区模式每场从各区战报重新选出血量最高的活怪（达到《跨区开打血量》
+        停止搜索，各区均未达到时打全库最高）；区内模式按区域顺序先打本区血量最高的怪，
+        打完本区再换区。血量未知排在所有已知值之后（血量读不出时仍可开打），相同血量
+        保留区域顺序和卡位。"""
+        self.log_info("开始帮打：" + ("各暗域中血量最高的怪先打" if cross_region else "逐区先打血量最高的怪"))
+        threshold = self._cross_region_hp() if cross_region else None
+        while self._stage_active():
+            state = {'fought': 0}
+            if cross_region:
+                while self._stage_active():
+                    best = self._best_help_card(threshold)
+                    if best is False:
+                        return False
+                    if best is None or not self._stage_active():
+                        break
+                    region, card = best
+                    res = self._fight_once(region, card, early_exit=False)
+                    if res is False:
+                        return False
+                    if res in (None, 'unscored'):
+                        state['fought'] += 1
+                        if (res is None and self._kill_mode(card['type']) and not self._reopen
+                                and self._focus(region, card) is False):
+                            return False
+            else:
+                def visit(region):
+                    # attempted 保证本区每只怪一轮只打一次：区内模式的语义是「扫完本区
+                    # 再换区」，不是钉在本区最高血量怪上连打（那是跨区模式的口径）
+                    attempted = set()
+                    while self._stage_active():
+                        alive = self._alive_cards(region)
+                        if alive is None:
+                            return False
+                        best = None
+                        best_hp = None   # None=当前最佳血量未知
+                        for card in self._help_candidates(
+                                [c for c in alive if c['idx'] not in attempted], region):
+                            hp = self._report_card_hp(card)
+                            if best is None or (hp is not None and (best_hp is None or hp > best_hp)):
+                                best, best_hp = card, hp
+                        if best is None or not self._stage_active():
+                            return
+                        attempted.add(best['idx'])
+                        res = self._fight_once(region, best, early_exit=False)
+                        if res is False:
+                            return False
+                        if res in (None, 'unscored'):
+                            state['fought'] += 1
+                            if (res is None and self._kill_mode(best['type']) and not self._reopen
+                                    and self._focus(region, best) is False):
+                                return False
+
+                if not self._pass_regions(visit):
+                    return False
+            if not state['fought']:
+                self.log_info("没有还能打的怪了")
+                break
+        return True
+
+    def _best_help_card(self, threshold):
+        """跨区帮打单场选怪：扫各区活怪取血量最高（达到阈值即停扫）。读不到战报返回 False。"""
+        best = None
+        best_hp = None   # None=当前最佳血量未知
+        for region in self._active_regions(self._regions):
+            alive = self._alive_cards(region)
+            if alive is None:
+                return False
+            if not self._stage_active():
+                return None
+            for card in self._help_candidates(alive, region):
+                hp = self._report_card_hp(card)
+                if best is None or (hp is not None and (best_hp is None or hp > best_hp)):
+                    best, best_hp = (region, card), hp
+            if best is not None and best_hp is not None and threshold is not None and best_hp >= threshold:
+                break
+        return best
+
+    def _help_candidates(self, alive, region):
+        """帮打可选怪：跳过禁打/摸一下类型和已达连打上限的怪。"""
+        return [c for c in alive if self._tier_target(c['type']) != 0
+                and self._mode(c['type']) != "摸一下"
+                and self._retry_allowed(self._key(region, c))]
 
     def _focus(self, region, card):
         """打死为止：同怪连打到已击败或「同怪连打上限」（0=不限）。"""
@@ -2016,10 +2117,9 @@ class AbyssShadowsTask(BaseBattleTask):
         return [card for _, _, _, card in out]
 
     def _pick_help(self, alive, region):
-        """按配置的类型顺序帮打，跳过禁打/摸一下类型和已达连打上限的怪。"""
-        candidates = [c for c in alive if self._tier_target(c['type']) != 0
-                      and self._mode(c['type']) != "摸一下"
-                      and self._retry_allowed(self._key(region, c))]
+        """《帮打选怪=按卡位》的选怪：按配置的类型顺序（可选区内低血量优先），
+        跳过禁打/摸一下类型和已达连打上限的怪。血量优先见 _help_by_hp。"""
+        candidates = self._help_candidates(alive, region)
         if not self.config.get("Help Low HP First"):
             return self._ordered(candidates)
 

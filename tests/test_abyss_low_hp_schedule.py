@@ -18,7 +18,9 @@ class LowHpScheduleTest(unittest.TestCase):
         task = _fake_task()
         task.config.update({"Elite Mode": "自定义成绩", "Elite Score": 1, "Elite Low HP Skip": "30",
                             "Low HP Tactic": tactic,
-                            "After Round": after, "Target Selection": "跨区优先高血量", **config})
+                            "After Round": after, "Target Selection": "跨区优先高血量",
+                            # 本夹具断言帮打按卡位补打顺序；帮打血量优先另有专门引用测试
+                            "Help Target Selection": "按卡位", **config})
         task.enter_region = lambda _: True
         task.wait_assembly = lambda: "ready"
         task._ledger_load = task._close_report_if_open = lambda: None

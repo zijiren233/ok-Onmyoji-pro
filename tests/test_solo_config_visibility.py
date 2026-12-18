@@ -156,7 +156,8 @@ class SoloConfigVisibilityTest(unittest.TestCase):
                 self.assertEqual(positions, sorted(positions))
             for key in self.ABYSS_MODE_KEYS:
                 self.select(rows[key], "摸一下")
-            self.assert_shown(rows, False, "After Round", "Help Low HP First", "Low HP Tactic",
+            self.assert_shown(rows, False, "After Round", "Help Target Selection", "Help Low HP First",
+                              "Low HP Tactic",
                               "Elite Score", "Elite Tier", "General Score", "General Tier",
                               "Boss Score", "Boss Tier", "Refight Cap", "Tier Difficulty", "Difficulty")
             self.assert_shown(rows, True, "Challenge Order", "Region Order", "Target Selection",
@@ -177,7 +178,14 @@ class SoloConfigVisibilityTest(unittest.TestCase):
                         with patch.object(task, "_stage", return_value=True) as stage:
                             self.assertTrue(task._after_round())
                         stages = [call.args[0] for call in stage.call_args_list]
-                        self.assert_shown(rows, "help" in stages, "Help Low HP First")
+                        help_active = "help" in stages
+                        self.assert_shown(rows, help_active, "Help Target Selection")
+                        # 默认跨区优先高血量不读「低血量优先」；切到按卡位才显示
+                        self.assert_shown(rows, False, "Help Low HP First")
+                        if help_active:
+                            self.select(rows["Help Target Selection"], "按卡位")
+                            self.assert_shown(rows, True, "Help Low HP First")
+                            self.select(rows["Help Target Selection"], "跨区优先高血量")
 
     def test_uber_boss_exposes_only_supported_stars_and_no_preset(self):
         with self.form("UberBossTask", **{"Preset Enable": True, "Level": 6}) as (task, rows):

@@ -657,6 +657,7 @@ class PlanAndPickTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             config = Config("AbyssShadowsTask", task.default_config, folder=folder)
             config["After Round"] = "帮打"
+            config["Help Target Selection"] = "按卡位"   # 「低血量优先」仅按卡位帮打生效
             config["Help Low HP First"] = True
             form = TaskSettingsForm(task, config, task.default_config, task.config_description, task.config_type)
             rows = form.config_widget_by_key
@@ -2268,7 +2269,9 @@ class LoopAndResumeTest(unittest.TestCase):
         task = self._loop_task(lambda region: task.CARDS[:3] if region == '神龙暗域' else [])
         task.config.update({**all_modes("奖励挡位"), "Elite Tier": "2档",   # 目标 437 万
                             "Difficulty": "难", "General Tier": "不打", "Boss Tier": "不打",
-                            "After Round": after})
+                            "After Round": after,
+                            # 本夹具只断言卡位/差额顺序；帮打血量优先另有专门引用测试
+                            "Help Target Selection": "按卡位"})
         dmg = {'神龙暗域#1': 3_000_000, '神龙暗域#2': 1_000_000, '神龙暗域#3': 4_000_000}
         fights = []
         task.fight_card = lambda c, k, **kw: fights.append(k) or ('ok', dmg[k])
