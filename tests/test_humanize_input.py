@@ -288,6 +288,50 @@ class ProcessDisguiseTest(unittest.TestCase):
             bootstrap.maybe_relaunch_disguised()
             self.assertFalse(fake_popen.called)
 
+    def test_pynput_send_key_press(self):
+        from src.bootstrap import install_humanize_input_fix
+        install_humanize_input_fix()
+        from ok.device.interaction_methods.pynput import PynputInteraction
+
+        inter = PynputInteraction.__new__(PynputInteraction)
+        inter.clickable = lambda: True
+        pressed = []
+        controller = type('Ctl', (), {'press': lambda o, k: pressed.append(('down', k)),
+                                      'release': lambda o, k: pressed.append(('up', k))})()
+        inter._key_controller = lambda key: (controller, key)
+        with patch('time.sleep') as fake_sleep:
+            inter.send_key('KEYCODE_BACK')
+        self.assertEqual(pressed, [('down', 'KEYCODE_BACK'), ('up', 'KEYCODE_BACK')])
+        self.assertTrue(0.05 <= fake_sleep.call_args_list[0].args[0] <= 0.13)
+
+    def test_pynput_swipe_step_jitter(self):
+        from src.bootstrap import install_humanize_input_fix
+        install_humanize_input_fix()
+        from ok.device.interaction_methods.pynput import PynputInteraction
+
+        inter = PynputInteraction.__new__(PynputInteraction)
+        positions = []
+        inter.capture = type('C', (), {'get_abs_cords': lambda c, x, y: (x, y)})()
+
+        class Ctl:
+            def press(self, b):
+                positions.append(('down', None))
+
+            def release(self, b):
+                positions.append(('up', None))
+
+        ctl = Ctl()
+        # 用 property 捕获 position 赋值
+        type(ctl).position = property(lambda o: None, lambda o, v: positions.append(('move', v)))
+        with patch('pynput.mouse.Controller', return_value=ctl),                 patch('time.sleep') as fake_sleep:
+            inter.swipe(0, 0, 0, 300, 300)
+        moves = [v for kind, v in positions if kind == 'move']
+        self.assertGreaterEqual(len(moves), 3)
+        delays = [c.args[0] for c in fake_sleep.call_args_list if c.args]
+        step = [d for d in delays if 0.005 <= d <= 0.016]
+        self.assertGreater(len(step), 0)
+        self.assertGreater(len(set(round(d, 4) for d in step)), 1)  # 步间隔有抖动
+
 
 if __name__ == '__main__':
     unittest.main()

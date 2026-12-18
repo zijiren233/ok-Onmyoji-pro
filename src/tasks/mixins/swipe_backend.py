@@ -131,7 +131,7 @@ class SwipeBackendMixin:
                     px = (1 - u) ** 2 * ax1 + 2 * (1 - u) * u * cx + u * u * ax2
                     py = (1 - u) ** 2 * ay1 + 2 * (1 - u) * u * cy + u * u * ay2
                     controller.position = (int(px), int(py))
-                    time.sleep(0.016)
+                    time.sleep(0.016 * random.uniform(0.75, 1.3))  # 步间隔抖动
                 time.sleep(random.uniform(0.03, 0.06))
             finally:
                 controller.release(mouse.Button.left)

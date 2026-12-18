@@ -194,15 +194,17 @@ def install_adb_input_fix():
         BaseInteraction.click(self, x, y, name=name)
         x, y = round(x), round(y)
         if isinstance(self.capture, NemuIpcCaptureMethod):
-            # 共享内存注入有按压时长概念：真人点击按压约 60~160ms
+            # 共享内存注入有按压时长概念：按压用调用方显式值（长按语义），否则
+            # 真人口径 60~160ms
             self.capture.nemu_impl.down(x, y)
-            time.sleep(_random.uniform(0.06, 0.16))
+            time.sleep(down_time if down_time > 0.04 else _random.uniform(0.06, 0.16))
             self.capture.nemu_impl.up()
             time.sleep(_random.uniform(0.04, 0.10))
             return
         # input tap 没有时长参数（按下即抬起，零按压时长是强指纹）：
-        # 用同行程 swipe 带出 60~160ms 按压，并带 0~2px 落指漂移
-        press_ms = _random.randint(60, 160)
+        # 用同行程 swipe 带出按压时长（调用方显式值优先，否则真人口径 60~160ms），
+        # 并带 0~2px 落指漂移
+        press_ms = int(down_time * 1000) if down_time > 0.04 else _random.randint(60, 160)
         jx = _random.randint(0, 2) * (1 if _random.random() < 0.5 else -1)
         jy = _random.randint(0, 2) * (1 if _random.random() < 0.5 else -1)
         self.device_manager.shell(input_cmd(
@@ -284,7 +286,7 @@ def install_humanize_input_fix():
     def pm_click(self, x=-1, y=-1, move_back=False, name=None, down_time=0.01, move=True, key="left"):
         import win32con
         BaseInteraction.click(self, x, y, name=name)
-        press = _human_press()
+        press = down_time if down_time > 0.04 else _human_press()
         if move:
             long_position = self.move(x, y)
             time.sleep(random.uniform(0.02, 0.06))  # 移动到按下之间的反应停顿
@@ -312,6 +314,51 @@ def install_humanize_input_fix():
         self.send_key_up(key)
 
     PostMessageInteraction.send_key = pm_send_key
+
+    # pynput（真实鼠标/键盘，消息滑动的异常兜底）：按键按压与滑动步间隔同口径
+    from ok.device.interaction_methods.pynput import PynputInteraction
+
+    def pynput_send_key(self, key, down_time=0.01):
+        from ok.device.interaction_methods import pynput as pynput_mod
+        if not self.clickable():
+            pynput_mod.logger.error(f"can't click on {key}, because capture is not clickable")
+            return
+        controller, parsed_key = self._key_controller(key)
+        controller.press(parsed_key)
+        time.sleep(down_time if down_time > 0.04 else _human_press())
+        controller.release(parsed_key)
+
+    PynputInteraction.send_key = pynput_send_key
+
+    def pynput_swipe(self, x1, y1, x2, y2, duration, settle_time=0):
+        from pynput import mouse
+        x1, y1 = self.capture.get_abs_cords(x1, y1)
+        x2, y2 = self.capture.get_abs_cords(x2, y2)
+
+        controller = mouse.Controller()
+        controller.position = (x1, y1)
+        time.sleep(random.uniform(0.06, 0.15))
+
+        controller.press(mouse.Button.left)
+
+        dx = x2 - x1
+        dy = y2 - y1
+
+        steps = int(duration / 100)
+        if steps <= 0:
+            steps = 1
+
+        step_dx = dx / steps
+        step_dy = dy / steps
+
+        for i in range(steps):
+            controller.position = (x1 + int(i * step_dx), y1 + int(i * step_dy))
+            time.sleep(0.01 * random.uniform(0.7, 1.4))
+        controller.position = (x2, y2)
+
+        controller.release(mouse.Button.left)
+
+    PynputInteraction.swipe = pynput_swipe
 
 
 def _mumu_ipc_dll_paths(emulator):
