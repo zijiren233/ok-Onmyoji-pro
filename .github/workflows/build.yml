@@ -83,7 +83,6 @@ jobs:
           body: |
             ### 下载包说明 / Download Packages
             * [ok-Onmyoji-win32-china-setup.exe](https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/ok-Onmyoji-win32-china-setup.exe) 完整安装包（国内推荐，运行时自动测速选择最快 PyPI 源：pypi.org/阿里云/华为/腾讯，平手偏向阿里云）
-            * [ok-Onmyoji-win32-global-setup.exe](https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/ok-Onmyoji-win32-global-setup.exe) 完整安装包（国际源）
-            * [ok-Onmyoji-win32-online-setup.exe](https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/ok-Onmyoji-win32-online-setup.exe) 在线安装包（体积小，需联网下载依赖）
+            * [ok-Onmyoji-win32-global-setup.exe](https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/ok-Onmyoji-win32-global-setup.exe) 完整安装包（与 China 版同构，命名区分下载渠道）
             * 请勿下载 Source Code 作为安装包使用；如需切换分支/仓库，请使用仓库根目录的 `deploy.bat` / `deploy.py`。
           files: pyappify_dist/*
