@@ -185,23 +185,72 @@ class PlateWatchTest(unittest.TestCase):
         task.click_rect_random.assert_called_once_with(task.CONTINUE_TAP_RECT, after_sleep=0.5)
 
     def test_spell_link_requires_selection_on_the_target_and_panel_close(self):
+        """游戏规则：点未选中的头像=选中并自动关面板回结契页；点已选中的=面板保持打开并显示
+        「再次点击/取消选择」。因此点完不能在原地找标记：面板已关要重开复核「已选」，
+        面板没关说明点的本就是已选头像，确认标记后收起；复核不到=真失败，终止任务。"""
         task = self.task
         task.config['Spell Link'] = '藤原道长'
         task.wait_click_ocr = Mock(return_value=True)
-        task.wait_click_feature = Mock(return_value=True)
+        task.wait_click_feature = Mock(side_effect=lambda *_, **__: self.ui.texts.clear() or True)
         task._ensure_catch_ui = Mock(return_value=True)
-        self.ui.texts = [(0.5, 0.2, '选择一位阴阳师'), (0.11, 0.35, '取消选择')]
-        task.click_relative = Mock()
-        self.assertFalse(task._apply_spell_link())
-        task.click_relative.assert_called_once_with(*task.SPELL_LINK_POS['藤原道长'], after_sleep=0.6)
-        task.wait_click_feature.assert_not_called()
-        task.click_relative.reset_mock()
-        self.ui.texts.append((0.87, 0.35, '再次点击'))
-        self.assertFalse(task._apply_spell_link())
-        task.click_relative.assert_not_called()
-        task.wait_click_feature.side_effect = lambda *_, **__: self.ui.texts.clear() or True
+        task.executor.frame = None
+        task._stone_screen = Mock(return_value='catch')
+        task.snapshot = Mock()
+        target = task.SPELL_LINK_POS['藤原道长']
+        state = {'panel': False, 'selected': False, 'miss': False}
+        clicks = []
+
+        def tap(x, y, **_):
+            clicks.append((x, y))
+            if (x, y) == (0.928, 0.638):                  # 点入口图标：开面板
+                state['panel'] = True
+                self.ui.texts = [(0.5, 0.2, '选择一位阴阳师'), (0.93, 0.70, '术印联结')]
+                if state['selected']:
+                    self.ui.texts.append((0.87, 0.35, '已选'))
+            elif (x, y) == target and not state['miss']:
+                if not state['selected']:
+                    state['selected'] = True
+                    state['panel'] = False                # 选中生效，面板自动关闭回结契页
+                    self.ui.texts = [(0.93, 0.70, '术印联结')]
+                else:
+                    self.ui.texts.append((0.87, 0.35, '再次点击'))   # 点已选的：面板保持打开
+
+        task.click_relative = tap
+        task.find_one = lambda *_, **__: None             # 关闭叉不可见才允许点入口
+        self.ui.texts = [(0.93, 0.70, '术印联结')]         # 初始：结契页，面板未开
+
+        # 未选中：点目标 → 面板自动关 → 重开复核到「已选」 → 收起 → 成功
         self.assertTrue(task._apply_spell_link())
-        task.click_relative.assert_not_called()
+        self.assertEqual(clicks, [(0.928, 0.638), target, (0.928, 0.638)])
+        task.log_info.assert_called_with("术印联结已选中「藤原道长」")
+
+        # 已选中（标记可见）：不重复点击，直接收起 → 成功
+        clicks.clear()
+        task._spell_link_applied = False
+        state['panel'] = True
+        self.ui.texts = [(0.5, 0.2, '选择一位阴阳师'), (0.87, 0.35, '再次点击'), (0.93, 0.70, '术印联结')]
+        self.assertTrue(task._apply_spell_link())
+        self.assertEqual(clicks, [])
+
+        # 标记被面板动画吃掉的竞态：点已选头像 → 面板保持打开并出现标记 → 不重开不重点
+        clicks.clear()
+        task._spell_link_applied = False
+        state['panel'] = True
+        state['selected'] = True
+        self.ui.texts = [(0.5, 0.2, '选择一位阴阳师'), (0.93, 0.70, '术印联结')]
+        self.assertTrue(task._apply_spell_link())
+        self.assertEqual(clicks, [target])
+
+        # 真失败：点完面板仍开且标记始终不出现（点位落空）→ 留证返回 False（任务终止）
+        clicks.clear()
+        task._spell_link_applied = False
+        state['selected'] = False
+        state['panel'] = True
+        state['miss'] = True
+        self.ui.texts = [(0.5, 0.2, '选择一位阴阳师'), (0.93, 0.70, '术印联结')]
+        self.assertFalse(task._apply_spell_link())
+        self.assertEqual(clicks, [target])
+        task.snapshot.assert_called_with("契灵-术印联结未选中藤原道长")
 
     def test_shortage_exit_requires_confirmation_to_finish_the_task(self):
         task = self.task

@@ -762,8 +762,10 @@ class BondlingTask(BaseBattleTask):
 
     def _apply_spell_link(self):
         """首进结契界面按配置切换「术印联结」（每轮运行只切一次）：
-        「不切换」直接跳过；选具体角色时打开面板 → 检查目标头像周边是否已有「已选/再次点击/取消选择」
-        标记（已在就不点，防止重复点击取消选择）；不在才点目标 → 点顶部空白收起面板。"""
+        「不切换」直接跳过；选具体角色时打开面板 → 目标头像周边已有「已选/再次点击/取消选择」
+        标记就不点（防取消选择）。游戏规则：点未选中的头像会选中并自动关闭面板回到结契页
+        （点已选中的才保持面板打开），所以点完不能在原地找标记——面板已关=选中生效，重开面板
+        复核目标真的被选中（防点中相邻头像）；面板没关=点的本就是已选头像，直接确认标记收起。"""
         if getattr(self, '_spell_link_applied', False):
             return True
         target = str(self.config.get("Spell Link") or "不切换").strip()
@@ -782,11 +784,22 @@ class BondlingTask(BaseBattleTask):
         local_box = self.box_of_screen(max(0.0, tx - 0.08), max(0.0, ty - 0.14),
                                        min(1.0, tx + 0.08), min(1.0, ty + 0.14))
         selected = re.compile('已选|再次点击|取消选择')
-        if not self.wait_ocr(match=selected, box=local_box, raise_if_not_found=False, time_out=0.6):
+        already = self.wait_ocr(match=selected, box=local_box, raise_if_not_found=False, time_out=0.6)
+        if not already:
             self.click_relative(tx, ty, after_sleep=0.6)
-            if not self.wait_ocr(match=selected, box=local_box, raise_if_not_found=False, time_out=2):
-                self.snapshot(f"契灵-术印联结未选中{target}")
-                return False
+            if self.ocr(match=self.SPELL_PANEL_RE, box=panel):
+                # 面板没关：点中的是已选头像（标记此前没渲染出来），不能再点（点了会取消选择）
+                already = self.wait_ocr(match=selected, box=local_box, raise_if_not_found=False, time_out=1.5)
+            else:
+                # 面板已自动关闭=选中生效。重开面板复核目标真的被选中（防点中相邻头像）。
+                if not self._open_catch_panel('术印联结', self.SPELL_LINK_BTN_BOX, (0.928, 0.638),
+                                              self.SPELL_PANEL_RE, self.SPELL_PANEL_BOX):
+                    self.snapshot("契灵-术印联结面板重开失败")
+                    return False
+                already = self.wait_ocr(match=selected, box=local_box, raise_if_not_found=False, time_out=1.5)
+        if not already:
+            self.snapshot(f"契灵-术印联结未选中{target}")
+            return False
         # 点右上角关闭叉收起面板（模板优先，避开左上角误点神乐）
         if not self.wait_click_feature('Bondling_SpellLink_Close', threshold=0.75,
                                        box=self.box_of_screen(*self.SPELL_CLOSE_BOX),
