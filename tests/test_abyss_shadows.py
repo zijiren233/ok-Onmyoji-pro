@@ -1296,22 +1296,24 @@ class FightFlowTest(unittest.TestCase):
         task._battle_watch = lambda *args, **kw: self.fail('怪物详情未关闭')
         self.assertEqual(task._fight_from_page(task.CARDS[0], '神龙暗域#1'), ('failed', None))
 
-    def test_walk_waits_up_to_eight_seconds_after_go_or_confirmation(self):
+    def test_walk_waits_up_to_twelve_seconds_after_go_or_confirmation(self):
         cross = (0.5, 0.397, '是否前往白藏主暗域挑战该怪物？')
         reward = (0.5, 0.391, '无法获得奖励，是否继续挑战？')
         for events, elapsed, reached, confirmations in (
                 ([(0, [CHALLENGE_BTN])], 0, True, 0),
                 ([(7.5, [CHALLENGE_BTN])], 7.5, True, 0),
-                ([(8.5, [CHALLENGE_BTN])], 8, False, 0),
+                ([(8.5, [CHALLENGE_BTN])], 8.5, True, 0),   # 实测跨区 8s 超时误判的现场：12s 内到达
+                ([(11.5, [CHALLENGE_BTN])], 11.5, True, 0),
+                ([(12.5, [CHALLENGE_BTN])], 12, False, 0),
                 ([(7, [cross, CONFIRM, CHALLENGE_BTN]), (9, []), (14, [CHALLENGE_BTN])], 14, True, 1),
-                ([(6, [reward, CONFIRM, CHALLENGE_BTN])], 14, False, 1)):
+                ([(6, [reward, CONFIRM, CHALLENGE_BTN])], 18, False, 1)):
             with self.subTest(events=events):
                 task = self._battle_task()
                 now = 0
 
                 def wait(condition, time_out, settle_time):
                     nonlocal now
-                    self.assertEqual((time_out, settle_time), (8, 0))
+                    self.assertEqual((time_out, settle_time), (12, 0))
                     end = now + time_out
                     while now <= end:
                         for at, state in events:

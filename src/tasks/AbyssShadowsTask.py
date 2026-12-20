@@ -291,7 +291,7 @@ class AbyssShadowsTask(BaseBattleTask):
     STALL_GIVEUP = 3                                # 同一只怪连续未读到正分的场数上限
     # 活动结束时正在进行的挑战也会结算，只需预留进场和首轮出手时间。
     CHALLENGE_SECS = 30 * 60
-    WALK_TIMEOUT = 8
+    WALK_TIMEOUT = 12   # 跨区走图+转场后详情页重开：实测 8s 会误判超时（白藏主跨区首领），加到 12s
     FIGHT_RESERVE = 45                              # 开新场所需剩余秒数（进场导航 10-30s + 首轮出手）
     ENDING_SLACK = 60                               # 收尾窗口=截止前 FIGHT_RESERVE+本值，其内进场失败按收工
 
