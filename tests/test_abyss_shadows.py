@@ -169,9 +169,14 @@ def _window_clock(task):
 
     def sleep(seconds):
         Clock.t += seconds
-        # 浅拷贝换身份：不依赖帧类型（ndarray / FakeFrame 桩），同画面但已是「下一帧」
+        # 浅拷贝换身份：不依赖帧类型（ndarray / FakeFrame 桩），同画面但已是「下一帧」。
+        # 桩的 frame 是可写属性；真实任务的 frame 是只读属性（转发 executor.frame），改写执行器
         frame = task.frame
-        task.frame = None if frame is None else copy(frame)
+        refreshed = None if frame is None else copy(frame)
+        try:
+            task.frame = refreshed
+        except AttributeError:
+            task.executor.frame = refreshed
 
     navigation.time, abyss_module.time, task.sleep = Clock, Clock, sleep
     try:
