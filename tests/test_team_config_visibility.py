@@ -99,16 +99,31 @@ class TeamSettingsTest(unittest.TestCase):
             task = self.task(cls)
             self.assertNotIn("Team Wait", task.default_config, cls.__name__)
             self.assertNotIn("Default Invite", task.default_config, cls.__name__)
+        # 妖气：队长同样有「等好友时长」；每场重新建队，没有首场后的默认邀请询问
+        for cls in (GoldYoukaiTask, ExperienceYoukaiTask):
+            with self.subTest(task=cls.__name__):
+                task = self.task(cls)
+                visible = settings_visibility(task.config, task.config_type)
+                self.assertNotIn("Default Invite", task.default_config)
+                children = task.config_type["UserStatus"]["sub_configs"]
+                self.assertEqual(tuple(r for r, keys in children.items() if "Team Wait" in keys), ("队长",))
+                task.config.update(UserStatus="队长", **{"Friend 1": "", "Friend 2": ""})
+                self.assertFalse(visible("Team Wait"))
+                task.config["Friend 1"] = "好友[1]"
+                self.assertTrue(visible("Team Wait"))
+                keys = list(task.default_config)
+                self.assertEqual(keys[keys.index("FindMode"):keys.index("FindMode") + 2], ["FindMode", "Team Wait"])
 
     def test_invitation_matches_nickname_literally_at_both_steps(self):
         task = self.task(ExperienceYoukaiTask)
         task.click_relative = Mock()
         task.box_of_screen = Mock()
         task.wait_click_ocr = Mock(return_value=True)
+        task.wait_ocr = Mock(return_value=[Mock()])
         task.ocr_and_click = Mock(return_value=True)
         self.assertTrue(task._invite_one("队员[1]", (0.5, 0.5), (0, 0, 1, 1), "好友"))
         select = task.ocr_and_click.call_args.args[0]
-        confirm = task.wait_click_ocr.call_args_list[-1].kwargs["match"]
+        confirm = task.wait_ocr.call_args.kwargs["match"]
         for pattern in (select, confirm):
             self.assertTrue(pattern.fullmatch("队员[1]"))
             self.assertIsNone(pattern.fullmatch("队员1"))

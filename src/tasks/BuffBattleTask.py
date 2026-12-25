@@ -82,7 +82,8 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
 
     # ---------- 创建队伍弹窗与协战房间共享链（大厅/两列建队弹窗/真蛇场景同口径） ----------
 
-    # 房间落位判据：左上「协战队伍」标题（大厅与真蛇场景房间同框同词）
+    # 房间落位判据：左上「协战队伍」标题（大厅与真蛇场景房间同框同词）。
+    # 进房登记（_mark_room_entered：进房时刻、新房间标记）在 TeamRoomMixin
     ROOM_TITLE_BOX = (0, 0, 0.18, 0.10)
     ROOM_TITLE_PATTERN = '协战|队伍'
 
@@ -139,4 +140,5 @@ class BuffBattleTask(HomeBuffMixin, BaseBattleTask):
             self.snapshot(f'{snapshot_prefix}-创建后未进房间')
             return False
         self.log_info('已进入协战房间')
+        self._mark_room_entered()
         return True

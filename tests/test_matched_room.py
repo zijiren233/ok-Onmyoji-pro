@@ -2,10 +2,11 @@
 
 不启动窗口、不截图、不连接游戏：以年兽任务为宿主（最小配置面，唯一战斗路=匹配骨架），
 用可编程 Fake 桩复现素材实测状态（193 协战房间标题 / Challenge_Featrue 挑战钮 /
-真蛇同框准备页 / 队友名牌框），断言：房间存活判据、挑战钮缺位=成员跟随（准备页置位
-链路标记）、战斗链未开启快速失败不空等单场超时、等队友不到照常开局、主循环轮次推进
-与散房收工、退房出口两态。需 ok-script 框架环境运行（缺失时整模块跳过，与 test_smoke
-同口径）。
+真蛇同框准备页 / 队友名牌框），断言：房间存活判据、空房不点「挑战」而队友位有人才点、
+挑战钮缺位=成员跟随（准备页置位链路标记）、战斗链未开启快速失败不空等单场超时、
+主循环轮次推进与散房收工、退房出口两态；真实帧回放验证金/灰键与队友位判据（素材库
+三人房实帧全是空房，用合成帧回放「队友到齐」）。需 ok-script 框架环境运行（缺失时
+整模块跳过，与 test_smoke 同口径）。
 """
 import os
 import sys
@@ -18,6 +19,7 @@ from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 from tests._vision_frames import VisionFrameTest
 
 if OK_AVAILABLE:
+    import numpy as np
     from unittest.mock import Mock, patch
 
     from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
@@ -62,6 +64,18 @@ def _make_task(**config):
     return t
 
 
+class GreyFrame:
+    """全灰帧（R=G=B）：「挑战」色块读作灰键。"""
+    ndim = 3
+    shape = (1080, 1920, 3)
+
+    def __init__(self):
+        self.data = np.full((1080, 1920, 3), 105, dtype=np.uint8)
+
+    def __getitem__(self, item):
+        return self.data[item]
+
+
 @_requires_ok
 class MatchedRoomBattleTest(unittest.TestCase):
     """匹配房间骨架契约（房间同族判据）。"""
@@ -80,10 +94,26 @@ class MatchedRoomBattleTest(unittest.TestCase):
         t.remove_text("协战队伍")
         self.assertFalse(t._still_in_room())
 
-    def test_wait_teammate_missing_still_starts(self):
-        """等首个队友不到到点后照常尝试开局（匹配队列可能只差自己），不异常不阻塞。"""
+    def test_empty_room_never_clicks_challenge(self):
+        """空房不点「挑战」：年兽/御魂/觉醒/石距房空房键是灰的，点了只弹提示。
+        接任房主后一直没人进队 → 本轮不开战，交主循环退房重配。"""
         t = self._room_task(in_room=True)
-        self.assertIsNone(t._wait_matched_teammate())  # 无队友名牌 OCR → 等待落空
+        t.frame = FakeFrame()
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        t._matched_ready_up = Mock(return_value=False)
+        self.assertFalse(t._matched_round())
+        self.assertEqual(t.clicks, [])
+
+    def test_teammate_in_room_makes_challenge_clickable(self):
+        """队友位有人+挑战键在场=可以开战；只有键没人不行，有人没键（队员视角）也不行。"""
+        t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        self.assertIsNone(t.room_challenge_ready())
+        t.add_text(0.83, 0.18, "队友乙")                     # 队友位 2 有人也行
+        self.assertIsNotNone(t.room_challenge_ready())
+        t.features.clear()                                   # 队员视角没有挑战键
+        self.assertIsNone(t.room_challenge_ready())
 
     def test_task_time_limit_while_waiting_for_teammate_ends_without_starting(self):
         t = self._room_task(in_room=True)
@@ -113,11 +143,12 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertEqual(t.change_auto_calls, 1)
 
     def test_round_leader_clicks_challenge(self):
-        """队长点房间「挑战」后直接开战，跳过准备鼓。"""
+        """房主等人到齐后点房间「挑战」，按钮消失确认进战，直接开战跳过准备鼓。"""
         t = self._room_task(in_room=True)
         t.frame = FakeFrame()
+        t.add_text(0.50, 0.17, "队友甲")                    # 队友位 1 有人
         t.features.append((0.93, 0.83, "Challenge_Featrue"))  # ROOM_CHALLENGE_BOX 内
-        t.on_click = lambda *_: t.add_text(0.54, 0.97, '妖术')
+        t.on_click = lambda *_: (t.features.clear(), t.add_text(0.54, 0.97, '妖术'))
         t.new_ready_drum_check = Mock(return_value=lambda: None)
         with patch.object(BaseTeamDungeonTask, "_wait_battle_result", lambda self: True):
             self.assertTrue(t._matched_round())
@@ -366,7 +397,7 @@ class RoomChallengeReclickTest(unittest.TestCase):
         t.on_click = on_click
         with patch("src.tasks.mixins.navigation.time", self._fast_clock()):
             self.assertTrue(t._click_room_challenge())
-        self.assertEqual(t.clicks, [("feature", "Challenge_Featrue")])
+        self.assertEqual(t.clicks, [("box", "Challenge_Featrue")])
 
     def test_swallowed_click_is_retried_once(self):
         t = self._task()
@@ -378,7 +409,7 @@ class RoomChallengeReclickTest(unittest.TestCase):
         t.on_click = on_click
         with patch("src.tasks.mixins.navigation.time", self._fast_clock()):
             self.assertTrue(t._click_room_challenge())
-        self.assertEqual(t.clicks.count(("feature", "Challenge_Featrue")), 2)
+        self.assertEqual(t.clicks.count(("box", "Challenge_Featrue")), 2)
 
     def test_missing_button_reports_false(self):
         t = self._task(with_button=False)
@@ -389,8 +420,66 @@ class RoomChallengeReclickTest(unittest.TestCase):
         self.assertEqual(t.clicks, [])
         self.assertTrue(any("挑战" in w for w in warns))
 
+    def test_grey_challenge_is_left_alone(self):
+        """空房灰键视同没有按钮：不点、报找不到可点的「挑战」。"""
+        t = self._task()
+        t.frame = GreyFrame()
+        with patch("src.tasks.mixins.navigation.time", self._fast_clock()):
+            self.assertFalse(t._click_room_challenge())
+        self.assertEqual(t.clicks, [])
+
 
 class MatchedRoomFramesTest(VisionFrameTest):
+    def test_room_frames_see_teammates_and_a_clickable_challenge_only_when_present(self):
+        """真实帧：三人房空房（御魂 55/161、觉醒 162、石距 193、年兽 160）队友位零文字、
+        「挑战」是灰键；合成「队友位 1 有人+金键」后才算可开战。妖气空房 114/191 与
+        真蛇空房 331 的键本来就是金的（空着也能开战），但没队友仍不算「等人到齐」。"""
+        from src.tasks.AwakeTask import AwakeTask
+        from src.tasks.GoldYoukaiTask import GoldYoukaiTask
+        from src.tasks.SekijiTask import SekijiTask
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        for cls, number in ((SoulZonesTask, '55'), (SoulZonesTask, '161'), (AwakeTask, '162'),
+                            (SekijiTask, '193'), (NianBeastTask, '160'), (TrueOrochiTask, '331')):
+            with self.subTest(task=cls.__name__, frame=number):
+                task = self.task(cls)
+                self.set_frame(number)
+                self.assertFalse(task.room_has_teammate())
+                # 御魂/觉醒/石距/年兽房空房键是灰的（键色先判，不必匹配模板）；真蛇房空着也是
+                # 金键（单人由此开战），但没队友仍不算到齐
+                self.assertEqual(task.challenge_button_gold(), number == '331')
+                self.assertEqual(bool(task.room_challenge_button()), number == '331')
+                self.assertIsNone(task.room_challenge_ready())
+                self.set_ready_room(number)
+                self.assertTrue(task.room_has_teammate())
+                self.assertIsNotNone(task.room_challenge_ready())
+        for number in ('114', '191'):
+            with self.subTest(frame=number):
+                task = self.task(GoldYoukaiTask)
+                self.set_frame(number)
+                self.assertFalse(task.room_has_teammate())
+                self.assertTrue(task.challenge_button_gold())
+                self.assertIsNotNone(task.room_challenge_button())  # 金键：妖气空房可点
+                self.assertIsNone(task.room_challenge_ready())     # 但没队友不算到齐
+
+    def test_five_person_room_reads_teammates_on_a_full_room(self):
+        """五人房满员实帧（仓库内 manual_HubRoom_HostChallengeGold）：四个队友位的等级/昵称
+        都读得到，挑战金键可点；点过灰键后的提示帧（manual_HubRoom_ChallengeGrey）仍是灰键。"""
+        from pathlib import Path
+
+        from tools.ocr_audit import _load_image
+
+        from src.tasks.GoldYoukaiTask import GoldYoukaiTask
+
+        images = Path(__file__).resolve().parents[1] / 'assets' / 'images'
+        task = self.task(GoldYoukaiTask)
+        self.set_image(_load_image(str(images / 'manual_HubRoom_HostChallengeGold.png')))
+        self.assertTrue(task.room_has_teammate())
+        self.assertTrue(task.challenge_button_gold())
+        self.assertIsNotNone(task.room_challenge_ready())
+        self.set_image(_load_image(str(images / 'manual_HubRoom_ChallengeGrey.png')))
+        self.assertFalse(task.challenge_button_gold())
+        self.assertIsNone(task.room_challenge_button())
     def test_same_room_reuses_the_lock_and_rematching_confirms_a_new_room(self):
         from src.tasks.SoulZonesTask import SoulZonesTask
 
@@ -439,7 +528,8 @@ class MatchedRoomFramesTest(VisionFrameTest):
         from src.tasks.SekijiTask import SekijiTask
         from src.tasks.SoulZonesTask import SoulZonesTask
 
-        # 御魂自动匹配同样走匹配骨架：55 本就是御魂协战房间（房主视角）
+        # 御魂自动匹配同样走匹配骨架：55 本就是御魂协战房间（房主视角），
+        # 合成为「队友位 1 有人+金键」——匹配进的房本方是房主时要等人到齐才点挑战
         for cls, next_page in ((NianBeastTask, '234'), (SekijiTask, '76'), (NianBeastTask, '66'),
                                (SekijiTask, '65'), (SekijiTask, '67'), (NianBeastTask, '313'),
                                (SoulZonesTask, '234'), (SoulZonesTask, '76'), (SoulZonesTask, '66'),
@@ -447,9 +537,9 @@ class MatchedRoomFramesTest(VisionFrameTest):
             with self.subTest(task=cls.__name__, next_page=next_page):
                 task = self.task(cls)
                 task.config['AttackNumber'] = 2
-                self.set_frame('55')
+                self.set_ready_room('55')
                 task._time_up = task._stamina_recent = lambda: False
-                task._lock_team = task._wait_matched_teammate = task._matched_first_settle = Mock()
+                task._lock_team = task._after_settle = Mock()
                 task.in_home_and_back = Mock()
                 task.change_auto, task.click_green = Mock(), Mock()
                 match = Mock(side_effect=AssertionError('转场中不能回庭院重配'))

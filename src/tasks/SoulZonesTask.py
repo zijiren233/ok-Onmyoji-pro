@@ -20,11 +20,11 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
     README = """## 八岐大蛇
 可选拾层（第 10 层）、悲鸣（第 11 层）、神罚（第 12 层）和虚无（第 13 层）。
 ## 组队
-- 队长在大厅建队，邀请已填写的好友。等好友时长内好友全部进队才开战，期间会重发邀请；到时仍有人未进队就退房结束任务，不带空位开战。
+- 队长在大厅建队，邀请已填写的好友。等好友时长内好友全部进队才开战，期间会重发邀请；到时仍有人未进队就退房结束任务，不带空位开战。需要填写好友，没填会提示并结束。
 - 自动匹配在大厅智能匹配。本方可能是队员也可能是房主：房主不开战或房间解散时重新匹配同一层，自己是房主时等有人入队就直接开战。
 - 队员原地等待并接受好友邀请，不进入探索页面。单人直接从探索进入御魂选层页。
 ## 默认邀请
-- 首场结束后游戏会询问是否默认邀请或默认接受这位队友。选「勾选默认」则后续自动邀请或接受，选「每次询问」则不勾选。
+- 每进一个新房间，首场结束后游戏会询问是否默认邀请或默认接受这位队友。选「勾选默认」则后续自动邀请或接受，选「每次询问」则不勾选。
 ## 预设
 - 单人模式在选层页同时更换队伍和御魂。悲鸣、神罚、虚无可填写专用队伍名，留空时使用通用队伍名。
 - 组队模式在式神录应用通用队伍名对应的御魂，使用当前出战阵容。关闭预设或队伍名留空时沿用当前配置。"""
@@ -45,25 +45,16 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
         ]),
         ("loop", "按挑战次数和时限连战", [
             ("step", "开启自动战斗，完成结算，关闭出现的宝藏弹窗"),
-            ("note", "首场结束后游戏询问是否默认邀请或默认接受这位队友：按「默认邀请」设置勾选或不勾，然后关闭弹窗"),
+            ("note", "每个新房间的首场结束后游戏询问是否默认邀请或默认接受这位队友：按「默认邀请」设置勾选或不勾，然后关闭弹窗"),
         ]),
         ("end", "返回庭院，关闭加成"),
     ]
 
     # 八岐大蛇与基类（觉醒流程）默认参数的差异项
     PRESET_PAGE_NAME = "御魂（八岐大蛇）"
-    INVITE_CONFIRM_BOXES = (
-        (0.39, 0.07, 0.62, 0.28),
-        (0.72, 0.1, 0.94, 0.29),
-    )
-    TEAM_SLOT_BOXES = (
-        (0.39, 0.07, 0.62, 0.28),
-        (0.72, 0.07, 0.94, 0.29),
-    )
-    TEAM_WAIT_TIMEOUT = 60
     EXIT_CONFIRM_BOX = (0.32, 0.52, 0.68, 0.67)
     LEADER_EXIT_HOME_AND_BACK = False
-    MEMBER_CONFIRM_TIMEOUT = 30
+    MEMBER_CONFIRM_TIMEOUT = 30   # 新房间首场后「默认接受」可能晚一点才出现，多等一会儿
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -144,21 +135,13 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
         self.wait_click_ocr(match=re.compile("创建|队伍"), box=self.box_of_screen(0.75, 0.8, 0.93, 0.94),
                             time_out=6, raise_if_not_found=False)
 
-    def _leader_first_settle_extra(self):
-        """队长模式首场结算后先处理「发现宝藏」弹窗。"""
-        if self.wait_ocr(match=re.compile('发现宝藏'), time_out=1, box=self.box_of_screen(0.36, 0.18, 0.65, 0.33)):
-            self.click_relative(0.1, 0.1, after_sleep=1)
-        self.sleep(1)
+    # 「发现宝藏」弹窗正文区域
+    TREASURE_BOX = (0.36, 0.18, 0.65, 0.33)
 
-    def _member_first_settle_extra(self):
-        """队员模式首场结算后先处理「发现宝藏」弹窗。"""
-        if self.wait_ocr(match=re.compile('发现宝藏'), time_out=1, box=self.box_of_screen(0.36, 0.18, 0.65, 0.33)):
-            self.click_relative(0.1, 0.1, after_sleep=0.5)
-
-    def _matched_first_settle(self):
-        """匹配路首场结算后：先收「发现宝藏」弹窗，再按设置处理「默认接受」。"""
-        self._member_first_settle_extra()
-        self._accept_default_invite()
+    def _extra_settle_prompts(self):
+        """新房间首场结算后先收「发现宝藏」弹窗（点空白处关掉），再轮到默认邀请/默认接受。"""
+        return [('发现宝藏', lambda frame: self._text_on(frame, '发现宝藏', self.TREASURE_BOX),
+                 lambda _hit, _frame: self.click_relative(0.1, 0.1, after_sleep=1))]
 
     # ---------- 副本导航 ----------
 

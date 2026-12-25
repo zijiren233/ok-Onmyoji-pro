@@ -303,7 +303,8 @@ class SekijiTaskTest(unittest.TestCase):
         self.assertIn('FindMode', t.default_config)
 
     def test_public_mode_targets_create_and_start_wait(self):
-        """石距公开组队：不按好友名单邀请/等待，建队取消「不公开」勾选，开战等挑战可点。"""
+        """石距公开组队：不按好友名单邀请/等待，建队取消「不公开」勾选；开战前用长等待
+        等任意路人（_gather_team），队长私房没填好友直接提示。"""
         t = self._task()
         t.config['UserStatus'] = '公开组队'
         self.assertEqual(t._invite_targets(), [])
@@ -325,26 +326,22 @@ class SekijiTaskTest(unittest.TestCase):
         self.assertTrue(t.create_team('石距'))
         self.assertEqual(clicks, [['创建']])
 
-        # 开战等待：公开房用长等待等任意路人入队；队长私房的好友由基类等到全部进队才开战，不再额外等待
+        # 开战前等人：公开房用长等待等任意路人入队，等到可点即就位，散房原样上报
         t.config['UserStatus'] = '公开组队'
         seen = []
         t.wait_room_start_clickable = lambda wait: seen.append(wait) or 'clickable'
-        t.wait_click_feature = lambda *a, **kw: True
-        t.find_one = lambda *a, **kw: None   # 挑战钮消失=进战确认
-        t._prepare_and_start_battle()
+        self.assertEqual(t._gather_team(), 'ready')
         self.assertEqual(seen, [t.PUBLIC_JOIN_WAIT])
-        t.config['UserStatus'] = '队长'
-        seen.clear()
-        t._prepare_and_start_battle()
-        self.assertEqual(seen, [])
+        t.wait_room_start_clickable = lambda wait: 'disbanded'
+        self.assertEqual(t._gather_team(), 'disbanded')
 
-        # 房间解散（自动离开踢出）：不点击直接放行本轮失败收尾
-        t.config['UserStatus'] = '公开组队'
-        t.wait_room_start_clickable = lambda wait: 'dissolved'
-        clicks.clear()
-        t.wait_click_feature = lambda *a, **kw: clicks.append('challenge') or True
-        t._prepare_and_start_battle()
-        self.assertEqual(clicks, [])
+        # 队长私房没填好友：不会有队友进队，不空等也不点，直接提示配置问题
+        t.config['UserStatus'] = '队长'
+        warns = []
+        t.log_warning = lambda msg, **kw: warns.append(msg)
+        t.room_has_teammate = lambda: False
+        self.assertIs(t._gather_team(), False)
+        self.assertTrue(any('未填写好友' in w for w in warns))
 
     def test_hub_created_route(self):
         """创建队伍+大厅路：开加成 → open_hub → select → 轮换(按需) → create_team → 置位。"""
@@ -551,54 +548,45 @@ class NianBeastTaskTest(unittest.TestCase):
         self.assertEqual(am_calls, [])          # 匹配本体未触达（auto_match 已并入循环内）
 
     def test_matched_round_chain(self):
-        """匹配房间单场：等队友 → 点挑战 → 准备链 → 检测自动 → 结算。"""
+        """匹配房间单场：等人到齐 → 点挑战 → 准备链 → 检测自动 → 结算。"""
         t = self._task()
         calls = []
-        t._wait_matched_teammate = lambda: calls.append('wait')
-        t._still_in_room = lambda: True
-        t.wait_until = lambda condition, **kw: condition()
-        t.find_one = lambda *a, **kw: 'challenge'
-        t.room_start_grey = lambda: False   # 有队友（可点）；灰键门控另测
-        t.click_box = lambda button, **kw: calls.append(button)
+        t.wait_room_start_clickable = lambda wait: calls.append('wait') or 'clickable'
+        t._click_room_challenge = lambda: calls.append('challenge') or True
         t.count = 1
         t._matched_ready_up = lambda wait: calls.append('ready') or 'battle'
         t.change_auto = lambda: True
         t._wait_battle_result = lambda: True
         self.assertTrue(t._matched_round())
         self.assertEqual(calls, ['wait', 'challenge', 'ready'])
-        # 战斗链路未开启（挑战/准备都没点到）→ 真实 _wait_battle_result 快速失败，
-        # 不空等单场超时（不 stub 它，走真实守卫分支）
+        # 等到头还是空房：不点挑战；准备页也没等到 → 本轮按失败处理，
+        # 真实 _wait_battle_result 快速失败不空等单场超时（不 stub 它，走真实守卫分支）
         t2 = self._task()
-        t2._wait_matched_teammate = lambda: None
-        t2.wait_until = lambda condition, **kw: condition()
-        t2.find_one = lambda *a, **kw: None
-        t2._still_in_room = lambda: False
+        t2.wait_room_start_clickable = lambda wait: None
         t2._matched_ready_up = lambda wait: False
-        t2.change_auto = lambda: True
         self.assertFalse(t2._matched_round())
 
-    def test_challenge_grey_gated_until_joiner(self):
-        """「挑战」灰键（房内无队友）不点击，队友入队（提示消失）后照常点击。"""
-        t = self._task()
-        calls = []
-        grey = [True]   # 房内无队友（需要有队友提示可见）
-        t.ocr = lambda *a, **kw: [Mock()] if grey[0] else []
-        t.find_one = lambda *a, **kw: 'challenge'
-        t._wait_matched_teammate = lambda: calls.append('wait')
-        t._still_in_room = lambda: True
-        t.wait_until = lambda condition, **kw: condition()
-        t.click_box = lambda button, **kw: calls.append('challenge')
-        t._matched_ready_up = lambda wait: calls.append('ready') or 'battle'
-        t.change_auto = lambda: True
+    def test_empty_room_waits_for_teammate_before_clicking(self):
+        """空房（队友位没人）不点「挑战」，有人进队后才点。年兽房空房键是灰的，
+        点了只弹「需要有队友才能开始战斗」；原实现拿这条提示当判据，点之前读不到，
+        接任房主后空房照点。"""
+        from tests.test_matched_room import _make_task
+
+        t = _make_task()
+        t.add_text(0.122, 0.057, '协战队伍')
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))
+        t.wait_until = lambda condition, **kw: condition()   # 单帧：只看当下判据
+        t._matched_ready_up = lambda wait: False
+        self.assertFalse(t._matched_round())                 # 空房：等到头没开战
+        self.assertEqual(t.clicks, [])                       # 全程没点挑战
+
+        t.add_text(0.50, 0.18, '路人甲')                     # 队友位 1 进人
+        t.on_click = lambda *_: t.features.clear()           # 点完房间切走
+        t._matched_ready_up = lambda wait: 'battle'
         t._wait_battle_result = lambda: True
         t.count = 1
         self.assertTrue(t._matched_round())
-        self.assertEqual(calls, ['wait', 'ready'])            # 灰键轮没有点击
-
-        grey[0] = False                                       # 队友入队，提示消失
-        t.count = 2                                           # 等队友只在首场跑
-        self.assertTrue(t._matched_round())
-        self.assertEqual(calls, ['wait', 'ready', 'challenge', 'ready'])
+        self.assertEqual(t.clicks, [('box', 'Challenge_Featrue')])
 
     def test_exit_matched_room_skips_back_when_disbanded(self):
         """房间已散（打完自动散房）：不点 Back 直接回主页。"""

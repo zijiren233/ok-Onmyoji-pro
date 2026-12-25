@@ -6,10 +6,12 @@
 - 御魂身份分流：队长=大厅建队链、自动匹配=交给匹配骨架（进房/开战/重配），失败即败、
   不回落建队邀请链；单人保持选层页；
 - 队长等好友：等好友时长内全部进队才开战，未到的按昵称定期重发邀请，到时退房结束任务；
+  队长没填好友不空等也不点灰着的「挑战」，直接提示；房间被游戏收走回大厅重建；
 - 首场后的默认邀请/默认接受按「默认邀请」设置行事；队员原地等邀请，不进探索；
 - 觉醒：队长恒大厅（属性塔项映射、buff 前置庭院开、失败即败）、单人保持选层页；
-- 经验/金币妖怪：身份四分派发、大厅每轮建队（次轮先回主页）、163 两列弹窗自实现
-  （权限蓝勾像素复核）、匹配路队员战斗循环。
+- 经验/金币妖怪：身份五分派发（队员原地等邀请）、大厅每轮建队（次轮先回主页）、
+  163 两列弹窗自实现（权限蓝勾像素复核）、匹配路队员战斗循环、空房被游戏自动开战
+  时接着打而不是当散房退掉。
 需 ok-script 框架环境运行（缺失时整模块跳过）：
 
     python -m unittest discover tests
@@ -240,8 +242,8 @@ class LeaderWaitTest(unittest.TestCase):
     def _leader(self, **config):
         from unittest.mock import Mock
 
-        t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=1,
-                       **{'Friend 1': '甲', 'Friend 2': '乙', **config})
+        t = _make_task(SoulZonesTask, UserStatus='队长',
+                       **{'AttackNumber': 1, 'Friend 1': '甲', 'Friend 2': '乙', **config})
         t.add_text(*self.ROOM_TITLE)
         t._lock_team = t._prepare_and_start_battle = t._prepare_dungeon_round = Mock()
         t._wait_battle_result = t._exit_with_back_confirm = Mock()
@@ -297,12 +299,60 @@ class LeaderWaitTest(unittest.TestCase):
         t._reinvite_missing = lambda targets, boxes: clock.__setitem__(0, clock[0] + 70)
         seen = []
         t.wait_until = lambda check, time_out=0, _seen=seen, **kw: _seen.append(time_out)
-        with patch('src.tasks.BaseTeamDungeonTask.time') as fake:
+        with patch('src.tasks.mixins.invite.time') as fake:
             fake.monotonic = lambda: clock[0]
             self.assertIsNone(t._wait_teammates_ready(['甲', '乙']))
         # 等 20 秒 → 重发占 70 秒 → 再等 20 秒 → 只剩 10 秒，不够再等一片，不重发
         self.assertEqual(seen, [20, 20, 10])
         self.assertEqual(clock[0], 70)
+
+    def test_wait_is_capped_by_the_room_lifetime_until_a_battle_is_fought(self):
+        """刚建的房约 5 分钟不开战就被游戏收走：邀请本身耗掉的时间要从等好友窗口里扣，
+        留出退房余量。开过一场回到房间，游戏的倒计时重新计，进房时刻作废，按完整窗口等。"""
+        from unittest.mock import patch
+
+        t = self._leader(**{'Team Wait': 240})
+        t.add_text(*self.SLOT_1, '甲')
+        seen = []
+        t.wait_until = lambda check, time_out=0, _seen=seen, **kw: _seen.append(time_out)
+        with patch('src.tasks.mixins.team_room.time') as fake:
+            fake.monotonic = lambda: 200.0
+            t._room_since = 20.0                       # 建房后邀请已花去 180 秒
+            self.assertIsNone(t._wait_teammates_ready(['甲', '乙']))
+            self.assertEqual(seen[0], 20)
+            self.assertEqual(sum(seen), 300 - 180 - t.ROOM_EXIT_MARGIN)
+            seen.clear()
+            t._room_since = None                       # 开过一场：倒计时重新计
+            self.assertIsNone(t._wait_teammates_ready(['甲', '乙']))
+            self.assertEqual(sum(seen), 240)
+
+    def test_leaving_for_battle_restarts_the_room_clock(self):
+        """点「挑战」开战后房间倒计时重新计：进房时刻作废，之后等人不受旧时刻封顶；
+        新房间标记不动，留给这一间首场结算后的弹窗巡检。"""
+        t = self._leader()
+        t._mark_room_entered()
+        t.click_entry_confirm = lambda click, *a, **kw: click() or True
+        t.features = [(0.95, 0.9, 'Challenge_Featrue')]
+        self.assertTrue(t._click_room_challenge())
+        self.assertIsNone(t._room_since)
+        self.assertTrue(t._room_fresh)
+
+    def test_a_single_missed_title_does_not_count_as_a_closed_room(self):
+        """房间标题单帧读不到不下结论：换一帧再读，仍在就还在房间里；两帧都没有才算不在。"""
+        t = self._leader()
+        t.add_text(*self.ROOM_TITLE)
+        misses = [1]                       # 第一帧读不到（一帧遮挡/漏读）
+
+        def ocr(**kw):
+            if misses[0]:
+                misses[0] -= 1
+                return []
+            return FakePrimitives.ocr(t, **kw)
+
+        t.ocr = ocr
+        self.assertTrue(t._still_in_room())     # 第二帧读到：仍在房间里
+        misses[0] = 5
+        self.assertFalse(t._still_in_room())    # 连续两帧都没有：房间不在
 
     def test_wait_window_is_clamped_to_the_selectable_range(self):
         for value, expected in ((9999, 240), (-5, 30), ('abc', 120), (90, 90)):
@@ -338,12 +388,49 @@ class LeaderWaitTest(unittest.TestCase):
         t._prepare_and_start_battle.assert_not_called()
         self.assertEqual(t.snapshots, [])
 
-    def test_room_gone_during_the_wait_fails_without_clicking_exit(self):
-        t = self._leader()
+    def test_room_gone_during_the_wait_is_rebuilt_then_gives_up_after_two_empty_rounds(self):
+        """等人期间房间被游戏收走（空房约 5 分钟自动离开）：人已不在房间里，不点退房，
+        回大厅重建再请一轮；连续两轮都没等到人就按收工，不无限重建。"""
+        from unittest.mock import Mock
+
+        t = self._leader(AttackNumber=0)
         t.remove_text('协战队伍')
-        t.wait_until = lambda check, **kw: check()
-        self.assertFalse(t.leader_battle())
+        builds = []
+
+        def wait_until(check, **kw):
+            if builds:                      # 重建后的那一轮：等人期间房间又被收走
+                t.remove_text('协战队伍')
+            return check()
+
+        def invite():
+            builds.append(1)
+            t.add_text(*self.ROOM_TITLE)   # 重建成功回到房间
+            return True
+
+        t.wait_until = wait_until
+        t.in_home_and_back = Mock(return_value=True)
+        t.dungeon_page = t.leader_page = Mock(return_value=True)
+        t.invitation = invite
+        self.assertTrue(t.leader_battle())
+        self.assertEqual(len(builds), 1)   # 首轮被收走后重建一次；第二轮又没等到人就收工
+        t._prepare_and_start_battle.assert_not_called()
         t._exit_with_back_confirm.assert_not_called()
+
+    def test_leader_without_friends_is_told_what_to_do_instead_of_clicking(self):
+        """队长没填好友：仅邀请的房间不会有人进队，空房的「挑战」点了也开不了战。
+        直接提示改用其他身份并退房收尾，不空等、不点挑战。"""
+        from unittest.mock import Mock
+
+        t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=1)
+        t.add_text(*self.ROOM_TITLE)
+        t._lock_team = t._prepare_and_start_battle = Mock()
+        t._exit_with_back_confirm = Mock()
+        warns = []
+        t.log_warning = lambda msg, **kw: warns.append(msg)
+        self.assertFalse(t.leader_battle())
+        t._prepare_and_start_battle.assert_not_called()
+        t._exit_with_back_confirm.assert_called_once()   # 人还在房间里，收尾先退房
+        self.assertTrue(any('未填写好友' in w for w in warns))
 
     def test_public_room_without_friends_never_waits_for_a_name_list(self):
         from unittest.mock import Mock
@@ -352,41 +439,142 @@ class LeaderWaitTest(unittest.TestCase):
 
         t = _make_task(SekijiTask, UserStatus='公开组队', AttackNumber=1)
         t._wait_teammates_ready = Mock(side_effect=AssertionError('公开房不按好友名单等待'))
+        t.add_text(*self.ROOM_TITLE)
+        t.add_text(*self.SLOT_1, '路人')                  # 任意路人入队即可开战
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))
         t._lock_team = t._prepare_and_start_battle = t._exit_with_back_confirm = Mock()
         t._prepare_dungeon_round = Mock(return_value='battle')
         t._wait_battle_result = Mock(return_value=True)
         self.assertTrue(t.leader_battle())
 
+    def test_public_room_rebuilds_when_nobody_comes_and_quits_after_two_empty_rounds(self):
+        """公开房一直没人来：不点灰着的「挑战」，退房回大厅重建；连续两轮无人按收工（不算失败）。"""
+        from unittest.mock import Mock
+
+        from src.tasks.SekijiTask import SekijiTask
+
+        t = _make_task(SekijiTask, UserStatus='公开组队', AttackNumber=0)
+        t.add_text(*self.ROOM_TITLE)
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))
+        t._lock_team = t._prepare_and_start_battle = Mock()
+        t._exit_with_back_confirm, t.in_home_and_back = (Mock(return_value=True) for _ in range(2))
+        t.dungeon_page, t.leader_page, t.invitation = (Mock(return_value=True) for _ in range(3))
+        self.assertTrue(t.leader_battle())
+        self.assertEqual(t.dungeon_page.call_count, 1)             # 首轮空场后重建一次
+        self.assertEqual(t._exit_with_back_confirm.call_count, 2)  # 重建前退房一次 + 收尾退房一次
+        t._prepare_and_start_battle.assert_not_called()
+
 
 @_requires_ok
 class DefaultInviteTest(unittest.TestCase):
-    """首场后的默认邀请/默认接受：队长弹窗与队员「默认接受」都按「默认邀请」设置行事。"""
+    """新房间首场结算后的默认邀请/默认接受：登记成同帧巡检的弹窗，按「默认邀请」设置行事；
+    每进一个新房间都收一遍，同一房间的续场不再等。"""
+
+    @staticmethod
+    def _drive(task):
+        """驱动弹窗巡检：每读一次时钟前进 0.3 秒，每次轮询换一张新帧。返回替换时钟的 patch。"""
+        from unittest.mock import patch
+
+        clock = [0.0]
+
+        class _Time:
+            @staticmethod
+            def monotonic():
+                clock[0] += 0.3
+                return clock[0]
+
+            @staticmethod
+            def time():
+                return 1_700_000_000 + clock[0]   # 弹窗门禁的节流也读这个时钟
+
+        task.sleep = lambda seconds: setattr(task, 'frame', FakeFrame())
+        return patch('src.tasks.mixins.navigation.time', _Time)
+
+    def _settle(self, task):
+        task._room_fresh = True
+        with self._drive(task):
+            task._after_settle()
 
     def test_leader_ticks_default_only_when_enabled(self):
-        for setting, clicks in (('勾选默认', [('ocr', '默认'), ('ocr', '确定')]),
+        for setting, clicks in (('勾选默认', [('box', '默认'), ('ocr', '确定')]),
                                 ('每次询问', [('ocr', '确定')])):
             with self.subTest(setting=setting):
                 t = _make_task(SoulZonesTask, UserStatus='队长', **{'Default Invite': setting})
                 t.add_text(0.5, 0.5, '默认')
                 t.add_text(0.5, 0.62, '确定')
-                t._answer_default_invite()
+                with self._drive(t):
+                    self.assertEqual(t.sweep_prompts(t._settle_prompts(), wait=6), ['默认邀请'])
                 self.assertEqual(t.clicks, clicks)
 
-    def test_leader_without_prompt_moves_on(self):
-        t = _make_task(SoulZonesTask, UserStatus='队长')
-        t._answer_default_invite()
-        self.assertEqual(t.clicks, [])
-
     def test_member_accepts_by_default_only_when_enabled(self):
-        for setting, clicks in (('勾选默认', [('feature', 'Member_Confirm'), ('feature', 'Leader_Invitation'),
-                                           ('ocr', '确定')]),
-                                ('每次询问', [])):
+        for setting, names, clicks in (
+                ('勾选默认', ['默认接受'],
+                 [('box', 'Member_Confirm'), ('feature', 'Leader_Invitation'), ('ocr', '确定')]),
+                ('每次询问', [], [])):
             with self.subTest(setting=setting):
                 t = _make_task(SoulZonesTask, UserStatus='队员', **{'Default Invite': setting})
                 t.features += [(0.18, 0.34, 'Member_Confirm'), (0.49, 0.5, 'Leader_Invitation')]
                 t.add_text(0.55, 0.55, '确定')
-                t._accept_default_invite()
+                with self._drive(t):
+                    self.assertEqual(t.sweep_prompts(t._settle_prompts(), wait=6), names)
                 self.assertEqual(t.clicks, clicks)
+
+    def test_prompts_are_swept_for_every_new_room_but_not_for_followup_rounds(self):
+        """默认邀请/默认接受是每个新房间首场之后各问一次：建队、重建、重新匹配进房都要收，
+        同一房间的续场不再等。队员侧等「默认接受」的窗口更长。"""
+        t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=3)
+        waits = []
+        t.sweep_prompts = lambda prompts, **kw: waits.append(kw['wait']) or ['默认邀请']
+        self._settle(t)             # 第一间房的首场
+        t._after_settle()           # 同一房间的续场：不再问，也不再等
+        t._mark_room_entered()      # 房间被收走后重建
+        t._after_settle()
+        self.assertEqual(waits, [t.SETTLE_PROMPT_WAIT] * 2)
+        member = _make_task(SoulZonesTask, UserStatus='队员')
+        waits.clear()
+        member.sweep_prompts = t.sweep_prompts
+        self._settle(member)
+        self.assertEqual(waits, [member.MEMBER_CONFIRM_TIMEOUT])
+
+    def test_treasure_goes_first_and_each_prompt_is_handled_once(self):
+        """御魂首场后「发现宝藏」弹窗可能和默认邀请叠着出现：一趟巡检都收掉，宝藏先点。"""
+        t = _make_task(SoulZonesTask, UserStatus='队长')
+        t.add_text(0.5, 0.25, '发现宝藏')
+        t.add_text(0.5, 0.5, '默认')
+        t.add_text(0.5, 0.62, '确定')
+        with self._drive(t):
+            self.assertEqual(t.sweep_prompts(t._settle_prompts(), wait=6), ['发现宝藏', '默认邀请'])
+        self.assertEqual(t.clicks, [('rel', (0.1, 0.1)), ('box', '默认'), ('ocr', '确定')])
+
+    def test_matched_identity_registers_both_sides(self):
+        """自动匹配进房可能是队员也可能是房主：默认接受与默认邀请都登记，谁出现处理谁；
+        「每次询问」时只留房主侧（关掉弹窗用），不碰「默认接受」。"""
+        from src.tasks.SekijiTask import SekijiTask
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        for role, setting, names in (
+                ('自动匹配', '勾选默认', ['发现宝藏', '默认接受', '默认邀请']),
+                ('自动匹配', '每次询问', ['发现宝藏', '默认邀请']),
+                ('队员', '勾选默认', ['发现宝藏', '默认接受']),
+                ('队员', '每次询问', ['发现宝藏']),
+                ('队长', '每次询问', ['发现宝藏', '默认邀请']),
+                ('单人', '勾选默认', ['邀请好友'])):
+            with self.subTest(role=role, setting=setting):
+                t = _make_task(SoulZonesTask, UserStatus=role, **{'Default Invite': setting})
+                self.assertEqual([prompt[0] for prompt in t._settle_prompts()], names)
+        for cls in (AwakeTask, TrueOrochiTask, SekijiTask):
+            with self.subTest(task=cls.__name__):
+                t = _make_task(cls, UserStatus='单人')
+                names = [prompt[0] for prompt in t._settle_prompts()]
+                self.assertEqual(names, [] if cls is TrueOrochiTask else ['邀请好友'])
+
+    def test_solo_invite_popup_is_dismissed(self):
+        t = _make_task(AwakeTask, UserStatus='单人')
+        t.features.append((0.49, 0.5, 'Leader_Invitation'))
+        t.add_text(0.59, 0.58, '确定')
+        self._settle(t)
+        self.assertEqual(t.clicks, [('box', 'Leader_Invitation'), ('ocr', '确定')])
+        self.assertFalse(t._room_fresh)
 
     def test_member_waits_for_the_invite_where_it_stands(self):
         """队员不进探索：开加成后原地等邀请条。"""
@@ -400,6 +588,7 @@ class DefaultInviteTest(unittest.TestCase):
         self.assertTrue(t._run_dungeon())
         self.assertEqual(t.explore_calls, ['invite'])
         self.assertEqual(steps, [('步骤', '等待队长邀请')])
+        self.assertTrue(t._room_fresh)      # 接受邀请=进了新房间：首场结算后要巡检「默认接受」
 
 
 @_requires_ok
@@ -524,13 +713,17 @@ class SoulZonesIdentityTest(unittest.TestCase):
         t.SoulZones_page = lambda: 'SCENE_SENTINEL'
         self.assertEqual(t.dungeon_page(), 'SCENE_SENTINEL')
 
-    def test_leader_battle_scene_path_untouched(self):
+    def test_leader_battle_runs_the_shared_leader_loop_once_friends_are_in(self):
         from unittest.mock import patch
 
-        t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=1)
+        t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=1, **{'Friend 1': '甲'})
         t._read_ready_drum = lambda rect=None, **_: (None, False)
+        t.add_text(0.122, 0.057, '协战队伍')
+        t.add_text(0.50, 0.18, '甲')                 # 好友已在队友位 1
         t.add_text(0.17, 0.765, '通关时间00:23')  # 66/67 结算常驻文字：桩环境假胜一轮
         t.click_rect_random = lambda *args, **kw: t.remove_text('通关时间00:23')
+        starts = []
+        t._prepare_and_start_battle = lambda: starts.append(t.count)
 
         def poll(check, **kw):
             for _ in range(6):
@@ -540,9 +733,9 @@ class SoulZonesIdentityTest(unittest.TestCase):
             return None
 
         t.wait_until = poll
-        # 队长走基类队长循环；未填好友时不等人，直接开战
         with patch('src.tasks.mixins.battle_settlement.time.monotonic', side_effect=range(100)):
             self.assertTrue(t.leader_battle())
+        self.assertEqual(starts, [1])            # 好友到位才点挑战，只点一次
         self.assertEqual(t.back_home_calls, 1)  # SoulZones LEADER_EXIT_HOME_AND_BACK=False → Back_Home
 
     def test_matched_host_starts_as_soon_as_a_teammate_is_in(self):
@@ -551,33 +744,60 @@ class SoulZonesIdentityTest(unittest.TestCase):
 
         t = _make_task(SoulZonesTask, UserStatus='自动匹配')
         t.add_text(0.122, 0.057, '协战队伍')
+        t.add_text(0.83, 0.18, '路人')                 # 队友位 2 有人
         t.features.append((0.95, 0.89, 'Challenge_Featrue'))
-        t._wait_matched_teammate = lambda: 'teammate'
+        t.on_click = lambda kind, key: t.features.clear()   # 点完成员进战，房间切走
         t._matched_ready_up = lambda wait: 'battle'
         t.apply_battle_controls = Mock()
         t._wait_battle_result = Mock(return_value=True)
         self.assertTrue(t._matched_round('room'))
         self.assertEqual(t.clicks, [('box', 'Challenge_Featrue')])
 
-    def test_matched_first_settle_runs_treasure_then_default_accept(self):
-        """匹配路首场结算后：先收「发现宝藏」，再按设置处理「默认接受」；只跑首场。"""
+    def test_matched_host_in_an_empty_room_never_clicks(self):
+        """匹配房原房主退出、本方接任但没人进队：空房的「挑战」是灰键，不点；
+        到点仍没开战按「房间仍在」退房重配。"""
         from unittest.mock import Mock
 
-        t = _make_task(SoulZonesTask, UserStatus='自动匹配', AttackNumber=2)
+        t = _make_task(SoulZonesTask, UserStatus='自动匹配')
         t.add_text(0.122, 0.057, '协战队伍')
-        order = []
-        t._member_first_settle_extra = lambda: order.append('treasure')
-        t._accept_default_invite = lambda: order.append('default')
-        t._matched_first_settle()
-        self.assertEqual(order, ['treasure', 'default'])
-        t._lock_team = t._exit_with_back_confirm = t.in_home_and_back = Mock()
-        rounds = []
-        t._matched_round = lambda page: rounds.append(t.count) or True
-        first = []
-        t._matched_first_settle = lambda: first.append(t.count)
-        self.assertTrue(t._matched_room_battle(match=lambda: self.fail('已在房间')))
-        self.assertEqual(rounds, [1, 2])
-        self.assertEqual(first, [1])
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))
+        t._matched_ready_up = lambda wait: False
+        t.click_box = Mock()
+        self.assertFalse(t._matched_round('room'))
+        t.click_box.assert_not_called()
+
+    def test_each_new_room_in_the_matched_loop_gets_its_own_settle_sweep(self):
+        """匹配骨架：每场结算后都走结算收尾。重新匹配进的新房间重新登记（首场弹窗会再问
+        一次）；打完回到同一间房不登记，续场不再等。"""
+        from unittest.mock import Mock
+
+        def run(room_dissolves):
+            t = _make_task(SoulZonesTask, UserStatus='自动匹配', AttackNumber=2)
+            t.add_text(0.122, 0.057, '协战队伍')
+            seen = []
+
+            def fake_round(page):
+                seen.append((page, t._room_fresh))
+                if room_dissolves:
+                    t.remove_text('协战队伍')       # 打完房间即散
+                return True
+
+            def fake_match():
+                t.add_text(0.122, 0.057, '协战队伍')   # 重新匹配进房
+                return True
+
+            t._room_fresh = True
+            t._after_settle = Mock(side_effect=lambda: setattr(t, '_room_fresh', False))
+            t._lock_team = Mock()
+            t._matched_round = fake_round
+            t._wait_matched_landing = lambda: 'room' if t._still_in_room() else 'rejoin'
+            t.in_home_and_back = Mock()
+            self.assertTrue(t._matched_room_battle(match=fake_match))
+            self.assertEqual(t._after_settle.call_count, 2)
+            return seen
+
+        self.assertEqual(run(True), [('room', True), ('rejoin', True)])
+        self.assertEqual(run(False), [('room', True), ('room', False)])
 
     def test_treasure_probe_order_and_frequency(self):
         for count, both, order, result in [
@@ -697,8 +917,10 @@ class YoukaiIdentityTest(unittest.TestCase):
         self.assertIn(('feature', 'Exploration_Youkai'), t.clicks)
 
     def test_run_impl_dispatch_by_identity(self):
-        """_run_impl 按身份派发：先主页开加成，再走各身份循环（队员保留探索等邀请）。
+        """_run_impl 按身份派发：先主页开加成，再走各身份循环（队员原地等邀请，不进探索）。
         入场幂等检查另测（test_youkai_attempts），此处打桩隔离保持派发聚焦。"""
+        from unittest.mock import Mock
+
         seq = []
         t = self._youkai_task(ExperienceYoukaiTask, UserStatus='自动匹配',
                               **{'Buff Enable': ['金币增加50']})
@@ -708,11 +930,14 @@ class YoukaiIdentityTest(unittest.TestCase):
         self.assertTrue(t._run_impl())
         self.assertEqual(seq, ['home', 'buff', 'matched'])
 
-        t2 = self._youkai_task(ExperienceYoukaiTask, UserStatus='队长')
-        t2.in_home_and_back = lambda: True
-        t2._open_buff_logged = lambda: None
-        t2._leader_battle_invite_loop = lambda: True
-        self.assertTrue(t2._run_impl())
+        for status, fill in (('队长', 'friends'), ('公开组队', 'public')):
+            with self.subTest(status=status):
+                t2 = self._youkai_task(ExperienceYoukaiTask, UserStatus=status)
+                t2.in_home_and_back = lambda: True
+                t2._open_buff_logged = lambda: None
+                t2._host_battle_loop = Mock(return_value=True)
+                self.assertTrue(t2._run_impl())
+                t2._host_battle_loop.assert_called_once_with(fill)
 
         t3 = self._youkai_task(ExperienceYoukaiTask, UserStatus='单人')
         t3.in_home_and_back = lambda: True
@@ -724,73 +949,116 @@ class YoukaiIdentityTest(unittest.TestCase):
         t4 = self._youkai_task(ExperienceYoukaiTask, UserStatus='队员')
         t4.in_home_and_back = lambda: True
         t4._open_buff_logged = lambda: seq4.append('buff4')
+        t4.click_explore_entrance = lambda **kw: seq4.append('explore')
         t4.Member_battle = lambda: seq4.append('member') or True
         self.assertTrue(t4._run_impl())
-        self.assertIn('member', seq4)
-
-        seq5 = []
-        t5 = self._youkai_task(ExperienceYoukaiTask, UserStatus='公开组队')
-        t5.in_home_and_back = lambda: True
-        t5._open_buff_logged = lambda: None
-        t5._public_room_battle_loop = lambda: seq5.append('public') or True
-        self.assertTrue(t5._run_impl())
-        self.assertEqual(seq5, ['public'])
+        self.assertEqual(seq4, ['member'])   # 原地等邀请，不进探索
+        self.assertEqual(t4.explore_calls, [])
 
     def test_wait_entry_promoted_host_starts_once(self):
-        """匹配房原房主退出接任房主：挑战可点即代点一次开战（点击只发一次）。"""
+        """匹配房原房主退出接任房主：有队友且挑战可点就替全场开战一次。点击走带消失
+        确认与补点的共享链，轮询里只发起一次，不反复点。"""
         t = self._youkai_task(ExperienceYoukaiTask, UserStatus='自动匹配')
         t.features = [(0.95, 0.9, 'Challenge_Featrue')]
-        t.texts = [(0.1, 0.05, '协战队伍')]   # 房间存活判据
+        t.texts = [(0.1, 0.05, '协战队伍'), (0.30, 0.20, '路人甲')]   # 房间存活判据 + 队友位 1 有人
+        calls = []
+        t._click_room_challenge = lambda: calls.append('challenge') or True
 
-        def on_click(kind, key):
-            if key == 'Challenge_Featrue':
-                # 开战：房间标题消失，落到准备页（左下「预设」）
-                t.features = []
-                t.texts = [(0.05, 0.93, '预设')]
+        def three_round_wait(condition, **kw):
+            for _ in range(3):
+                condition()
+            return None
 
-        t.on_click = on_click
-        t.battle_controls_visible = lambda: False
+        t.wait_until = three_round_wait
+        self.assertIsNone(t._wait_youkai_entry(60, matched=True))
+        self.assertEqual(calls, ['challenge'])
 
-        def two_round_wait(condition, **kw):
-            first = condition()
-            return condition() or first
-
-        t.wait_until = two_round_wait
-        self.assertEqual(t._wait_youkai_entry(60, matched=True), 'prep')
-        self.assertEqual([k for k, _ in t.clicks], ['box'])   # 挑战只点一次
-
-    def test_wait_entry_promoted_host_grey_waits(self):
-        """接任房主但房里还没有队友（灰键提示）：不点挑战，继续等人。"""
+    def test_wait_entry_promoted_host_in_an_empty_room_waits(self):
+        """接任房主但房里还没有队友：不点挑战（妖气空房的键是金的，点了就单人开战），
+        继续等匹配进人；到点游戏自己会自动开始。"""
         t = self._youkai_task(ExperienceYoukaiTask, UserStatus='自动匹配')
         t.features = [(0.95, 0.9, 'Challenge_Featrue')]
-        t.texts = [(0.5, 0.33, '需要有队友才能开始战斗'), (0.1, 0.05, '协战队伍')]
+        t.texts = [(0.1, 0.05, '协战队伍')]
         self.assertIsNone(t._wait_youkai_entry(60, matched=True))
         self.assertEqual(t.clicks, [])
 
     def test_public_room_loop_dissolve_streak_ends_task(self):
-        """公开房连续两轮无人入队（房间自动解散）：回主页重建后按收工处理。"""
+        """公开房连续两轮无人入队（房间被收走）：回主页重建后按收工处理。"""
         t = self._youkai_task(ExperienceYoukaiTask, UserStatus='公开组队')
         seq = []
-        t._hub_room = lambda public=False: seq.append('room') or True
-        t.wait_room_start_clickable = lambda wait: seq.append(f'wait{wait}') or 'dissolved'
-        self.assertTrue(t._public_room_battle_loop())
-        self.assertEqual(seq, ['room', f'wait{t.PUBLIC_JOIN_WAIT}',
-                               'room', f'wait{t.PUBLIC_JOIN_WAIT}'])
-        self.assertEqual(t.back_home_calls, 2)   # 每轮解散后回主页再重建
+        t._hub_room = lambda public=False: seq.append(('room', public)) or True
+        t.wait_room_start_clickable = lambda wait: seq.append(f'wait{wait}') or 'disbanded'
+        self.assertTrue(t._host_battle_loop('public'))
+        self.assertEqual(seq, [('room', True), f'wait{t.PUBLIC_JOIN_WAIT}'] * 2)
+        self.assertEqual(t.back_home_calls, 3)   # 每轮房间被收走回主页一次，收尾再回一次
 
     def test_public_room_loop_starts_when_joiner_arrives(self):
-        """公开房有人入队（挑战可点）：点挑战 → 准备链 → 结算计场。"""
+        """公开房有人入队：点挑战 → 准备链 → 结算计场；不再盲点固定坐标。"""
         t = self._youkai_task(ExperienceYoukaiTask, UserStatus='公开组队')
         seq = []
         t._hub_room = lambda public=False: seq.append('room') or True
         t.wait_room_start_clickable = lambda wait: 'clickable'
+        t._click_room_challenge = lambda: seq.append('challenge') or True
         t._wait_youkai_entry = lambda timeout: seq.append('entry') or 'prep'
         t.wait_battle_start = lambda *a, **k: seq.append('drum') or ('battle', False)
         t.apply_battle_controls = lambda **kw: None
         t._wait_and_click_settle = lambda rect=None: seq.append('settle') or True
-        self.assertTrue(t._public_room_battle_loop())
-        self.assertEqual(seq, ['room', 'entry', 'drum', 'settle'])
-        self.assertIn((0.93, 0.85, 0.98, 0.94), t.rect_clicks)   # 房主开战位
+        self.assertTrue(t._host_battle_loop('public'))
+        self.assertEqual(seq, ['room', 'challenge', 'entry', 'drum', 'settle'])
+        self.assertEqual(t.rect_clicks, [])
+
+    def test_public_room_autostart_is_fought_not_abandoned(self):
+        """妖气空房到点被游戏自动开战（横幅「自动开始」）：房间没了不等于散房，
+        接着打完这一场，不退房重建。"""
+        t = self._youkai_task(ExperienceYoukaiTask, UserStatus='公开组队')
+        seq = []
+        t._hub_room = lambda public=False: True
+        t.wait_room_start_clickable = lambda wait: 'battle'   # _room_departed 认出已自动开战
+        t._click_room_challenge = lambda: self.fail('已经开战，不再点挑战')
+        t.wait_battle_start = lambda *a, **k: self.fail('已经开战，不再等准备鼓')
+        t.apply_battle_controls = lambda **kw: seq.append('auto')
+        t._wait_and_click_settle = lambda rect=None: seq.append('settle') or True
+        self.assertTrue(t._host_battle_loop('public'))
+        self.assertEqual(seq, ['auto', 'settle'])
+        self.assertEqual(t.back_home_calls, 1)       # 只有收尾那一次
+
+    def test_room_departed_tells_autostart_from_disband(self):
+        t = self._youkai_task(ExperienceYoukaiTask)
+        t._still_in_room = lambda: False
+        t.texts = [(0.06, 0.93, '预设')]
+        self.assertEqual(t._room_departed(), 'prep')
+        t.texts = []
+        t.features = [(0.5, 0.4, 'Home_Town')]
+        self.assertEqual(t._room_departed(), 'disbanded')
+        t.features = []
+        self.assertEqual(t._room_departed(), 'disbanded')   # 认不出落在哪也按散房
+
+    def test_leader_with_friends_refuses_to_start_short_handed(self):
+        """队长填了好友：等好友时长内没到齐就不带空位开战，退房结束任务
+        （原逻辑逐个等 30 秒后记缺席照常开战，也不重发邀请）。"""
+        t = self._youkai_task(ExperienceYoukaiTask, UserStatus='队长', **{'Friend 1': '甲'})
+        t.add_text(0.122, 0.057, '协战队伍')
+        t._hub_room = lambda public=False: True
+        t.invitation = lambda: True
+        t._gather_team = lambda **kw: None
+        t._click_room_challenge = lambda: self.fail('好友没到齐不得点挑战')
+        self.assertFalse(t._host_battle_loop('friends'))
+        self.assertEqual(t.back_home_calls, 1)
+        self.assertTrue(any('等好友超时' in s for s in t.snapshots))
+
+    def test_leader_without_friends_starts_alone(self):
+        """队长没填好友就没有邀请对象：妖气房空着也能开战，按单人口径直接开打。"""
+        t = self._youkai_task(ExperienceYoukaiTask, UserStatus='队长')
+        t.add_text(0.122, 0.057, '协战队伍')
+        seq = []
+        t._hub_room = lambda public=False: True
+        t._gather_team = lambda **kw: self.fail('没填好友不按名单等人')
+        t._click_room_challenge = lambda: seq.append('challenge') or True
+        t._wait_youkai_entry = lambda timeout: seq.append('entry') or 'battle'
+        t.apply_battle_controls = lambda **kw: None
+        t._wait_and_click_settle = lambda rect=None: seq.append('settle') or True
+        self.assertTrue(t._host_battle_loop('friends'))
+        self.assertEqual(seq, ['challenge', 'entry', 'settle'])
 
     def test_hub_room_first_round_no_back_home(self):
         t = self._youkai_task(ExperienceYoukaiTask)
@@ -943,11 +1211,11 @@ class YoukaiIdentityTest(unittest.TestCase):
         self.assertEqual(len(rooms), 3)              # 三次重配（第三次失败收场）
         self.assertEqual(t.back_home_calls, 3)       # 三次散房回主页
 
-    def test_leader_invite_loop_uses_hub_room(self):
+    def test_leader_loop_uses_hub_room(self):
         """队长循环建队走 _hub_room（大厅）；建队失败即 False，不回落。"""
         t = self._youkai_task(ExperienceYoukaiTask)
-        t._hub_room = lambda: False
-        self.assertFalse(t._leader_battle_invite_loop())
+        t._hub_room = lambda public=False: False
+        self.assertFalse(t._host_battle_loop('friends'))
         self.assertEqual(t.back_home_calls, 0)
 
 

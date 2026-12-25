@@ -1,4 +1,4 @@
-"""石距、年兽的自动匹配与连战流程。"""
+"""石距、年兽、御魂的自动匹配与连战流程。房间内的等人与点「挑战」见 TeamRoomMixin。"""
 
 
 class MatchedRoomBattleMixin:
@@ -38,24 +38,20 @@ class MatchedRoomBattleMixin:
                 if self._round_entered:
                     return False
                 if self._still_in_room():
-                    # 挑战/准备页等不到且房间仍在=房主未开打（本方非队长位）：
+                    # 房间还在却没开成战：队员等到头房主没开打，或接任房主后一直没人进队。
                     # 退房重新匹配，不按失败收场
-                    self.log_warning("房主未开打（房间仍在），退房重新匹配")
+                    self.log_warning("房间仍在但没能开战（房主未开打或无人进队），退房重新匹配")
                     self._exit_with_back_confirm(self.box_of_screen(*self.EXIT_CONFIRM_BOX))
                     self.in_home_and_back()
                     continue
                 if self._recover_disbanded_room():
                     continue
                 return False
-            if self.count == 1:
-                self._matched_first_settle()
+            self._after_settle()
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
             self.trigger_count += 1
         return self._exit_matched_room()
-
-    def _matched_first_settle(self):
-        """首场结算后的玩法专属弹窗（默认无），由任务按玩法覆写。"""
 
     def _rejoin_matched_room(self, match):
         """重新匹配后按新房间的实际锁态开战。"""
@@ -63,37 +59,23 @@ class MatchedRoomBattleMixin:
         if self.count > 1:
             self.log_info("战斗结束后已不在房间，回主页重新匹配")
             self.in_home_and_back()
-        return bool(match())
+        if match():
+            self._mark_room_entered()     # 新的一间房：首场结算后默认邀请这类询问会再来一次
+            return True
+        return False
 
     def _matched_round(self, page='room'):
-        """只在房间内发起挑战。已开战或结算的续场直接接手。"""
+        """房间内等人到齐再开战；已开战或结算的续场直接接手。"""
         self._round_entered = False
         if page in ('room', 'rejoin'):
-            if self.count == 1 and self._wait_matched_teammate() == 'limit':
+            # 本方是房主时等有人进队再点「挑战」（空房键是灰的，点了只弹提示）；队员视角
+            # 没有挑战键，这里等的是房主开战（房间消失）或散房。到点都没动静交给下面的
+            # 准备页等待兜底，仍没开战由调用方退房重配
+            state = self.wait_room_start_clickable(self.MATCH_ROOM_READY_WAIT)
+            if state == 'limit':
                 return False
-            challenge_box = self.box_of_screen(*self.ROOM_CHALLENGE_BOX)
-
-            def challenge_or_departure():
-                if self._stamina_recent() or self._time_up():
-                    return 'limit'
-                if not self._still_in_room():
-                    return True
-                # 灰键（房内无队友）不点：挑战模板金/灰两态都命中（实帧 0.984/0.951），
-                # 单看模板会对灰键盲点。原房主退出接任房主时凭它等人入队再开战。
-                # 先查模板再判灰：队员视角无按钮，省掉每轮灰键 OCR。
-                if (challenge := self.find_one('Challenge_Featrue', threshold=0.7, box=challenge_box)) \
-                        and not self.room_start_grey():
-                    self.click_box(challenge, after_sleep=1)
-                    self.log_info("点击房间「挑战」")
-                    return True
-                return None
-
-            # 首窗从 6s 放宽到 MATCH_ROOM_READY_WAIT：接任房主后要等匹配队友入队
-            # （队员等房主开打的本态不受影响：房散/开打都会提前退出等待）
-            if self.wait_until(challenge_or_departure, time_out=self.MATCH_ROOM_READY_WAIT,
-                               settle_time=0, raise_if_not_found=False,
-                               post_action=lambda: self.sleep(0.3)) == 'limit':
-                return False
+            if state == 'clickable':
+                self._click_room_challenge()
         state = page if page in ('battle', 'settled') else self._matched_ready_up(self.MATCH_READY_WAIT)
         if state in ('limit', 'disbanded'):
             return False
@@ -106,26 +88,6 @@ class MatchedRoomBattleMixin:
         if state == 'battle':
             self.apply_battle_controls(first_battle=self.count == 1)
         return self._wait_battle_result()
-
-    def _wait_matched_teammate(self):
-        """首场等待一个队友入房。超时后继续尝试开战。"""
-        box = self.box_of_screen(*self.TEAM_SLOT_BOXES[0])
-        def room_state():
-            if self._stamina_recent() or self._time_up():
-                return 'limit'
-            if not self._still_in_room():
-                return 'left'
-            if self.ocr(box=box):
-                return 'teammate'
-            return None
-
-        state = self.wait_until(room_state, time_out=self.MATCH_ROOM_READY_WAIT, settle_time=0,
-                                raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
-        if state == 'teammate':
-            self.log_info("匹配队友已入房")
-        elif not state:
-            self.log_info(f"等待 {self.MATCH_ROOM_READY_WAIT:g} 秒未见队友入房，照常尝试开局")
-        return state
 
     def _matched_ready_up(self, wait):
         """处理准备页，或确认已经直接进入战斗。"""

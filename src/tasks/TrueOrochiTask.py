@@ -29,9 +29,6 @@ class TrueOrochiTask(BaseTeamDungeonTask):
     CREATE_CHECK_PATCH = (0.308, 0.572, 0.336, 0.618)  # 蓝勾色块（330 占比 0.423 / 阈 0.30）
     CREATE_BTN_BOX = (0.40, 0.66, 0.62, 0.78)          # 「创建」按钮（330 OCR 0.513-0.557）
 
-    TEAM_WAIT_TIMEOUT = 60    # 队长点「挑战」后等全员进战
-    MEMBER_READY_WAIT = 300   # 队员等队长开战
-    LEADER_READY_WAIT = 10    # 队长或单人点击房间挑战后等准备页
     AUTO_READY_FEATURE = 'Trueorochi_Auto_Ready'  # 准备页「自动准备」开关（333/334 模板两态同位命中）
     # 「自动准备」开关蓝勾色块：已勾选不补点（333 未勾 0.0 / 334 已勾 0.382，阈 0.30）
     AUTO_READY_CHECK_PATCH = (0.864, 0.646, 0.894, 0.694)
@@ -48,9 +45,9 @@ class TrueOrochiTask(BaseTeamDungeonTask):
 按队伍名套用御魂预设（不改名单），队伍名留空时沿用当前御魂。
 ## 组队方式
 - 队长从探索地图进入副本，创建仅限邀请的房间并邀请好友。等好友时长内好友全部进队才开战，期间会重发邀请；
-  到时仍有人未进队就退出房间结束任务。房间创建后 5 分钟会自动开始（顶部倒计时）。
+  到时仍有人未进队就退出房间结束任务。需要填写好友；独自挑战请用「单人」。房间创建后 5 分钟会自动开始（顶部倒计时）。
 - 队员原地等待邀请，最多等 5 分钟。入房后由队长开战。
-- 单人从副本详情页创建房间，直接挑战。
+- 单人从副本详情页创建房间，直接点「挑战」（真蛇房间空着也能开战）。
 ## 使用提示
 入口、建队弹窗、协战房间与准备链已按实帧素材（manual_TrueOrochi_*）校准；最终结算页与绿标落点仍缺实战验证，首次使用时请留意绿标是否落在所选单位。"""
     FLOW_CHART = [
@@ -191,8 +188,9 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         return self._click_create_and_enter_room(self.CREATE_BTN_BOX, snapshot_prefix='真蛇')
 
     # ---------- 开战链（挑战 → 准备 → 自动准备） ----------
-    # 房间「挑战」点击/每场开战沿用基类 _click_room_challenge/_prepare_and_start_battle
-    # （同款右下挑战按钮），本轮失败归因由 _wait_battle_result 的 _round_entered 门承担。
+    # 房间「挑战」点击/每场开战沿用 TeamRoomMixin._click_room_challenge 与基类
+    # _prepare_and_start_battle（同款右下挑战按钮），本轮失败归因由 _wait_battle_result 的
+    # _round_entered 门承担。
 
     def _wait_battle_result(self):
         """本轮已确认战斗或结算界面时才等待最终结果。"""
@@ -211,5 +209,6 @@ class TrueOrochiTask(BaseTeamDungeonTask):
         self._round_entered = False
         return self._click_room_challenge()
 
-    def _alone_first_settle(self):
-        """单人结算跳过队友邀请。"""
+    def _solo_settle_prompts(self):
+        """单人结算没有邀请好友弹窗。"""
+        return []

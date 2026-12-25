@@ -1146,9 +1146,9 @@ class AbyssShadowsTask(BaseBattleTask):
         return 'failed'
 
     # ---- 弹窗按钮 ----
-    def _popup_text(self):
+    def _popup_text(self, frame=None):
         return ''.join(''.join(hit.name.split()) for hit in
-                       self.ocr(box=self.box_of_screen(*self.POPUP_TEXT_BOX)))
+                       self.ocr(box=self.box_of_screen(*self.POPUP_TEXT_BOX), frame=frame))
 
     def _stable_popup_button(self, prompt, button_re, box, frames=None):
         """弹窗正文与按钮在连续 frames 张新帧中同时读到才返回按钮（同帧识别口径）。
@@ -1163,7 +1163,7 @@ class AbyssShadowsTask(BaseBattleTask):
             frame = self.frame
             if frame is not None and frame is not getattr(self, '_popup_last_frame', None):
                 self._popup_last_frame = frame
-                if not prompt.search(self._popup_text()):
+                if not prompt.search(self._popup_text(frame)):
                     return None     # 正文已不在：弹窗自己关了（或被通用弹窗门禁点掉）
                 buttons = self.ocr(match=button_re, box=box, frame=frame)
                 if buttons and self.frame is frame:

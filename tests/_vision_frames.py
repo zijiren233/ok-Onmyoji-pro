@@ -12,6 +12,14 @@ from tests._support import requires_ok
 
 ASSETS = Path(os.environ.get('OK_ASSET_LIB') or Path.home() / '.zcode/assets/ok-Onmyoji')
 
+# 三人房「可开战」合成态。素材库里的三人房实帧全是空房（队友位零文字、右下「挑战」灰键）；
+# 回放「队友到齐才点挑战」时，把房主自己的昵称牌（等级徽记+昵称）贴到队友位 1，再把右下
+# 灰键换成妖气空房帧的同位金键。坐标为 1920x1080 像素。
+HOST_PLATE = (86, 148, 302, 212)          # 房主昵称牌（取图区）
+SLOT1_PLATE_ORIGIN = (786, 150)           # 贴到队友位 1 的左上角
+GOLD_CHALLENGE = (1740, 870, 1920, 1040)  # 右下「挑战」键区域（两张帧同位互换）
+GOLD_CHALLENGE_FRAME = '114'              # 金键取图帧：妖气空房（空着也是金键）
+
 
 def requires_local_frames(*numbers):
     available = all(any(ASSETS.glob(f'{number}_*.png')) for number in numbers)
@@ -35,6 +43,8 @@ class VisionFrameTest(unittest.TestCase):
             feature_set=FeatureSet(False, str(assets / 'coco_annotations.json'), 0.002, 0.002,
                                    default_threshold=0.8, template_folder=str(assets / 'templates')),
             device_manager=SimpleNamespace(supported_ratio=None),
+            # 回放不真睡：确认类轮询（click_entry_confirm 等）只看帧
+            sleep=lambda _seconds: None,
         )
 
     def set_frame(self, number):
@@ -42,6 +52,24 @@ class VisionFrameTest(unittest.TestCase):
         from tools.tpl_match import find_asset
 
         image = _load_image(find_asset(ASSETS, number))
+        self.set_image(image)
+
+    def set_ready_room(self, number):
+        """三人房空房实帧 → 合成「队友位 1 有人、挑战金键」的可开战态（见 HOST_PLATE 注释）。"""
+        from tools.ocr_audit import _load_image
+        from tools.tpl_match import find_asset
+
+        self.set_frame(number)
+        image = self.executor.frame.copy()
+        x1, y1, x2, y2 = HOST_PLATE
+        ox, oy = SLOT1_PLATE_ORIGIN
+        image[oy:oy + y2 - y1, ox:ox + x2 - x1] = self.executor.frame[y1:y2, x1:x2]
+        gold = _load_image(find_asset(ASSETS, GOLD_CHALLENGE_FRAME))
+        x1, y1, x2, y2 = GOLD_CHALLENGE
+        image[y1:y2, x1:x2] = gold[y1:y2, x1:x2]
+        self.set_image(image)
+
+    def set_image(self, image):
         self.executor.frame = image
         self.executor.method = SimpleNamespace(width=image.shape[1], height=image.shape[0])
         self.executor.next_frame = lambda: self.executor.frame

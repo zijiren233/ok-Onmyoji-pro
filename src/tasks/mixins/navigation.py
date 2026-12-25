@@ -79,6 +79,43 @@ class HomeNavMixin:
                 self.log_info("入口首点未生效，补点一次")
         return settled()
 
+    def sweep_prompts(self, prompts, *, wait, poll=0.3, stable=2):
+        """弹窗巡检：wait 秒内每取到一张新帧，就在这一帧上把还没处理的识别器各跑一遍，
+        谁在就先处理谁（按登记顺序），同一个弹窗只处理一次；全部处理完或超时即收工。
+        多个弹窗不论出现的先后、是否叠在一起都一趟收完，不用逐个各等一轮超时。
+
+        prompts: [(name, detect, handle)]。detect(frame) 在给定帧上识别，返回交给 handle 的
+        凭据（没有则返回假值）；handle(凭据, frame) 把这一个弹窗连同它自己引出的后续确认
+        一次处理到底（引出来的确认是点击的结果，由 handle 自己等）。要连续 stable 张新帧
+        都读到才动手：弹窗展开动画中途文字已可读，按钮还没注册点击。
+        返回处理过的弹窗名。"""
+        remaining = list(prompts)
+        began = time.monotonic()
+        seen = streak_name = None
+        streak = 0
+        handled = []
+        while remaining:
+            frame = self.frame
+            if frame is not None and frame is not seen:
+                seen = frame
+                hit = next(((i, prompt, token) for i, prompt in enumerate(remaining)
+                            if (token := prompt[1](frame))), None)
+                if hit and hit[1][0] == streak_name:
+                    streak += 1
+                else:
+                    streak_name, streak = (hit[1][0], 1) if hit else (None, 0)
+                if hit and streak >= stable:
+                    index, (name, _detect, handle), token = hit
+                    handle(token, frame)
+                    handled.append(name)
+                    remaining.pop(index)
+                    streak_name, streak = None, 0
+                    continue
+            if time.monotonic() - began >= wait:
+                break
+            self.sleep(poll)
+        return handled
+
     def into_explore(self):
         """进入探索大地图并确认底栏出现。"""
         return self.click_explore_entrance(time_out=6)

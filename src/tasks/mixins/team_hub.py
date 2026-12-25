@@ -8,15 +8,17 @@ import re
 import time
 
 from src.tasks.mixins.navigation import HomeNavMixin
+from src.tasks.mixins.team_room import TeamRoomMixin
 
 
-class TeamHubNavigator:
+class TeamHubNavigator(TeamRoomMixin):
     """组队大厅通用能力：open_hub / select_target / scroll_column / create_team / auto_match。
 
     纯机制 Mixin（不声明任何配置，配置归属各业务任务，见 AGENTS §2）；只依赖
     框架原语 ocr/wait_ocr/wait_click_ocr/wait_click_feature/wait_until/ocr_and_click/
     click_box/click_relative/box_of_screen/_swipe/sleep/snapshot/log_*/info_set/frame。
     scroll_column 先滑后收：二级展开挡滚动时点选中主项收起再补滑（误展开可逆自愈）。
+    协战房间内的判据与操作（房间存活、队友位有人、点挑战）见 TeamRoomMixin。
     """
 
     # ── 庭院底栏「组队」入口 ──
@@ -61,7 +63,7 @@ class TeamHubNavigator:
     PRIVATE_CHECK_PATCH = (0.588, 0.686, 0.610, 0.720)  # 蓝勾色块（选中 0.6354 / 所有人圆点 0.0）
     CREATE_BTN_BOX = (0.60, 0.76, 0.76, 0.88)     # 「创建」（0.684,0.821）
     CANCEL_BTN_BOX = (0.24, 0.76, 0.40, 0.88)     # 「取消」（0.313,0.821）
-    # ROOM_TITLE_BOX/ROOM_TITLE_PATTERN 单源于 BuffBattleTask（真蛇场景房间同款）
+    # 房间标题判据 ROOM_TITLE_BOX/ROOM_TITLE_PATTERN 单源于 BuffBattleTask（真蛇场景房间同款）
     # OCR 形近字变体（实测）：158 标题/二级列与 166 标题把「虚无」读作繁体「虛无」
     # （166 标题实测 conf 0.918『御魂虛无』，全等/无变体正则必漏）；且读法在 虚无/虛无
     # 间摆动（53/158=虛无 0.75、166=虚无 0.814），补 无→[无無] 防第三种简繁混排读法
@@ -287,7 +289,7 @@ class TeamHubNavigator:
             if banner and now < queue_deadline:
                 landing_deadline = None
             else:
-                if self._still_in_room() or self._match_fight_page():
+                if self._room_title_on() or self._match_fight_page():
                     self.log_info('已匹配到队伍')
                     return True
                 if banner and self.ocr(match=banner_pattern, box=banner_box):
@@ -353,52 +355,6 @@ class TeamHubNavigator:
         """在指定列 OCR 找目标项，返回首个命中框（框架按 y 排序）；无命中返回 None。"""
         hits = self.ocr(match=self._name_regex(item), box=self.box_of_screen(*box)) or []
         return hits[0] if hits else None
-
-    def _still_in_room(self):
-        """房间存活判据：左上「协战队伍」标题（同框实测 conf 1.0）。
-        匹配连战循环的散房判定与建队路收尾共用（连战定版单源）。"""
-        return bool(self.ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
-                             box=self.box_of_screen(*self.ROOM_TITLE_BOX)))
-
-    # ── 协战房间房主开战 ──
-    # 右下「挑战」金态（有队友可点）/灰态（无队友）模板都能命中（manual_HubRoom_*
-    # 实帧 0.984/0.951），单看模板分不清可点与否；灰态中央有「需要有队友才能开始
-    # 战斗」提示（实帧 OCR conf 1.00），以该文案为不可点判据（金态同框无此文案）。
-    ROOM_CHALLENGE_BOX = (0.89, 0.78, 1.0, 1.0)   # 房间右下「挑战」（与组队副本基类同值）
-    ROOM_GREY_TIP_RE = re.compile('需要有队友')
-    ROOM_GREY_TIP_BOX = (0.30, 0.28, 0.68, 0.42)  # 灰键提示文案（实帧 x 0.380-0.615, y 0.307-0.363）
-
-    def room_start_grey(self):
-        """房主视角右下「挑战」是否为灰键（房间里还没有队友，点了无效）。"""
-        return bool(self.ocr(match=self.ROOM_GREY_TIP_RE,
-                             box=self.box_of_screen(*self.ROOM_GREY_TIP_BOX)))
-
-    def click_room_challenge(self):
-        """点击房主右下「挑战」（模板命中框中心）。返回是否命中按钮。"""
-        hit = self.find_one('Challenge_Featrue', threshold=0.7,
-                            box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX))
-        if not hit:
-            return False
-        self.click_box(hit, after_sleep=1)
-        return True
-
-    def wait_room_start_clickable(self, timeout):
-        """等待房间「挑战」变为可点（队友入队）。
-        返回 'clickable'|'dissolved'|'limit'|None（超时仍灰或无按钮）。"""
-        def state():
-            if self._stamina_recent() or self._time_up():
-                return 'limit'
-            if not self._still_in_room():
-                return 'dissolved'
-            # 先查模板再判灰：按钮不存在时省掉灰键 OCR
-            if self.find_one('Challenge_Featrue', threshold=0.7,
-                             box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX)) \
-                    and not self.room_start_grey():
-                return 'clickable'
-            return None
-
-        return self.wait_until(state, time_out=timeout, settle_time=0, raise_if_not_found=False,
-                               post_action=lambda: self.sleep(0.5))
 
     def _click_sub_item(self, sub_item, retries=2):
         """在二级列点选子项；列未展开/子项未出现时短暂重试（面板展开动画）。"""

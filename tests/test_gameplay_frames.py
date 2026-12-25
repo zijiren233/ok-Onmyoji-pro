@@ -91,7 +91,7 @@ class GameplayFrameTest(VisionFrameTest):
                 seen = []
                 task.wait_until = lambda check, time_out=0, _seen=seen, **kw: _seen.append(check())
                 # 固定时钟：这里只验「空位帧不被当成队友」，重发轮数不随真 OCR 耗时浮动
-                with patch('src.tasks.BaseTeamDungeonTask.time') as fake:
+                with patch('src.tasks.mixins.invite.time') as fake:
                     fake.monotonic = lambda: 0.0
                     self.assertIsNone(task._wait_teammates_ready(['甲', '乙']))
                 self.assertEqual(seen, [None] * 6)
@@ -99,55 +99,59 @@ class GameplayFrameTest(VisionFrameTest):
                 self.assertEqual([call.args[0] for call in task._invite_one.call_args_list], ['甲', '乙'] * 5)
 
     def test_team_rounds_prepare_each_challenge_and_handle_controls_once(self):
+        """队长（好友到齐）/单人多轮：每场点一次房间或选层页的「挑战」，只切一次自动、点一次绿标。
+        队长场的房间帧合成「队友位 1 有人+金键」；真蛇单人本就从空房开战（331 金键）。"""
         for cls, role in ((AwakeTask, '队长'), (AwakeTask, '单人'), (SoulZonesTask, '队长'),
                           (TrueOrochiTask, '队长'), (TrueOrochiTask, '单人'), (SekijiTask, '队长')):
             with self.subTest(task=cls.__name__, role=role):
                 task = self.task(cls)
-                task.config.update(UserStatus=role, AttackNumber=2)
-                task.sleep = Mock()
-                room = '25c' if cls is AwakeTask and role == '单人' else '55'
-                self.set_frame(room)
+                task.config.update(UserStatus=role, AttackNumber=2,
+                                   **({'Friend 1': '甲'} if role == '队长' else {}))
                 task._time_up = task._stamina_recent = lambda: False
-                task._lock_team = task._leader_first_settle_extra = task._alone_first_settle = Mock()
+                task._lock_team = task._after_settle = Mock()
                 task.Back_Home = task.in_home_and_back = task._exit_with_back_confirm = Mock()
                 task.leader_page = task._alone_exit = Mock(return_value=True)
                 task.change_auto = Mock()
                 task.click_green = Mock()
+                page = '25c' if (cls is AwakeTask and role == '单人') else (
+                    '331' if cls is TrueOrochiTask else '55')
+                if role == '队长':
+                    self.set_ready_room(page)
+                else:
+                    self.set_frame(page)
+                start = self.executor.frame.copy()
                 taps = []
 
                 def enter(name=None, *, match=None, box, **kw):
-                    if name == 'Challenge_Featrue':
-                        self.assertTrue(task.find_one(name, threshold=0.7, box=box))
-                    elif match and match.pattern == '挑战':
+                    if match and match.pattern == '挑战':      # 觉醒选层页「挑战」
                         self.assertTrue(task.ocr(match=match, box=box))
-                    else:
-                        return False
-                    self.set_frame('234')
-                    return True
+                        taps.append((task.count, '挑战'))
+                        self.set_frame('234')
+                        return True
+                    return False
 
                 def replay(check, **kw):
-                    for tick in range(1, 6):
+                    for _ in range(1, 6):
                         self.executor.frame = self.executor.frame.copy()
-                        before = task.click_box.call_count
-                        state = check()
-                        if task.click_box.call_count != before:
-                            taps.append((task.count, tick))
-                        if state:
+                        if state := check():
                             return state
                     return None
 
                 def finish(_timeout):
                     self.assertEqual(task.battle_entry_state(), 'battle')
-                    self.set_frame(room)
+                    self.set_image(start.copy())
                     return 1
 
+                task.sleep = Mock()
                 task.wait_click_feature = task.wait_click_ocr = enter
                 task.wait_until = replay
-                task.click_box = Mock(side_effect=lambda *a, **kw: self.set_frame('76'))
+                task.click_box = Mock(side_effect=lambda box, **kw: taps.append((task.count, box.name))
+                                      or self.set_frame('76'))
                 task.Find_finish = Mock(side_effect=finish)
                 run = task.Alone_battle if role == '单人' else task.leader_battle
                 self.assertTrue(run())
-                self.assertEqual(taps, [(1, 2), (2, 2)])
+                button = '挑战' if page == '25c' else 'Challenge_Featrue'
+                self.assertEqual([tap for tap in taps if tap[1] == button], [(1, button), (2, button)])
                 task.change_auto.assert_called_once()
                 task.click_green.assert_called_once()
                 self.assertEqual(task.Find_finish.call_count, 2)
@@ -159,7 +163,7 @@ class GameplayFrameTest(VisionFrameTest):
                 task = self.task(SoulZonesTask)
                 task.config.update(UserStatus='队员', AttackNumber=2)
                 task._time_up = task._stamina_recent = lambda: False
-                task.Back_Home = task._lock_team = task._member_first_settle_extra = Mock()
+                task.Back_Home = task._lock_team = task._after_settle = Mock()
                 task.wait_click_feature = Mock(return_value=False)
 
                 def wait_current(check, **kw):
@@ -293,14 +297,18 @@ class GameplayFrameTest(VisionFrameTest):
     def test_youkai_match_distinguishes_room_battle_result_and_disband(self):
         task = self.task(ExperienceYoukaiTask)
         task.wait_until = lambda check, **kw: check()
-        task.click_box = Mock()   # 帧 55=接任房主实帧：挑战可点会触发代点开战，点击桩化
+        task._click_room_challenge = Mock(return_value=True)   # 点击与补点本身另有单测
         for number, expected in [('55', None), ('234', 'prep'), ('76', 'battle'),
                                  ('235', 'settled'), ('236', 'settled'), ('65', 'settled'),
                                  ('166', 'disbanded'), ('175', 'disbanded')]:
             with self.subTest(frame=number):
                 self.set_frame(number)
                 self.assertEqual(task._wait_youkai_entry(336, matched=True), expected)
-        task.click_box.assert_called_once()   # 帧 55 房主视角可点挑战：接任开战被触发
+        task._click_room_challenge.assert_not_called()   # 55 是空房：接任房主也不点挑战，等匹配进人
+
+        self.set_ready_room('55')            # 合成「队友位有人+金键」
+        self.assertIsNone(task._wait_youkai_entry(336, matched=True))
+        task._click_room_challenge.assert_called_once_with()  # 有队友才代点开战，只发起一次
 
     def test_create_experience_room_from_selected_lobby(self):
         task = self.task(ExperienceYoukaiTask)

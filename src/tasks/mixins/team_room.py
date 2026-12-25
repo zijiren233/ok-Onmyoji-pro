@@ -1,0 +1,154 @@
+"""协战房间内的通用判据与操作（TeamRoomMixin）：房间存活、队友位有没有人、右下「挑战」。
+
+组队副本基类与组队大厅导航共用（妖气基类经大厅导航获得）。纯机制 Mixin，不声明配置；
+依赖框架原语 ocr/wait_ocr/wait_until/find_one/click_box/box_of_screen/sleep/log_*、导航层的
+click_entry_confirm，以及 BuffBattleTask 单源的房间标题几何 ROOM_TITLE_*；进房登记
+（_mark_room_entered）与开战离房时作废进房时刻也在这里。
+
+「挑战」能不能点先看键色：金键能点，灰键点了只弹「需要有队友才能开始战斗」，而这条提示
+点过才出现，不能当判据。金/灰两态模板都命中（0.98/0.95），按「挑战」两字色块的 R−B 均值
+区分（金 ≈72，灰 ≈0）；键色每轮只读一小块像素，灰键或没键时不必再匹配模板。
+room_challenge_ready 再加一条队友位有人：御魂/觉醒/石距/年兽房空房的键是灰的，键色本身
+就说明了有没有人；妖气/真蛇房空着也是金键（横幅「自动开始」，单人模式由此开战），
+等人进队的身份仍要等到人，所以两条都要。
+"""
+import re
+import time
+
+
+class TeamRoomMixin:
+    # 队友位昵称牌区域（三人房：御魂/觉醒/石距/年兽/真蛇；五人房由妖气基类覆写）。
+    # 有人=位内读到字；空位只剩「+」图标（y≥0.35）不在框内，上缘压在顶部倒计时横幅
+    # （y≤0.07）之下，御魂/觉醒/石距空房位内零文字
+    TEAM_SLOT_BOXES: tuple[tuple[float, float, float, float], ...] = (
+        (0.39, 0.07, 0.62, 0.28),
+        (0.72, 0.10, 0.94, 0.29),
+    )
+    # 判「有人」的 OCR 置信度：昵称牌 ≥0.99；框架默认阈值 0.2 会放过背景噪声
+    OCCUPANCY_THRESHOLD = 0.5
+    ROOM_CHALLENGE_BOX = (0.89, 0.78, 1.0, 1.0)     # 房间右下「挑战」（模板命中中心 0.953,0.894）
+    # 「挑战」两字所在色块（模板落点四周）：均值 R−B 金键 ≈72、灰键 ≈0，低于分界按灰键
+    CHALLENGE_PATCH = (0.925, 0.850, 0.981, 0.938)
+    CHALLENGE_GOLD_MIN = 30
+    # 协战房间自建成约 5 分钟不开战就被游戏收走（横幅「04分5x秒后自动离开」；妖气/真蛇房
+    # 到点改为「自动开始」）。刚建房的等人窗口按剩余寿命封顶，并留出退房余量
+    ROOM_LIFETIME = 300
+    ROOM_EXIT_MARGIN = 15
+    # 进房登记（_mark_room_entered）：_room_since 进房时刻，等人窗口按房间剩余寿命封顶，
+    # 开战离房时作废；_room_fresh 新房间标记，这一间的首场结算后要收默认邀请这类
+    # 每间房只问一次的弹窗
+    _room_since = None
+    _room_fresh = False
+
+    def _mark_room_entered(self):
+        """进了一个新房间（建队进房、队员接受邀请、重新匹配进房都要登记）。"""
+        self._room_since = time.monotonic()
+        self._room_fresh = True
+
+    def _room_title_visible(self, time_out=6):
+        """协战房间落位判据：左上「协战队伍」标题（ROOM_TITLE_* 单源 BuffBattleTask）。"""
+        return bool(self.wait_ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
+                                  box=self.box_of_screen(*self.ROOM_TITLE_BOX),
+                                  raise_if_not_found=False, time_out=time_out))
+
+    def _room_title_on(self):
+        """这一帧上读不读得到左上「协战队伍」标题（单帧，不确认）：只问「到了没」的
+        正向探针用，读不到下一拍再问就是。"""
+        return bool(self.ocr(match=re.compile(self.ROOM_TITLE_PATTERN),
+                             box=self.box_of_screen(*self.ROOM_TITLE_BOX)))
+
+    def _still_in_room(self):
+        """房间存活判据。单帧读不到不下结论：换一帧再读，仍没有才算房间不在——
+        把在场的房间误判成散房会白白退房重建或提前收尾。"""
+        if self._room_title_on():
+            return True
+        self.sleep(0.3)
+        return self._room_title_on()
+
+    def _room_time_left(self):
+        """房间被游戏收走前大约还剩多少秒。开战后回到房间，游戏的离开倒计时重新计，
+        进房时刻随之作废（_click_room_challenge 离房时清掉）；没登记的时刻从现在起算。"""
+        if self._room_since is None:
+            self._room_since = time.monotonic()
+        return self.ROOM_LIFETIME - (time.monotonic() - self._room_since)
+
+    def _room_departed(self):
+        """房间不在了的去向，默认只有散房（'disbanded'）一种。妖气房空着到点会被游戏
+        自动开战，由妖气基类覆写成「先看是不是已经进了战斗」。"""
+        return 'disbanded'
+
+    def _slot_occupied(self, box):
+        """队友位（已换算的屏幕框）里读得到字=有人。"""
+        return bool(self.ocr(box=box, threshold=self.OCCUPANCY_THRESHOLD))
+
+    def room_has_teammate(self):
+        """房间里至少有一个队友：任一队友位读到字。"""
+        return any(self._slot_occupied(self.box_of_screen(*box)) for box in self.TEAM_SLOT_BOXES)
+
+    def challenge_button_gold(self):
+        """右下「挑战」是不是金键。读不到像素时按金键放行，交给模板匹配与队友位判据。"""
+        frame = getattr(self, 'frame', None)
+        if frame is None or getattr(frame, 'ndim', 0) != 3:
+            return True
+        fh, fw = frame.shape[:2]
+        x1, y1, x2, y2 = self.CHALLENGE_PATCH
+        patch = frame[int(y1 * fh):int(y2 * fh), int(x1 * fw):int(x2 * fw)]
+        if patch.size == 0:
+            return True
+        return patch[..., 2].mean() - patch[..., 0].mean() >= self.CHALLENGE_GOLD_MIN
+
+    def room_challenge_button(self):
+        """房主视角右下角可点的「挑战」，返回命中框；灰键（点了只弹提示）和队员视角
+        （没有该按钮）都返回 None。"""
+        if not self.challenge_button_gold():
+            return None
+        return self.find_one('Challenge_Featrue', threshold=0.7,
+                             box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX))
+
+    def room_challenge_ready(self):
+        """房主现在该开战了：挑战键可点且房里有队友；否则 None。"""
+        hit = self.room_challenge_button()
+        return hit if hit and self.room_has_teammate() else None
+
+    def _click_room_challenge(self) -> bool:
+        """点房主右下「挑战」开战：按钮消失（连续 2 轮）确认进战，落空补点一次。
+        只点金键；按钮不在或点了房间没切换都返回 False 供调用方归因。"""
+        clicked = False
+
+        def click_once():
+            nonlocal clicked
+            hit = self.wait_until(self.room_challenge_button, time_out=2, settle_time=0,
+                                  raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
+            if hit:
+                self.click_box(hit, after_sleep=0.5)
+                clicked = True
+
+        started = self.click_entry_confirm(
+            click_once,
+            lambda: clicked and not self.room_challenge_button(),
+            window=3, signal='disappear', pre_check=False)
+        if started:
+            self.log_info("已点击房间挑战")
+            self._room_since = None      # 开战离房：回来后房间的离开倒计时重新计
+        elif clicked:
+            self.log_warning("已点击房间「挑战」但房间未切换")
+        else:
+            self.log_warning("协战房间找不到可点的「挑战」按钮")
+        return started
+
+    def wait_room_start_clickable(self, timeout):
+        """等房里进了人、房主可以开战。空房不点：挑战键可点且队友位有人才算。
+        返回 'clickable'、'limit'（时限/体力到点）、'disbanded'（房间没了；房间收走后
+        另有去处的玩法经 _room_departed 改报）或 None（等到头仍是空房）。"""
+
+        def state():
+            if self._stamina_recent() or self._time_up():
+                return 'limit'
+            if not self._still_in_room():
+                return self._room_departed()
+            if self.room_challenge_ready():
+                return 'clickable'
+            return None
+
+        return self.wait_until(state, time_out=timeout, settle_time=0, raise_if_not_found=False,
+                               post_action=lambda: self.sleep(0.5))

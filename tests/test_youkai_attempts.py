@@ -87,27 +87,27 @@ class HubRoomExhaustedTest(unittest.TestCase):
         t = _make_task(GoldYoukaiTask, AttackNumber=1)
         rooms = []
 
-        def fake_room():
+        def fake_room(public=False):
             rooms.append(1)
             t._attempts_exhausted = True
             return False
 
         t._hub_room = fake_room
         t._stamina_recent = lambda: False
-        self.assertTrue(t._leader_battle_invite_loop())
+        self.assertTrue(t._host_battle_loop('friends'))
         self.assertEqual(rooms, [1])
         self.assertFalse(t._attempts_exhausted)
 
     def test_leader_loop_plain_failure_still_false(self):
         """无标记的建队失败照旧 False（收工语义只给角标分支）。"""
         t = _make_task(GoldYoukaiTask, AttackNumber=1)
-        t._hub_room = lambda: False
+        t._hub_room = lambda public=False: False
         t._stamina_recent = lambda: False
-        self.assertFalse(t._leader_battle_invite_loop())
+        self.assertFalse(t._host_battle_loop('friends'))
 
     def test_alone_loop_consumes_flag_as_pass(self):
         t = _make_task(ExperienceYoukaiTask, AttackNumber=1)
-        t._hub_room = lambda: setattr(t, '_attempts_exhausted', True) or False
+        t._hub_room = lambda public=False: setattr(t, '_attempts_exhausted', True) or False
         t._stamina_recent = lambda: False
         self.assertTrue(t.Alone_battle())
         self.assertFalse(t._attempts_exhausted)
@@ -129,7 +129,7 @@ class RunImplNoDetourTest(unittest.TestCase):
         """队长开局直达大厅链（预设→加成→循环），全程不进探索页。"""
         t = self._youkai(GoldYoukaiTask, '队长', **{'Buff Enable': ['金币增加50']})
         t._open_buff_logged = lambda: t.calls.append('buff')
-        t._leader_battle_invite_loop = lambda: t.calls.append('leader') or True
+        t._host_battle_loop = lambda fill: t.calls.append('leader') or True
         self.assertTrue(t._run_impl())
         self.assertEqual(t.calls, ['home', 'buff', 'leader'])
         self.assertEqual(t.explore_calls, [])   # 全程未碰探索（撤卡检绕路）
@@ -149,7 +149,8 @@ class RunImplNoDetourTest(unittest.TestCase):
         self.assertTrue(t._run_impl())
         self.assertEqual(t.calls, ['home', 'alone'])
 
-    def test_member_enters_exploration_with_or_without_buffs(self):
+    def test_member_waits_in_place_with_or_without_buffs(self):
+        """队员原地等邀请：开完加成直接进队员循环，不进探索（邀请条在庭院同样弹出）。"""
         for buffs in ([], ['金币增加50']):
             with self.subTest(buffs=buffs):
                 t = self._youkai(ExperienceYoukaiTask, '队员', **{'Buff Enable': buffs})
@@ -157,7 +158,8 @@ class RunImplNoDetourTest(unittest.TestCase):
                 t.click_explore_entrance = lambda **kw: t.calls.append('explore') or True
                 t.Member_battle = lambda: t.calls.append('member') or True
                 self.assertTrue(t._run_impl())
-                self.assertEqual(t.calls, ['home', *(['buff'] if buffs else []), 'explore', 'member'])
+                self.assertEqual(t.calls, ['home', *(['buff'] if buffs else []), 'member'])
+                self.assertEqual(t.explore_calls, [])
 
 
 @_requires_ok
@@ -307,7 +309,7 @@ class StaminaQuitBranchTest(unittest.TestCase):
             raise AssertionError('体力收工不得再建队')
 
         t._hub_room = _no_room
-        self.assertTrue(t._leader_battle_invite_loop())
+        self.assertTrue(t._host_battle_loop('friends'))
 
     def test_alone_loop_stamina_quit(self):
         t = _make_task(ExperienceYoukaiTask, AttackNumber=1)
@@ -592,15 +594,19 @@ class PrepPagePresetSwapGateTest(unittest.TestCase):
     def test_all_roles_count_direct_result_without_waiting_for_ready(self):
         from unittest.mock import Mock
 
-        for role, method in [('队长', '_leader_battle_invite_loop'), ('单人', 'Alone_battle'),
-                             ('队员', 'Member_battle'), ('自动匹配', '_matched_battle_loop')]:
+        for role, run in (('队长', lambda t: t._host_battle_loop('friends')),
+                          ('单人', lambda t: t._host_battle_loop('solo')),
+                          ('公开组队', lambda t: t._host_battle_loop('public')),
+                          ('队员', lambda t: t.Member_battle()),
+                          ('自动匹配', lambda t: t._matched_battle_loop())):
             with self.subTest(role=role):
                 t = _make_task(GoldYoukaiTask, UserStatus=role, AttackNumber=1)
                 t.features.append((0.3, 0.2, 'Youkai_Success'))
-                t._hub_match_room = t._hub_room = t.Invitation = t.wait_click_feature = Mock(return_value=True)
+                t._hub_match_room = t._hub_room = t.invitation = t.wait_click_feature = Mock(return_value=True)
+                t._click_room_challenge = Mock(return_value=True)
                 t.wait_battle_start = Mock(side_effect=AssertionError('已结算'))
                 t._wait_and_click_settle = Mock(return_value=True)
-                self.assertTrue(getattr(t, method)())
+                self.assertTrue(run(t))
                 t._wait_and_click_settle.assert_called_once()
                 self.assertEqual(t.count, 2)
                 self.assertEqual(t.change_auto_calls, 0)
