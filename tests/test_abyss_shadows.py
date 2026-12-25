@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
+from copy import copy
 from datetime import date
 from importlib.util import find_spec
 from pathlib import Path
@@ -149,10 +150,15 @@ def _fake_task():
 
 @contextmanager
 def _window_clock(task):
-    """将入口确认窗换成假时钟，
-    并让桩的 sleep 推进它——窗耗尽/补点路径不必空转真实秒数。"""
+    """将入口确认窗与弹窗稳定等待换成同一个假时钟，
+    并让桩的 sleep 推进它、同时给当前帧换新身份（时间流逝=画面刷新）——
+    窗耗尽/补点路径不必空转真实秒数，连续新帧确认也能按实况数到。
+    click_entry_confirm 读 navigation.time，_stable_popup_button 读本任务模块的 time，
+    两者必须同源，否则消失信号与稳定等待的时间线会对不上。"""
+    from src.tasks import AbyssShadowsTask as abyss_module
     from src.tasks.mixins import navigation
     real_time, real_sleep = navigation.time, task.sleep
+    real_abyss_time = abyss_module.time
 
     class Clock:
         t = 1000.0
@@ -163,12 +169,15 @@ def _window_clock(task):
 
     def sleep(seconds):
         Clock.t += seconds
+        # 浅拷贝换身份：不依赖帧类型（ndarray / FakeFrame 桩），同画面但已是「下一帧」
+        frame = task.frame
+        task.frame = None if frame is None else copy(frame)
 
-    navigation.time, task.sleep = Clock, sleep
+    navigation.time, abyss_module.time, task.sleep = Clock, Clock, sleep
     try:
         yield Clock
     finally:
-        navigation.time, task.sleep = real_time, real_sleep
+        navigation.time, abyss_module.time, task.sleep = real_time, real_abyss_time, real_sleep
 
 
 def _icon_center(region):
@@ -1252,7 +1261,7 @@ class FightFlowTest(unittest.TestCase):
                             task.texts = [TAG, CHALLENGE_BTN, (0.5, 0.39, '无法获得奖励'), CONFIRM]
                         else:
                             task.texts = [TAG, CHALLENGE_BTN, ended]
-                    elif kind == 'ocr' and key == '确定':
+                    elif kind == 'box' and key == '确定':   # 弹窗确认改走同帧派发 click_box
                         task.texts = [TAG, CHALLENGE_BTN, ended]
 
                 task.on_click = click
@@ -1297,16 +1306,17 @@ class FightFlowTest(unittest.TestCase):
         self.assertEqual(task._fight_from_page(task.CARDS[0], '神龙暗域#1'), ('failed', None))
 
     def test_walk_waits_up_to_twelve_seconds_after_go_or_confirmation(self):
+        """跨区/零奖励弹窗确认后，走图等「挑战」的窗口是 12s；弹窗出现前的时间不占窗口。
+        事件表按时间驱动画面（弹窗、挑战钮）；弹窗上的「确定/取消」由 _confirm_popup 点击，
+        点中即生效（弹窗消失），走图计时从确认那一刻起算。"""
         cross = (0.5, 0.397, '是否前往白藏主暗域挑战该怪物？')
         reward = (0.5, 0.391, '无法获得奖励，是否继续挑战？')
-        for events, elapsed, reached, confirmations in (
-                ([(0, [CHALLENGE_BTN])], 0, True, 0),
-                ([(7.5, [CHALLENGE_BTN])], 7.5, True, 0),
-                ([(8.5, [CHALLENGE_BTN])], 8.5, True, 0),   # 实测跨区 8s 超时误判的现场：12s 内到达
-                ([(11.5, [CHALLENGE_BTN])], 11.5, True, 0),
-                ([(12.5, [CHALLENGE_BTN])], 12, False, 0),
-                ([(7, [cross, CONFIRM, CHALLENGE_BTN]), (9, []), (14, [CHALLENGE_BTN])], 14, True, 1),
-                ([(6, [reward, CONFIRM, CHALLENGE_BTN])], 18, False, 1)):
+        for events, elapsed, reached in (
+                ([(0, [CHALLENGE_BTN])], 0, True),
+                ([(7.5, [CHALLENGE_BTN])], 7.5, True),
+                ([(8.5, [CHALLENGE_BTN])], 8.5, True),   # 实测跨区 8s 超时误判的现场：12s 内到达
+                ([(11.5, [CHALLENGE_BTN])], 11.5, True),
+                ([(12.5, [CHALLENGE_BTN])], 12, False)):
             with self.subTest(events=events):
                 task = self._battle_task()
                 now = 0
@@ -1329,7 +1339,47 @@ class FightFlowTest(unittest.TestCase):
                 _, button = task._await_challenge(task.CARDS[0], '白藏主暗域#1')
                 self.assertEqual(bool(button), reached)
                 self.assertEqual(now, elapsed)
-                self.assertEqual(task.clicks.count(('ocr', '确定')), confirmations)
+                self.assertNotIn(('box', '确定'), task.clicks)
+
+        # 弹窗在场时：点中即生效，只点一次、没有补点，也没碰到另一个按钮
+        for prompt, answer, other in ((cross, '确定', '取消'), (reward, '取消', '确定')):
+            with self.subTest(prompt=prompt[2][:6]):
+                task = self._battle_task()
+                task.texts = [TAG, prompt, CONFIRM, (0.41, 0.61, '取消')]
+
+                def on_click(kind, key):
+                    if kind == 'box' and key == answer:
+                        task.remove_text(prompt[2])
+
+                task.on_click = on_click
+                with _window_clock(task):
+                    task._await_challenge(task.CARDS[0], '白藏主暗域#1', require_reward=prompt is reward)
+                self.assertEqual(task.clicks.count(('box', answer)), 1)
+                self.assertNotIn(('box', other), task.clicks)
+
+    def test_popup_confirm_reclicks_until_the_prompt_disappears(self):
+        """弹窗确认以正文消失为准：首点被吞（弹窗仍在）时自动补点，补点时重新定位按钮；
+        正文连续两帧消失才算生效。这正是实机「前往后 0.4s 点确定落空」现场的回归。"""
+        cross = (0.5, 0.397, '是否前往白藏主暗域挑战该怪物？')
+        for swallowed, expected_clicks in ((0, 1), (1, 2), (2, 3)):
+            with self.subTest(swallowed=swallowed):
+                task = self._battle_task()
+                task.texts = [TAG, cross, CONFIRM]
+                taps = []
+
+                def on_click(kind, key):
+                    if kind == 'box' and key == '确定':
+                        taps.append(key)
+                        if len(taps) > swallowed:          # 被吞的点击不关弹窗
+                            task.remove_text(cross[2])
+                            task.remove_text('确定')
+                            task.texts.append(CHALLENGE_BTN)
+
+                task.on_click = on_click
+                with _window_clock(task):
+                    _, button = task._await_challenge(task.CARDS[0], '白藏主暗域#1')
+                self.assertEqual(len(taps), expected_clicks)
+                self.assertTrue(button)
 
     def test_time_mode_waits_settlement(self):
         """限时打满：不提前退（零退出点击），等到结算自然出现再点继续。"""
@@ -1434,7 +1484,7 @@ class FightFlowTest(unittest.TestCase):
             if kind == 'box' and key == '前往':
                 order.append('go')
                 task.texts.extend([(0.5, 0.397, '是否前往白藏主暗域挑战该怪物？'), CONFIRM])
-            elif kind == 'ocr' and key == '确定':
+            elif kind == 'box' and key == '确定':   # 弹窗确认改走同帧派发 click_box
                 order.append('ok')
                 task.remove_text('是否前往白藏主暗域挑战该怪物？')
                 task.remove_text('确定')
@@ -1615,7 +1665,7 @@ class FightFlowTest(unittest.TestCase):
                                    CONFIRM])
             elif kind == 'rel' and key == task.NO_REMEMBER_POINT:
                 seen.append('check')
-            elif kind == 'ocr' and key == '确定':
+            elif kind == 'box' and key == '确定':   # 弹窗确认改走同帧派发 click_box
                 seen.append('ok')
                 task.remove_text('无法获得奖励，是否继续挑战?')
                 task.remove_text('确定')
@@ -2694,10 +2744,19 @@ def _ocr_replay_task():
     from tools.ocr_audit import _create_engine
 
     engine = _create_engine(None)
-    return _vision_task(
+    task = _vision_task(
         config={'ocr': {'default': {'lib': 'onnxocr'}}}, ocr_po_translation=None, text_fix={},
         debug=False, blocked_by_pause=lambda: False, ocr_lib=lambda lib: engine,
     )
+
+    def sleep(_seconds):
+        # 回放帧画面不变但每次等待换新身份：任务的「连续 N 张新帧确认」按实况数帧，
+        # 不必靠超时降级放行（取到 None 说明用例还没设帧，保持 None）
+        frame = task.executor.frame
+        task.executor.frame = None if frame is None else frame.copy()
+
+    task.sleep = sleep
+    return task
 
 
 @_requires_ok
@@ -2978,16 +3037,18 @@ class AbyssOcrFrameTest(unittest.TestCase):
                 self.assertEqual([b.name for b in task.ocr(box=task.box_of_screen(*task.TYPE_TAG_BOX))], ['精英'])
                 clicked = []
 
-                def click(match, box, **_):
-                    hits = task.ocr(match=match, box=box)
-                    clicked.extend(b.name for b in hits)
-                    return hits
+                def click(hit, **_):
+                    # 新口径走同帧派发 click_box：点「取消」后弹窗消失（切到无弹窗的怪物页）
+                    clicked.append(hit.name)
+                    _set_vision_frame(task, '289', size)
 
                 with (patch.object(task, '_enabled', True), patch.object(task, 'log_warning'),
                       patch.object(task, 'wait_until', side_effect=lambda cond, **_: cond()),
-                      patch.object(task, 'wait_click_ocr', side_effect=click)):
+                      patch.object(task, 'click_box', side_effect=click) as click_ok):
                     self.assertEqual(task._await_challenge(task.CARDS[0], '神龙暗域#1'), ('failed', None))
+                    # 只点了「取消」一次；消失信号两帧确认生效，没有补点，更没碰「确定」
                     self.assertEqual(clicked, ['取消'])
+                    self.assertTrue(all(c.args[0].name == '取消' for c in click_ok.call_args_list))
 
     def test_cross_region_walk_and_reward_confirmation(self):
         from unittest.mock import patch
@@ -3032,15 +3093,12 @@ class AbyssOcrFrameTest(unittest.TestCase):
                 clicks = []
 
                 def click_button(hit, **kwargs):
+                    # 所有点击走同帧派发 click_box：进怪物页后出零奖励弹窗（286），
+                    # 弹窗上点「取消」后回到无弹窗的怪物页
+                    if isinstance(hit, list):
+                        hit, = hit
                     clicks.append(hit.name)
-                    _set_vision_frame(task, '286')
-
-                def cancel(match, box, **kwargs):
-                    hits = task.ocr(match=match, box=box)
-                    if hits:
-                        clicks.append(hits[0].name)
-                        _set_vision_frame(task, frame_id)
-                    return hits
+                    _set_vision_frame(task, frame_id if hit.name == '取消' else '286')
 
                 with (patch.object(task, '_enabled', True), patch.object(task, '_finish', False),
                       patch.object(task, '_deadline', None), patch.object(task, '_ledger', AbyssLedger()),
@@ -3053,8 +3111,7 @@ class AbyssOcrFrameTest(unittest.TestCase):
                       patch.object(task, '_close_monster_page', return_value=True),
                       patch.object(task, 'wait_ocr', side_effect=lambda match, box, **_: task.ocr(match=match, box=box)),
                       patch.object(task, 'wait_until', side_effect=lambda cond, **_: cond()),
-                      patch.object(task, 'click_relative') as point, patch.object(task, 'click_box', side_effect=click_button),
-                      patch.object(task, 'wait_click_ocr', side_effect=cancel)):
+                      patch.object(task, 'click_relative') as point, patch.object(task, 'click_box', side_effect=click_button)):
                     self.assertEqual(task.fight_card(task.CARDS[0], '神龙暗域#1', require_reward=True),
                                      ('no_reward', None))
                     self.assertEqual(clicks, [action, '取消'])

@@ -15,9 +15,11 @@ _TITLE_RE = re.compile('暗域')
 _SELECT_TITLE_RE = re.compile('^狭间暗域$')
 _SELECT_RE = re.compile('狭间暗域')
 _BOOK_PROGRESS_RE = re.compile(r'^(?:100|[0-9]{1,2})\s*[%％]$')
-_OPEN_PROMPT_RE = re.compile(r'是否消耗[0-9]+寮勋章开启狭间暗域[·・•.。]?([易普难极])')
+_OPEN_PROMPT = r'是否消耗[0-9]+寮勋章开启狭间暗域[·・•.。]?'   # 带捕获组=任意难度；拼难度字面量=仅该难度
+_OPEN_PROMPT_RE = re.compile(_OPEN_PROMPT + '([易普难极])')
 _REPORT_BTN_RE = re.compile('^战报$')
 _OK_RE = re.compile('^确定$')
+_CANCEL_RE = re.compile('^取消$')
 _ASSEMBLY_RE = re.compile('集结中')
 _FINISH_RE = re.compile('挑战结束')
 _ATTACK_TIMER_RE = re.compile(r'(?:^|\s)进攻中\s*([0-9]{2})\s*[:：]\s*([0-5][0-9])(?:\s|$)')
@@ -292,6 +294,9 @@ class AbyssShadowsTask(BaseBattleTask):
     # 活动结束时正在进行的挑战也会结算，只需预留进场和首轮出手时间。
     CHALLENGE_SECS = 30 * 60
     WALK_TIMEOUT = 12   # 跨区走图+转场后详情页重开：实测 8s 会误判超时（白藏主跨区首领），加到 12s
+    POPUP_POLL = 0.1    # 等弹窗按钮连续两帧稳定时的新帧轮询间隔
+    POPUP_FRAMES = 2    # 弹窗正文+按钮连续几张新帧读到才点（展开动画中单帧可读但按钮未注册点击）
+    POPUP_SETTLE = 3.0  # 等按钮稳定的上限（正文先消失即提前结束）
     FIGHT_RESERVE = 45                              # 开新场所需剩余秒数（进场导航 10-30s + 首轮出手）
     ENDING_SLACK = 60                               # 收尾窗口=截止前 FIGHT_RESERVE+本值，其内进场失败按收工
 
@@ -632,17 +637,15 @@ class AbyssShadowsTask(BaseBattleTask):
             self.log_warning("未找到狭间暗域开启按钮", screenshot=True)
             return False
 
-        def confirm_button():
-            text = ''.join(''.join(hit.name.split()) for hit in self.ocr(box=self.box_of_screen(*self.POPUP_TEXT_BOX)))
-            prompt = _OPEN_PROMPT_RE.search(text)
-            if prompt and prompt.group(1) == diff:
-                return self.ocr(match=_OK_RE, box=self.box_of_screen(*self.POPUP_OK_BOX))
-
-        buttons = self.wait_until(confirm_button, time_out=4, settle_time=0, raise_if_not_found=False)
-        if not buttons:
+        # 弹窗写的难度须与要开的一致（寮勋章消费确认）：仅匹配本难度的正文才会被点
+        prompt = re.compile(_OPEN_PROMPT + diff)
+        if not self.wait_until(lambda: prompt.search(self._popup_text()),
+                               time_out=4, settle_time=0, raise_if_not_found=False):
             self.log_warning(f"无法确认本次消费将开启「{diff}」难度的狭间暗域", screenshot=True)
             return False
-        self.click_box(buttons[0], after_sleep=0.5)
+        # 正文与「确定」在连续两帧同帧在场才点，以正文连续两帧消失确认生效
+        if not self._confirm_popup(prompt, what="开启确认"):
+            return False
         if self.wait_until(lambda: self.select_page_state() == 'open', time_out=10, settle_time=0,
                            raise_if_not_found=False):
             self.log_info(f"狭间暗域已开启（{diff}）")
@@ -999,8 +1002,7 @@ class AbyssShadowsTask(BaseBattleTask):
         button = go[0]
         entry = 'ready'
         if button.name == '前往':
-            self.click_box(button, after_sleep=0)
-            entry, button = self._await_challenge(card, region_key, require_reward)
+            entry, button = self._await_challenge(card, region_key, require_reward, go_button=button)
         if entry == 'ready':
             target = self._fight_target(card['type'], region_key, early_exit=early_exit, tap=tap)
             self._ledger.rec(region_key, card['type'])
@@ -1133,60 +1135,131 @@ class AbyssShadowsTask(BaseBattleTask):
         self._ledger_save()
         if require_reward:
             self.log_info("本轮只打有奖励的怪物，取消挑战")
-            if (self.wait_click_ocr(match=re.compile('^取消$'), box=self.box_of_screen(*self.POPUP_CANCEL_BOX),
-                                    time_out=4, settle_time=0, after_sleep=0.2)
-                    and self.wait_until(lambda: not self.ocr(match=_NO_REWARD_RE,
-                                                              box=self.box_of_screen(*self.POPUP_TEXT_BOX)),
-                                        time_out=3, settle_time=0)):
+            if self._confirm_popup(_NO_REWARD_RE, _CANCEL_RE, what="零奖励提示"):
                 return 'no_reward'
             self.log_warning("零奖励提示未能取消", screenshot=True)
             return 'failed'
         self.log_info("奖励次数已用尽，勾选不再提醒后继续挑战")
         self.click_relative(*self.NO_REMEMBER_POINT, after_sleep=0.6)
-        if self.wait_click_ocr(match=_OK_RE, box=self.box_of_screen(*self.POPUP_OK_BOX),
-                               time_out=4, settle_time=0, after_sleep=0):
+        if self._confirm_popup(_NO_REWARD_RE, what="零奖励提示"):
             return 'confirmed'
         return 'failed'
 
-    def _await_challenge(self, card, region_key, require_reward=False):
-        """从前往或弹窗确认开始等走图，挑战按钮出现即返回。"""
+    # ---- 弹窗按钮 ----
+    def _popup_text(self):
+        return ''.join(''.join(hit.name.split()) for hit in
+                       self.ocr(box=self.box_of_screen(*self.POPUP_TEXT_BOX)))
+
+    def _stable_popup_button(self, prompt, button_re, box, frames=None):
+        """弹窗正文与按钮在连续 frames 张新帧中同时读到才返回按钮（同帧识别口径）。
+        弹窗展开动画中途正文已可 OCR 但按钮尚未注册点击，单帧即点会落空；两张新帧
+        既等到稳定又不依赖固定延时。正文不在（弹窗已关）立即返回 None；等满
+        POPUP_SETTLE 仍只数到不足 frames 张新帧（取帧卡住）时按已读到的最后一帧放行。
+        返回（识别时的帧，按钮）；弹窗已关或没读到按钮返回 None。"""
+        frames = frames or self.POPUP_FRAMES
+        seen, hit = 0, None
+        deadline = time.time() + self.POPUP_SETTLE
+        while time.time() < deadline:
+            frame = self.frame
+            if frame is not None and frame is not getattr(self, '_popup_last_frame', None):
+                self._popup_last_frame = frame
+                if not prompt.search(self._popup_text()):
+                    return None     # 正文已不在：弹窗自己关了（或被通用弹窗门禁点掉）
+                buttons = self.ocr(match=button_re, box=box, frame=frame)
+                if buttons and self.frame is frame:
+                    seen, hit = seen + 1, buttons[0]
+                    if seen >= frames:
+                        return frame, hit
+                else:
+                    seen = 0
+            self.sleep(self.POPUP_POLL)
+        # 取帧卡住的降级：真实运行帧每十几毫秒刷新，走不到这里；到了说明取流异常，
+        # 点了也还有消失信号的补点兜底，总好过卡在弹窗上空等
+        return (getattr(self, '_popup_last_frame', None), hit) if hit else None
+
+    def _confirm_popup(self, prompt, button_re=_OK_RE, *, what="弹窗"):
+        """点掉正文匹配 prompt 的弹窗按钮：按钮连续两帧稳定才点，以正文连续两帧消失
+        确认生效（click_entry_confirm 消失信号），未生效自动补点，补点时重新定位按钮。
+        返回弹窗是否已关闭。"""
+        box = self.box_of_screen(*(self.POPUP_CANCEL_BOX if button_re is _CANCEL_RE else self.POPUP_OK_BOX))
+
+        def click_button():
+            found = self._stable_popup_button(prompt, button_re, box)
+            if found:
+                frame, hit = found
+                self._click_on_frame(frame, self.click_box, hit, after_sleep=0.3)
+
+        closed = self.click_entry_confirm(
+            click_button, lambda: prompt.search(self._popup_text()) is None,
+            window=2, attempts=3, poll_range=(0.3, 0.4), signal='disappear', pre_check=False)
+        if not closed:
+            self.log_warning(f"{what}确认弹窗未能关闭", screenshot=True)
+        return closed
+
+    def _await_challenge(self, card, region_key, require_reward=False, go_button=None):
+        """从点「前往」或弹窗确认开始等走图，挑战按钮出现即返回。
+        go_button 给出时由本方法点「前往」：同区点完直接出「挑战」，跨区先出确认弹窗。
+        两条链路都走统一补点（click_entry_confirm）——「前往」以「弹窗或挑战按钮出现」
+        为生效信号，弹窗「确定」以正文连续两帧消失为生效信号。"""
         confirmed = set()
         destination = region_key.rsplit('#', 1)[0]
         expected_type = self.TYPE_ZH[card['type']]
-        prompt_box = self.box_of_screen(*self.POPUP_TEXT_BOX)
         button_box = self.box_of_screen(*self.GO_BOX)
         ok_box = self.box_of_screen(*self.POPUP_OK_BOX)
 
-        def next_action():
-            # 弹窗后仍可看见底层按钮。弹窗消失之前只处理弹窗，每种只确认一次。
-            text = ''.join(''.join(line.name.split()) for line in self.ocr(box=prompt_box))
+        def challenge_ready(frame=None):
+            """同帧识别：挑战钮在场、无确认钮遮挡、类型签是本卡的类型。"""
+            frame = frame or self.frame
+            if frame is None:
+                return None
+            hits = self.ocr(match=_CHALLENGE_BTN_RE, box=button_box, frame=frame)
+            if not hits or self.ocr(match=_OK_RE, box=ok_box, frame=frame):
+                return None
+            tags = self.ocr(match=_TYPE_TAG_RE, box=self.box_of_screen(*self.TYPE_TAG_BOX), frame=frame)
+            return hits[0] if any(expected_type in tag.name for tag in tags) and self.frame is frame else None
+
+        def pending_prompt():
+            """弹窗后仍可看见底层按钮：正文命中时只处理弹窗。"""
+            text = self._popup_text()
             for prompt in (_GOTO_RE, _NO_REWARD_RE):
                 hit = prompt.search(text)
                 if hit:
                     return None if prompt in confirmed else (prompt, hit)
-            hits = self.ocr(match=_CHALLENGE_BTN_RE, box=button_box)
-            if hits and not self.ocr(match=_OK_RE, box=ok_box):
-                tags = self.ocr(match=_TYPE_TAG_RE, box=self.box_of_screen(*self.TYPE_TAG_BOX))
-                if any(expected_type in tag.name for tag in tags):
-                    return None, hits[0]
-            return None
+            return False
+
+        def next_action():
+            """弹窗优先：正文命中就只处理弹窗；否则看挑战按钮是否就位。"""
+            action = pending_prompt()
+            if action is not False:
+                return action
+            return challenge_ready()
+
+        if go_button is not None:
+            def click_go():
+                # 补点时重新定位入口：首次点击落空时按钮仍在
+                hits = self.ocr(match=_GO_RE, box=button_box)
+                self.click_box(hits[0] if hits else go_button, after_sleep=0.2)
+
+            def go_answered():
+                return pending_prompt() is not False or challenge_ready() is not None
+
+            self.click_entry_confirm(click_go, go_answered, window=3.0, attempts=2,
+                                     signal='appear', pre_check=False)
 
         while self.enabled:
             action = self.wait_until(next_action, time_out=self.WALK_TIMEOUT, settle_time=0)
             if not action:
                 break
+            if not isinstance(action, tuple):
+                return 'ready', action
             prompt, hit = action
-            if prompt is None:
-                return 'ready', hit
             if prompt is _GOTO_RE:
                 if hit.group(1) != destination:
                     self.log_warning(f"跨区提示的目的地与战报目标{destination}不符，取消前往", screenshot=True)
-                    self.wait_click_ocr(match=re.compile('^取消$'), box=self.box_of_screen(*self.POPUP_CANCEL_BOX),
-                                        time_out=3, settle_time=0, after_sleep=0.2)
+                    self._confirm_popup(_GOTO_RE, _CANCEL_RE, what="跨区前往")
                     return 'failed', None
                 self.log_info("确认跨区前往目标怪物")
-                if not self.wait_click_ocr(match=_OK_RE, box=ok_box, time_out=4, settle_time=0, after_sleep=0):
-                    self.log_warning("前往途中的确认弹窗未能关闭", screenshot=True)
+                if not self._confirm_popup(_GOTO_RE, what="跨区前往"):
                     return 'failed', None
             else:
                 result = self._answer_no_reward(card['type'], require_reward)
