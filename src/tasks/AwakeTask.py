@@ -8,7 +8,7 @@ from src.tasks.mixins.team_hub import TeamHubNavigator
 class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
     """觉醒之塔：组队/单人/队员骨架复用 BaseTeamDungeonTask，本类保留副本导航差异。
 
-    基类默认参数（锁区域、邀请框、队友等待 30s、结束走 in_home_and_back 等）即觉醒流程，
+    基类默认参数（锁区域、邀请框、等好友时长、结束走 in_home_and_back 等）即觉醒流程，
     无需再覆写。
     队长组队一律走组队大厅（组队入口配置删除，能走大厅的全部走大厅）：
     庭院底栏「组队」进大厅左列选属性塔项+层建队（觉醒在左列按属性分项
@@ -39,13 +39,14 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
 确认阵容锁定后可连续挑战。点过准备后，下次开战前重新检查阵容锁。
 ## 要点
 - 加成在任务开头于**庭院**开启（加成面板主页化），进探索后不再重复开。
-- 队长模式等全员到位 30 秒，等不齐记缺席照常开战（空位开局游戏侧容忍）。
+- 队长模式等好友全部进队才开战：等好友时长内未到的好友会定期重发邀请，到时仍有人未进队就退出房间结束任务，不带空位开战。
 - 队长组队一律走组队大厅：庭院底栏点「组队」进大厅左列选属性塔（火=觉醒业火轮/
   风=觉醒风转符/水=觉醒水灵鲤/雷=觉醒天雷鼓）+所选层建队（不公开默认已勾，复核
   一遍）。觉醒大厅项无「智能匹配」（底部只有 刷新/创建队伍），不提供匹配身份。
   任一步失败即结束不回落。注意：选「壹层」时目标在二级层列的可见范围之外会直接
   失败（二级列滚动暂不支持，拾层实测可见）。
-- 开战前扫「协战|队伍」确认在准备页；首场后处理默认队伍确认弹窗。
+- 队员原地等待队长邀请，不进入探索页面。首场结束后游戏询问是否默认邀请或默认接受这位队友，
+  按「默认邀请」设置勾选或不勾。
 - 觉醒选层页有「队伍预设」选队出战（同时替换御魂和队伍）：单人模式选层后自动按
   队伍名换队，失败即结束任务；队长/队员模式暂未接入自动换队（预设开启时任务开始
   会先在式神录套御魂，失败即结束；面板换队未接入时按当前锁定阵容继续）。
@@ -57,12 +58,12 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                 ("title", "队长流程"),
                 ("step", "庭院开加成 → 底栏「组队」进大厅 → 左列选属性塔+所选层 → 创建队伍"
                  "（不公开默认已勾，复核一遍）→ 邀请好友"),
+                ("step", "等好友全部进队，未到的定期重发邀请", "到时仍有人未进队 → 退出房间，结束任务"),
                 ("loop", "战斗循环（挑战次数 / 挑战时限）", [
-                    ("step", "等全部队友到位（AND，各等 30s）", "等不齐 → 记缺席 → 照常开战"),
                     ("step", "在协战房间锁定阵容 → 点击挑战"),
                     ("step", "首场检测自动，后续 click_green"),
                     ("step", "Find_finish 等结算", "失败/超时 → return False"),
-                    ("step", "首场后：默认队伍确认弹窗（「默认」→「确定」）"),
+                    ("step", "首场后：默认邀请弹窗（按设置勾选「默认」或不勾 → 「确定」）"),
                 ]),
                 ("step", "Back → 确认 → Home_Button → in_home_and_back"),
             ]),
@@ -80,10 +81,10 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
             ]),
             ("队员", [
                 ("title", "队员流程"),
-                ("step", "庭院开加成 → 进探索 → 等队长邀请（Invitation_Confirm，300s）"),
+                ("step", "庭院开加成 → 原地等队长邀请（Invitation_Confirm，300s）"),
                 ("dec", "收到邀请?", [
                     ("是", [
-                        ("step", "Member_battle：跟随进战", "首场检测自动；Member_Confirm/Leader_Invitation 弹窗处理"),
+                        ("step", "Member_battle：跟随进战", "首场检测自动；首场后按「默认邀请」设置点「默认接受」"),
                     ]),
                     ("否", [
                         ("step", "等待邀请超时 → return False"),
@@ -121,7 +122,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
         # 觉醒大厅无匹配按钮（实测底行只有 刷新/创建队伍），基类共享描述里的
         # 「自动匹配」注记在本任务界面上不适用，覆写为本任务口径
         self.config_description.update({
-            "UserStatus": "身份：队长=大厅建队邀请好友；队员=进探索等待队长邀请；单人=独自挑战"
+            "UserStatus": "身份：队长=大厅建队邀请好友；队员=原地等待队长邀请；单人=独自挑战"
                           "（觉醒大厅无匹配入口，无「自动匹配」选项）",
         })
         # 显示顺序：属性/层数 → 场数/时限 → 战斗/加成参数 → 身份邀请（拟人缩进在「单人」下）→ 换队预设
@@ -129,7 +130,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                        "Awake", "Awake Zones",
                        "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
                        "Evidence Shots", "Buff Enable",
-                       "UserStatus", "Friend 1", "Friend 2", "FindMode",
+                       "UserStatus", "Friend 1", "Friend 2", "FindMode", "Team Wait", "Default Invite",
                        "Humanize Enable", "Humanize Min", "Humanize Max",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
 

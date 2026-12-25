@@ -2,38 +2,50 @@ import re
 
 from src.task_settings import order_settings, show_when
 from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
+from src.tasks.mixins.matched_room import MatchedRoomBattleMixin
 from src.tasks.mixins.soul_page_solo import SoulPageSoloMixin
 from src.tasks.mixins.team_hub import TeamHubNavigator
 
 
-class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
-    """八岐大蛇的选层与组队；进御魂页、单人挑战与宝藏结算走 SoulPageSoloMixin。"""
+class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin, BaseTeamDungeonTask):
+    """八岐大蛇的选层与组队；进御魂页、单人挑战与宝藏结算走 SoulPageSoloMixin，
+    自动匹配的进房、开战与重配走 MatchedRoomBattleMixin（石距/年兽同款）。"""
     SUMMARY_TITLE = "御魂小结"
-    MATCH_ROOM_ENTER_TIMEOUT = 30
-    MATCH_ROOM_AUTO_START_TIMEOUT = 336  # 房间约五分钟自动开战，另留加载时间
     MATCH_WAIT_SECONDS = 120
     TEAM_ROLES = ("队长", "自动匹配", "队员", "单人")
+    # 自动匹配进房后同为队员身份，首场后同样看得到「默认接受」
+    DEFAULT_INVITE_ROLES = ("队长", "自动匹配", "队员")
     ZONE_TEAMS = {"悲鸣": "Moans Team", "神罚": "Judgement Team", "虚无": "Nothingness Team"}
 
     README = """## 八岐大蛇
 可选拾层（第 10 层）、悲鸣（第 11 层）、神罚（第 12 层）和虚无（第 13 层）。
 ## 组队
-- 队长在大厅建队，邀请已填写的好友。每位好友最多等 60 秒，缺席时照常开战。
-- 自动匹配使用大厅的「智能匹配」。房主长时间未开战或房间解散时，重新匹配同一层。
-- 队员在探索等待好友邀请。单人直接从探索进入御魂选层页。
+- 队长在大厅建队，邀请已填写的好友。等好友时长内好友全部进队才开战，期间会重发邀请；到时仍有人未进队就退房结束任务，不带空位开战。
+- 自动匹配在大厅智能匹配。本方可能是队员也可能是房主：房主不开战或房间解散时重新匹配同一层，自己是房主时等有人入队就直接开战。
+- 队员原地等待并接受好友邀请，不进入探索页面。单人直接从探索进入御魂选层页。
+## 默认邀请
+- 首场结束后游戏会询问是否默认邀请或默认接受这位队友。选「勾选默认」则后续自动邀请或接受，选「每次询问」则不勾选。
 ## 预设
 - 单人模式在选层页同时更换队伍和御魂。悲鸣、神罚、虚无可填写专用队伍名，留空时使用通用队伍名。
 - 组队模式在式神录应用通用队伍名对应的御魂，使用当前出战阵容。关闭预设或队伍名留空时沿用当前配置。"""
     FLOW_CHART = [
         ("start", "从庭院开启已选加成"),
         ("dec", "以哪种身份挑战？", [
-            ("队长", [("step", "在组队大厅选层、建队，邀请好友")]),
-            ("自动匹配", [("step", "在组队大厅选层，智能匹配并等房主开战")]),
-            ("队员", [("step", "进入探索并接受队长邀请")]),
+            ("队长", [
+                ("step", "在组队大厅选层、建队，邀请好友"),
+                ("step", "等好友全部进队，未到的定期重发邀请", "到时仍有人未进队 → 退出房间，结束任务"),
+            ]),
+            ("自动匹配", [
+                ("step", "在组队大厅选层，智能匹配进房"),
+                ("step", "房主开战则跟随；自己是房主时等有人入队后开战"),
+                ("step", "房主不开战或房间解散时重新匹配同一层"),
+            ]),
+            ("队员", [("step", "原地等待并接受好友邀请")]),
             ("单人", [("step", "进入御魂选层页，按设置选队并挑战")]),
         ]),
         ("loop", "按挑战次数和时限连战", [
             ("step", "开启自动战斗，完成结算，关闭出现的宝藏弹窗"),
+            ("note", "首场结束后游戏询问是否默认邀请或默认接受这位队友：按「默认邀请」设置勾选或不勾，然后关闭弹窗"),
         ]),
         ("end", "返回庭院，关闭加成"),
     ]
@@ -57,7 +69,6 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
         super().__init__(*args, **kwargs)
         self.name = "战斗-八岐大蛇"
         self._hub_room_ready = False
-        self._hub_matched = False
         self.description = ("御魂八岐大蛇（俗称魂土）挂机：可选挑战层 拾层(第10层)/悲鸣(第11层)/"
                             "神罚(第12层)/虚无(第13层)，支持队长组队、自动匹配路人、队员跟随、单人四种模式")
         self.default_config.update({
@@ -70,7 +81,7 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
             "Soul Zones": "选择挑战的八岐大蛇层数：拾层=第10层、悲鸣=第11层、神罚=第12层、"
                           "虚无=第13层；悲鸣/神罚/虚无可配专用队伍名，拾层用通用队伍名",
             "UserStatus": "队伍角色：队长=大厅选御魂+层建队邀请好友；自动匹配=大厅匹配路人队"
-                          "（以队员身份等房主开打，好友配置被忽略）；队员=等待好友邀请进队；"
+                          "（进房后可能是队员也可能是房主，好友配置被忽略）；队员=原地等待好友邀请进队；"
                           "单人=选层页独自挑战",
             "Team Name": "通用队伍预设名称：所选层（悲鸣/神罚/虚无）未配置专用队伍名时使用；"
                          "各层全部留空则跳过换队，按当前阵容战斗",
@@ -109,7 +120,7 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
                        "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
                        "Evidence Shots", "Buff Enable",
                        "Soul Zones", "Moans Team", "Judgement Team", "Nothingness Team",
-                       "UserStatus", "Friend 1", "Friend 2", "FindMode",
+                       "UserStatus", "Friend 1", "Friend 2", "FindMode", "Team Wait", "Default Invite",
                        "Humanize Enable", "Humanize Min", "Humanize Max",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
@@ -144,6 +155,11 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
         if self.wait_ocr(match=re.compile('发现宝藏'), time_out=1, box=self.box_of_screen(0.36, 0.18, 0.65, 0.33)):
             self.click_relative(0.1, 0.1, after_sleep=0.5)
 
+    def _matched_first_settle(self):
+        """匹配路首场结算后：先收「发现宝藏」弹窗，再按设置处理「默认接受」。"""
+        self._member_first_settle_extra()
+        self._accept_default_invite()
+
     # ---------- 副本导航 ----------
 
     def SoulZones_page(self):
@@ -168,132 +184,31 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, BaseTeamDungeonTask):
         self.log_warning(f"找不到{zone}", screenshot=True)
         return False
 
-    # ---------- 队长大厅建队 / 自动匹配身份分流 ----------
+    # ---------- 队长大厅建队 / 自动匹配 ----------
 
     def dungeon_page(self):
-        """队长在大厅建队，自动匹配加入其他队伍，单人进入御魂选层页。"""
-        status = self.config["UserStatus"]
-        if status in ("队长", "自动匹配"):
+        """队长在大厅建队，单人进入御魂选层页；自动匹配由基类直接交给匹配骨架。"""
+        if self.config["UserStatus"] == "队长":
             self._open_buff_logged()
             zone = self.config["Soul Zones"]
-            if status == "队长":
-                if not self.open_hub():
-                    return False
-                if not self.select_target("御魂", zone):
-                    return False
-                if not self.create_team("御魂", zone):
-                    return False
-                self._hub_room_ready = True
-                return True
-            # 自动匹配：auto_match 内部完成 进大厅→选御魂+层→点匹配→等进房
-            if not self.auto_match("御魂", zone, wait=self.MATCH_WAIT_SECONDS):
+            if not self.open_hub():
                 return False
-            self._hub_matched = True
+            if not self.select_target("御魂", zone):
+                return False
+            if not self.create_team("御魂", zone):
+                return False
+            self._hub_room_ready = True
             return True
         return self.SoulZones_page()
 
     def leader_page(self):
-        """大厅建队或匹配已经进房，直接进入下一步。"""
-        if getattr(self, "_hub_matched", False):
-            self.log_info("匹配路为队员身份，跳过场景建队链")
-            return True
+        """大厅建队已在房间，直接进入邀请阶段。"""
         if getattr(self, "_hub_room_ready", False):
             self._hub_room_ready = False
             self.log_info("大厅路已在房间，跳过场景建队")
             return True
         return super().leader_page()
 
-    def invitation(self):
-        """仅自己建的队伍邀请好友。"""
-        if getattr(self, "_hub_matched", False):
-            self.log_info("匹配路不邀请好友（队员身份）")
-            return True
-        return super().invitation()
-
-    def leader_battle(self):
-        """自动匹配跟随房主开战，自己建队时交给队长流程。"""
-        if getattr(self, "_hub_matched", False):
-            self._hub_matched = False
-            return self._matched_member_loop()
-        return super().leader_battle()
-
-    def _wait_matched_room_start(self):
-        """确认匹配后的落点。房主开打后处理亮鼓，散房则返回重新匹配。"""
-        def disbanded(_clicked=False):
-            if self._stamina_recent() or self._time_up():
-                return 'limit'
-            return 'rejoin' if self._recover_disbanded_room() else None
-
-        def room_or_battle():
-            if self._still_in_room():
-                return 'room'
-            return self._match_fight_page() or disbanded()
-
-        state = self.wait_until(room_or_battle, time_out=self.MATCH_ROOM_ENTER_TIMEOUT, settle_time=0,
-                                raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
-        if not state:
-            self.snapshot('智能匹配后未进入房间')
-            return False
-        if state == 'room':
-            self._lock_team()
-
-            def departed():
-                if self._stamina_recent() or self._time_up():
-                    return 'limit'
-                return not self._still_in_room()
-
-            departure = self.wait_until(departed, time_out=self.MATCH_ROOM_AUTO_START_TIMEOUT, settle_time=0.6,
-                                        raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
-            if departure == 'limit':
-                return 'limit'
-            if not departure:
-                self.snapshot('匹配房间等房主开打超时')
-                return False
-        elif state != 'prep':
-            return state
-        state, _ = self.wait_battle_start(self._match_battle_state, timeout=self.BattleTime, on_unknown=disbanded)
-        return state
-
-    def _matched_member_loop(self):
-        """跟随匹配队伍连战。开战前散房或房主超时时重新匹配，成功结算后累计场次。"""
-        self.count = 1
-        while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
-            if self._stamina_recent():
-                self._stamina_quit("御魂匹配跟随")
-                break
-            state = self._wait_matched_room_start()
-            if state == 'limit':
-                break
-            if state == 'rejoin':
-                if not self._rejoin_matched_room():
-                    return False
-                continue
-            if not state:
-                if self._still_in_room():
-                    # 房主未开打（标题仍在=未开战，含约 5 分钟自动开始超时）：
-                    # 退房重新匹配，不按失败收场
-                    self.log_warning("房主未开打（房间仍在），退房重新匹配")
-                    self._exit_with_back_confirm(self.box_of_screen(*self.EXIT_CONFIRM_BOX))
-                    self.Back_Home()
-                    continue
-                return False
-            if state != 'settled':
-                self.apply_battle_controls(first_battle=self.count == 1)
-            if not self._wait_battle_result():
-                if self._stamina_recent():
-                    self._stamina_quit("御魂匹配跟随")
-                    break
-                return False
-            self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
-            self.count += 1
-            self.trigger_count += 1
-        self.Back_Home()
-        return True
-
-    def _rejoin_matched_room(self):
-        """结算落在其他页面时先回庭院，再匹配所选御魂层。"""
-        self.invalidate_lineup_lock()
-        if self.count > 1 and not self._find_home_features():
-            self.log_info("战斗结束后已不在房间，回主页重新匹配")
-            self.Back_Home()
+    def _rematch_room(self):
+        """大厅智能匹配所选御魂层，确认已进房或开战后返回。"""
         return bool(self.auto_match("御魂", self.config["Soul Zones"], wait=self.MATCH_WAIT_SECONDS))

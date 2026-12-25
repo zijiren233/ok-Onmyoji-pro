@@ -47,10 +47,15 @@ class MatchedRoomBattleMixin:
                 if self._recover_disbanded_room():
                     continue
                 return False
+            if self.count == 1:
+                self._matched_first_settle()
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
             self.trigger_count += 1
         return self._exit_matched_room()
+
+    def _matched_first_settle(self):
+        """首场结算后的玩法专属弹窗（默认无），由任务按玩法覆写。"""
 
     def _rejoin_matched_room(self, match):
         """重新匹配后按新房间的实际锁态开战。"""

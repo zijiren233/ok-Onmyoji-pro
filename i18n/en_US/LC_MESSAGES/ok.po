@@ -686,3 +686,21 @@ msgstr "Check raid passes on the chapter page. Start personal realm raids once t
 
 msgid "同时开启个人突破时，在同一突破阶段挑战寮结界。只开启寮突破时，每完成一圈探索检查一次寮挑战次数。"
 msgstr "With personal raids enabled, run guild raids in the same raid phase. With guild raids only, check for available guild attempts after each Exploration lap."
+
+msgid "Team Wait"
+msgstr "Wait for friends (seconds)"
+
+msgid "Default Invite"
+msgstr "Default invite"
+
+msgid "勾选默认"
+msgstr "Tick by default"
+
+msgid "每次询问"
+msgstr "Ask every time"
+
+msgid "队长模式等好友进队的总时长（秒）：填了的好友全部进队才开战，期间定期重发邀请；到时仍有人未进队就退出房间结束任务，不带空位开战"
+msgstr "How long the leader waits for friends to join, in seconds. The battle starts only after every listed friend has joined, and invites are resent meanwhile. If someone still has not joined when the time is up, the task leaves the room and ends without starting."
+
+msgid "首场结束后游戏会询问是否默认邀请或默认接受这位队友：勾选默认=后续自动邀请或接受，每次询问=不勾选，之后照常询问"
+msgstr "After the first battle the game asks whether to always invite or always accept this teammate. Tick by default invites or accepts automatically in later rounds; Ask every time leaves it unticked and keeps asking."

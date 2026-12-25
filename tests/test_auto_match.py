@@ -325,7 +325,7 @@ class SekijiTaskTest(unittest.TestCase):
         self.assertTrue(t.create_team('石距'))
         self.assertEqual(clicks, [['创建']])
 
-        # 开战等待：公开房用长等待，队长私房沿用 TEAM_WAIT_TIMEOUT
+        # 开战等待：公开房用长等待等任意路人入队；队长私房的好友由基类等到全部进队才开战，不再额外等待
         t.config['UserStatus'] = '公开组队'
         seen = []
         t.wait_room_start_clickable = lambda wait: seen.append(wait) or 'clickable'
@@ -336,9 +336,10 @@ class SekijiTaskTest(unittest.TestCase):
         t.config['UserStatus'] = '队长'
         seen.clear()
         t._prepare_and_start_battle()
-        self.assertEqual(seen, [t.TEAM_WAIT_TIMEOUT])
+        self.assertEqual(seen, [])
 
         # 房间解散（自动离开踢出）：不点击直接放行本轮失败收尾
+        t.config['UserStatus'] = '公开组队'
         t.wait_room_start_clickable = lambda wait: 'dissolved'
         clicks.clear()
         t.wait_click_feature = lambda *a, **kw: clicks.append('challenge') or True

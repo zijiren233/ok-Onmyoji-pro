@@ -15,6 +15,7 @@ if OK_AVAILABLE:
     from src.tasks.GoldYoukaiTask import GoldYoukaiTask
     from src.tasks.NianBeastTask import NianBeastTask
     from src.tasks.SekijiTask import SekijiTask
+    from src.tasks.SougenbiTask import SougenbiTask
     from src.tasks.SoulZonesTask import SoulZonesTask
     from src.tasks.TrueOrochiTask import TrueOrochiTask
 
@@ -54,10 +55,50 @@ class TeamSettingsTest(unittest.TestCase):
                             self.assertEqual(visible(key), role != "队员")
         task = self.task(NianBeastTask)
         self.assertTrue(settings_visibility(task.config, task.config_type)("Match Wait"))
-        for key in ("UserStatus", "Friend 1", "Friend 2", "FindMode", "Humanize Enable"):
+        for key in ("UserStatus", "Friend 1", "Friend 2", "FindMode", "Humanize Enable",
+                    "Team Wait", "Default Invite"):
             self.assertNotIn(key, task.default_config)
         task = self.task(ExplorationTask)
         self.assertFalse(settings_visibility(task.config, task.config_type)("翻页上限"))
+
+    def test_team_wait_and_default_invite_follow_the_roles_that_see_them(self):
+        """「等好友时长」只属于填了好友的队长；「默认邀请」属于看得到该询问的身份：
+        队长要填了好友才有邀请对象，队员（御魂的自动匹配同理）不填好友也看得到。"""
+        task = self.task(SoulZonesTask)
+        self.assertEqual(task.default_config["Team Wait"], 120)
+        self.assertEqual((task.config_type["Team Wait"]["min"], task.config_type["Team Wait"]["max"]), (30, 240))
+        self.assertEqual(task.default_config["Default Invite"], "勾选默认")
+        self.assertEqual(task.config_type["Default Invite"]["options"], ["勾选默认", "每次询问"])
+        visible = settings_visibility(task.config, task.config_type)
+        self.assertIn("Team Wait", task.config_type["UserStatus"]["sub_configs"]["队长"])
+        for role in task.config_type["UserStatus"]["options"]:
+            with self.subTest(role=role):
+                task.config.update(UserStatus=role, **{"Friend 1": "", "Friend 2": ""})
+                self.assertFalse(visible("Team Wait"))
+                self.assertEqual(visible("Default Invite"), role in ("队员", "自动匹配"))
+                task.config["Friend 1"] = "好友[1]"
+                self.assertEqual(visible("Team Wait"), role == "队长")
+                self.assertEqual(visible("Default Invite"), role != "单人")
+        for cls, prompted in ((AwakeTask, ("队长", "队员")), (TrueOrochiTask, ("队长", "队员")),
+                              (SekijiTask, ("队长",))):
+            with self.subTest(task=cls.__name__):
+                task = self.task(cls)
+                children = task.config_type["UserStatus"]["sub_configs"]
+                self.assertEqual(tuple(r for r, keys in children.items() if "Default Invite" in keys), prompted)
+                self.assertIn("Team Wait", children["队长"])
+                visible = settings_visibility(task.config, task.config_type)
+                task.config.update(UserStatus="队长", **{"Friend 1": ""})
+                self.assertFalse(visible("Team Wait"))
+                self.assertFalse(visible("Default Invite"))
+        # 两项紧跟在邀请页签之后，四个组队副本口径一致
+        for cls in (SoulZonesTask, AwakeTask, SekijiTask, TrueOrochiTask):
+            keys = list(self.task(cls).default_config)
+            at = keys.index("FindMode")
+            self.assertEqual(keys[at:at + 3], ["FindMode", "Team Wait", "Default Invite"], cls.__name__)
+        for cls in (NianBeastTask, SougenbiTask):
+            task = self.task(cls)
+            self.assertNotIn("Team Wait", task.default_config, cls.__name__)
+            self.assertNotIn("Default Invite", task.default_config, cls.__name__)
 
     def test_invitation_matches_nickname_literally_at_both_steps(self):
         task = self.task(ExperienceYoukaiTask)

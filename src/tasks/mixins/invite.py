@@ -16,10 +16,21 @@ class FriendInviterMixin:
     # 「最近」页签在协战邀请面板不存在（仅 好友/寮友/跨区）：配置项保留做旧档
     # 兼容，但不再进搜索列表——默认「最近」时直接按列表顺序搜，免去每轮先空等 6s 死页签
     FINDMODE_TABS = ["好友", "跨区", "寮友"]
+    # 会看到首场后「默认邀请/默认接受」询问的身份（组队副本基类按玩法覆写）
+    DEFAULT_INVITE_ROLES = ()
 
     def _configure_team_roles(self, roles):
         friends = [key for key in ("Friend 1", "Friend 2") if key in self.default_config]
-        children = {"队长": [*friends, "FindMode"]}
+        # 「等好友时长」只属于队长；「默认邀请/默认接受」属于看得到该询问的身份
+        leader = [*friends, "FindMode"]
+        if "Team Wait" in self.default_config:
+            leader.append("Team Wait")
+        children = {"队长": leader}
+        if "Default Invite" in self.default_config:
+            leader.append("Default Invite")
+            for role in roles:
+                if role in self.DEFAULT_INVITE_ROLES and role != "队长":
+                    children[role] = ["Default Invite"]
         if "单人" in roles:
             children["单人"] = ["Humanize Enable"]
         self.config_type["UserStatus"] = {"type": "drop_down", "options": roles, "sub_configs": children}

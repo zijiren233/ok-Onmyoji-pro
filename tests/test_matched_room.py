@@ -405,7 +405,8 @@ class MatchedRoomFramesTest(VisionFrameTest):
         self.assertTrue(task._lock_team())
         task.click.assert_called_once()
         task._still_in_room.assert_called_once()
-        self.assertTrue(task._rejoin_matched_room())
+        self.assertTrue(task._rejoin_matched_room(task.auto_match))
+        task.auto_match.assert_called_once_with()
         self.set_frame('55')
         self.assertTrue(task._lock_team())
         self.assertEqual(task.click.call_count, 2)
@@ -436,15 +437,19 @@ class MatchedRoomFramesTest(VisionFrameTest):
 
     def test_followup_from_room_through_loading_to_next_fight(self):
         from src.tasks.SekijiTask import SekijiTask
+        from src.tasks.SoulZonesTask import SoulZonesTask
 
+        # 御魂自动匹配同样走匹配骨架：55 本就是御魂协战房间（房主视角）
         for cls, next_page in ((NianBeastTask, '234'), (SekijiTask, '76'), (NianBeastTask, '66'),
-                               (SekijiTask, '65'), (SekijiTask, '67'), (NianBeastTask, '313')):
+                               (SekijiTask, '65'), (SekijiTask, '67'), (NianBeastTask, '313'),
+                               (SoulZonesTask, '234'), (SoulZonesTask, '76'), (SoulZonesTask, '66'),
+                               (SoulZonesTask, '67')):
             with self.subTest(task=cls.__name__, next_page=next_page):
                 task = self.task(cls)
                 task.config['AttackNumber'] = 2
                 self.set_frame('55')
                 task._time_up = task._stamina_recent = lambda: False
-                task._lock_team = task._wait_matched_teammate = Mock()
+                task._lock_team = task._wait_matched_teammate = task._matched_first_settle = Mock()
                 task.in_home_and_back = Mock()
                 task.change_auto, task.click_green = Mock(), Mock()
                 match = Mock(side_effect=AssertionError('转场中不能回庭院重配'))
@@ -491,19 +496,22 @@ class MatchedRoomFramesTest(VisionFrameTest):
                 match.assert_not_called()
 
     def test_residual_victory_cannot_count_as_two_rounds(self):
-        for page in ('66', '67', '194'):
-            with self.subTest(page=page):
-                self.set_frame(page)
-                task = self.task(NianBeastTask)
-                task._round_entered = True
-                task._stamina_recent = lambda: False
-                task.snapshot = Mock()
-                task.click_rect_random = Mock()
-                task._bump = Mock()
-                task.wait_until = lambda check, **_: check()
-                self.assertFalse(task._wait_battle_result())
-                self.assertTrue(task.click_rect_random.called)
-                task._bump.assert_called_once_with('timeout_fight')
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        for cls in (NianBeastTask, SoulZonesTask):
+            for page in ('66', '67', '194'):
+                with self.subTest(task=cls.__name__, page=page):
+                    self.set_frame(page)
+                    task = self.task(cls)
+                    task._round_entered = True
+                    task._stamina_recent = lambda: False
+                    task.snapshot = Mock()
+                    task.click_rect_random = Mock()
+                    task._bump = Mock()
+                    task.wait_until = lambda check, **_: check()
+                    self.assertFalse(task._wait_battle_result())
+                    self.assertTrue(task.click_rect_random.called)
+                    task._bump.assert_called_once_with('timeout_fight')
 
     def test_disband_intercepts_the_ready_wait_on_the_first_home_or_lobby_frame(self):
         for number in ('175', '166'):

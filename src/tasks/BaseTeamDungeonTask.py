@@ -1,8 +1,9 @@
 import re
+import time
 
 from ok import TaskDisabledException
 
-from src.task_settings import configure_preset_settings
+from src.task_settings import configure_preset_settings, show_when
 from src.tasks.BuffBattleTask import BuffBattleTask
 from src.tasks.mixins.invite import FriendInviterMixin
 
@@ -16,12 +17,16 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     差异通过类属性与钩子方法参数化：
     - LOCK_BOX / SOLO_LOCK_BOX：组队房间和单人选层页的阵容锁区域
     - INVITE_CONFIRM_BOXES：邀请好友确认框区域（第 1/2 位队友各一个）
-    - TEAM_SLOT_BOXES / TEAM_WAIT_TIMEOUT：队长模式队友就位检测区域与单个等待上限
+    - TEAM_SLOT_BOXES / TEAM_WAIT_TIMEOUT：队长模式队友就位检测区域、点挑战后的开战等待上限
     - EXIT_CONFIRM_BOX / LEADER_EXIT_HOME_AND_BACK：队长模式结束确认框与回主页方式
     - MEMBER_CONFIRM_TIMEOUT：队员模式差异
     - dungeon_page：进入副本导航；_dungeon_team_name：按副本选择预设队伍名
     - _enter_team_room / _prepare_and_start_battle / _leader_first_settle_extra /
       _member_first_settle_extra / _alone_round / _alone_exit：流程差异钩子
+
+    队长填了好友名单时，所有好友在「等好友时长」内进队才开战，期间定期重发邀请；到时
+    仍有人未进队就退出房间结束任务，不带空位开战。队员原地等邀请，不进探索页面。
+    「自动匹配」身份由 MatchedRoomBattleMixin 接管进房、开战与重配（_rematch_room）。
 
     页面「队伍预设」面板换队：单人模式进副本选层页后自动按预设选队出战
     （_apply_alone_page_preset，面板几何见 PANEL_* 类属性）；队长/队员模式在
@@ -43,6 +48,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
         (0.39, 0.07, 0.62, 0.28),
         (0.72, 0.1, 0.94, 0.29),
     )
+    # 队长点「挑战」后等全员进战的开战等待上限（填了好友时生效）
     TEAM_WAIT_TIMEOUT: int = 30
     MEMBER_READY_WAIT = 300
     LEADER_READY_WAIT = 8
@@ -59,6 +65,20 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
     TEAM_ROLES = ("队长", "队员", "单人")
     # 单人预设形态：False=进副本选层页后页面「队伍预设」换队；True=庭院先套御魂再一次进本
     SOLO_PRESET_AT_HOME: bool = False
+    # 队长等好友就位：「等好友时长」总窗口（秒）内填了的好友全部进队才开战，期间每隔
+    # REINVITE_INTERVAL 秒重发一次未到好友的邀请；到时仍有人未进队就退出房间结束任务，
+    # 不带空位开战。只对填了好友名单的身份生效：公开房等任意路人，走灰键等待。
+    # 空房约 5 分钟自动离开（实帧横幅「04分56秒后自动离开」），上限留出退房余量。
+    TEAM_WAIT_MIN: int = 30
+    TEAM_WAIT_TOTAL: int = 120
+    TEAM_WAIT_MAX: int = 240
+    REINVITE_INTERVAL: int = 20
+    # 首场结算后游戏询问是否默认邀请/默认接受这位队友：勾选默认=续场自动邀请或接受，
+    # 每次询问=不勾选。DEFAULT_INVITE_ROLES 列出会看到该询问的身份
+    DEFAULT_INVITE_OPTIONS = ("勾选默认", "每次询问")
+    DEFAULT_INVITE_ROLES = ("队长", "队员")
+    DEFAULT_LABEL_BOX: tuple[float, float, float, float] = (0.43, 0.45, 0.60, 0.56)    # 弹窗「默认」勾选项文字
+    DEFAULT_CONFIRM_BOX: tuple[float, float, float, float] = (0.31, 0.50, 0.69, 0.79)  # 弹窗「确定」按钮带
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -67,17 +87,23 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             "Friend 1": "",
             "Friend 2": "",
             "FindMode": "最近",
+            "Team Wait": self.TEAM_WAIT_TOTAL,
+            "Default Invite": self.DEFAULT_INVITE_OPTIONS[0],
             "Preset Enable": False,
             "Team Name": "",
             "Group Name": "",
         })
         self.config_description.update({
             "UserStatus": "身份：队长创建的队伍，队员加入队伍，单人独自挑战"
-                          "（支持大厅匹配的玩法另有「自动匹配」=匹配路人队伍，以队员身份参战）。",
+                          "（支持大厅匹配的玩法另有「自动匹配」=匹配路人队伍进房，本方可能是队员也可能是房主）。",
             "Friend 1": "邀请几位就填几位，不邀请请不要填写",
             "Friend 2": "第二位邀请的好友昵称（只邀请一位请留空）",
             "FindMode": "邀请好友时优先搜索的页签，未找到则依次搜索其余页签（最近/好友/跨区/寮友）；"
                         "邀请面板无「最近」页签，选「最近」时直接按列表顺序搜",
+            "Team Wait": "队长模式等好友进队的总时长（秒）：填了的好友全部进队才开战，期间定期重发邀请；"
+                         "到时仍有人未进队就退出房间结束任务，不带空位开战",
+            "Default Invite": "首场结束后游戏会询问是否默认邀请或默认接受这位队友：勾选默认=后续自动邀请或接受，"
+                              "每次询问=不勾选，之后照常询问",
             "Preset Enable": "预设换队：单人模式进副本选层页后按队伍名在「队伍预设」选队出战"
                              "（同时替换御魂和队伍），换队失败即结束任务；"
                              "队长/队员模式在任务开始时按队伍名于式神录应用御魂"
@@ -91,9 +117,23 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                 "type": "drop_down",
                 "options": ["最近", "好友", "跨区", "寮友"],
             },
+            "Team Wait": {"min": self.TEAM_WAIT_MIN, "max": self.TEAM_WAIT_MAX},
+            "Default Invite": {"type": "drop_down", "options": list(self.DEFAULT_INVITE_OPTIONS)},
         })
         self._configure_team_roles(list(self.TEAM_ROLES))
         configure_preset_settings(self.config_type)
+        friends = ("Friend 1", "Friend 2")
+
+        def leader_with_friends(config):
+            # 只在队长且填了好友时生效：公开房（不填好友）等任意路人，另有灰键等待
+            return (config.get("UserStatus") == "队长"
+                    and any(str(config.get(key) or "").strip() for key in friends))
+
+        show_when(self.config_type, "Team Wait", "UserStatus", *friends, condition=leader_with_friends)
+        # 「默认邀请」：队长要填了好友才有邀请对象，队员身份总是看得到这个询问
+        show_when(self.config_type, "Default Invite", "UserStatus", *friends,
+                  condition=lambda config: config.get("UserStatus") in self.DEFAULT_INVITE_ROLES
+                  and (config.get("UserStatus") != "队长" or leader_with_friends(config)))
 
     # ── 匹配/协战房间战斗链几何（同族实测同框，
     #    原 BaseTeamDungeonTask/TrueOrochiTask/matched_room 三处重声明，单源化） ──
@@ -135,9 +175,13 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             if not self._apply_preset_souls():
                 return False
 
-        if status in ("队长", "自动匹配"):
-            # 「自动匹配」身份由子类 dungeon_page/leader_page/invitation/leader_battle
-            # 按 _hub_matched 分流为队员语义（匹配进房等房主开打），与队长共用这条入口链
+        if status == "自动匹配":
+            # 匹配进的房本方可能是队员也可能是房主：开战、房主不开或散房后的重配统一由
+            # 匹配骨架负责，不走下面的建队邀请链
+            self._open_buff_logged()
+            return bool(self._matched_room_battle(match=self._rematch_room))
+
+        if status == "队长":
             if not self.dungeon_page():
                 self.log_warning("进入副本页面失败")
                 return False
@@ -162,13 +206,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             return bool(self.Alone_battle())
 
         else:  # 队员
-            # buff 主页化：进探索前此刻仍在主页（庭院），加成在此开启，探索路径不碰加成
+            # 队员原地等邀请：邀请条在庭院同样弹出，不必进探索（此刻仍在主页，加成在此开启）
             self._open_buff_logged()
-
-            if not self.click_explore_entrance(time_out=6):  # 部分皮肤下 Home_Explore 模板匹配不到，统一走探索入口点击
-                self.log_warning("找不到探索入口（Home_Explore/Fox_Home_Explore）")
-                self.snapshot('组队队员-找不到探索入口')
-            self.info_set("步骤", "进入探索页面")
+            self.info_set("步骤", "等待队长邀请")
 
             self.log_info("等待邀请")
             if self.wait_click_feature('Invitation_Confirm', threshold=0.7,
@@ -178,6 +218,10 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
                 return bool(self.Member_battle())
             self.log_warning("等待邀请超时")
             return False
+
+    def _rematch_room(self):
+        """「自动匹配」进房（房主不开或散房时匹配骨架会再次调用），由提供该身份的子类实现。"""
+        raise NotImplementedError(f"{type(self).__name__} 未实现自动匹配")
 
     # ---------- 单人模式：页面「队伍预设」面板换队 ----------
     # 觉醒与御魂（八岐大蛇）的副本选层页共用同一面板布局：入口在页面底部
@@ -454,37 +498,82 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             ok = self._invite_one(friend, self.INVITE_SLOT_POINTS[i], self.INVITE_CONFIRM_BOXES[i],
                                   findmode=self.config["FindMode"])
             if not ok:
-                # 邀请失败记缺席照常开战：不再整队失败，
-                # 空位开局游戏侧容忍（石距房间「+」空位可开战，实测）
-                self.log_warning(f"邀请好友「{friend}」失败，记缺席照常开战")
+                # 首轮邀请失败不收场：人可能稍后才上线，等进队期间会定期重发
+                self.log_warning(f"邀请好友「{friend}」失败，等进队期间会重发")
                 continue
         return True
 
+    def _team_wait(self):
+        """「等好友时长」（秒）；手编配置越界时钳回可选范围。"""
+        seconds = self._num_config("Team Wait", self.TEAM_WAIT_TOTAL)
+        return min(max(seconds, self.TEAM_WAIT_MIN), self.TEAM_WAIT_MAX)
+
     def _wait_teammates_ready(self, targets):
-        """逐个等待好友进入队伍（AND 语义），全部到位返回 True。"""
-        for i, _ in enumerate(targets):
-            self.log_info(f"等待队友{i + 1}")
-            box = self.box_of_screen(*self.TEAM_SLOT_BOXES[i])
-            if not self.wait_ocr(box=box, time_out=self.TEAM_WAIT_TIMEOUT, raise_if_not_found=False,
-                                 post_action=lambda: self.sleep(0.3)):
-                self.log_info(f"队友{i + 1}不在了")
-                return False
-            self.log_info(f"队友{i + 1}进入队伍")
-        return True
+        """等填了的好友全部进队（AND 语义）：队友位都有人=到位，不区分谁站哪个位
+        （先接受邀请的好友会占靠前的空位）。「等好友时长」内每隔 REINVITE_INTERVAL 秒
+        重发一次未到好友的邀请。返回 'ready'（全部到位）、'limit'（挑战时限到点）、
+        'disbanded'（房间已不在）或 None（到时仍有人未到）。"""
+        boxes = [self.box_of_screen(*self.TEAM_SLOT_BOXES[i]) for i in range(len(targets))]
+        in_room = getattr(self, '_still_in_room', None)
+
+        def arrival():
+            if self._time_up():
+                return 'limit'
+            if in_room and not in_room():
+                return 'disbanded'
+            return 'ready' if all(self.ocr(box=box) for box in boxes) else None
+
+        left = self._team_wait()
+        while True:
+            state = self.wait_until(arrival, time_out=min(left, self.REINVITE_INTERVAL), settle_time=0,
+                                    raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
+            if state:
+                return state
+            left -= self.REINVITE_INTERVAL
+            if left <= 0:
+                return None
+            if left >= self.REINVITE_INTERVAL:
+                # 重发要逐个翻页签找人，离线的好友一轮要几十秒：耗时计入等待窗，
+                # 且只在还够再等一片时才重发
+                began = time.monotonic()
+                self._reinvite_missing(targets, boxes)
+                left -= time.monotonic() - began
+
+    def _reinvite_missing(self, targets, boxes):
+        """给还没进队的好友重发一次邀请（空位上的「+」才点得开邀请面板）。按昵称在队友位
+        里认人，名字读不出的按空位序号兜底。"""
+        absent = [name for name in targets
+                  if not any(self.ocr(match=re.compile(re.escape(name)), box=box) for box in boxes)]
+        for i, box in enumerate(boxes):
+            if self.ocr(box=box):
+                continue
+            name = absent.pop(0) if absent else targets[i]
+            self.log_info(f"好友「{name}」未进队，重发邀请")
+            self._invite_one(name, self.INVITE_SLOT_POINTS[i], self.INVITE_CONFIRM_BOXES[i],
+                             findmode=self.config["FindMode"])
 
     def leader_battle(self):
-        """队长模式循环：等全部队友到位才开战，直至次数/时限用完。"""
+        """队长模式循环：填了好友时等全部进队才开战，直至次数/时限用完。"""
         targets = self._invite_targets()
         self.count = 1
+        left_out = False
 
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("队长连战")
                 break
-            # 记缺席照常开战：缺席队友
-            # 下轮循环会重新等（可能在等待窗口内迟到），空位开局游戏侧容忍
-            if not self._wait_teammates_ready(targets):
-                self.log_warning("部分队友未到位，照常开战（记缺席）")
+            if targets:
+                state = self._wait_teammates_ready(targets)
+                if state == 'disbanded':
+                    self.log_warning("等待好友进队时房间已解散，结束任务")
+                    return False
+                if state != 'ready':
+                    if state != 'limit':
+                        self.log_warning(f"等好友时长 {self._team_wait():g} 秒内好友未全部进队，不带空位开战，"
+                                         "退出房间结束任务", notify=True)
+                        self.snapshot('队长-等好友超时')
+                        left_out = True
+                    break
             self._lock_team()
             self._prepare_and_start_battle()
 
@@ -496,13 +585,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
             if self.count == 1:
                 self._leader_first_settle_extra()
-                # 首场后处理默认队伍确认弹窗
-                if self.wait_click_ocr(match=re.compile("默认"), box=self.box_of_screen(0.43, 0.45, 0.6, 0.56),
-                                       raise_if_not_found=False, time_out=6):
-                    if not self.ocr_and_click('确定', time_out=6, box=self.box_of_screen(0.31, 0.5, 0.69, 0.79)):
-                        self.log_warning("找不到确定")
-                else:
-                    self.log_info("无默认队伍确认弹窗")
+                self._answer_default_invite()
 
             # 多人玩法循环期间不休息，避免队友干等
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
@@ -515,7 +598,40 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
             self.in_home_and_back()
         else:
             self.Back_Home()
-        return True
+        return not left_out
+
+    # ---------- 首场后的默认邀请 / 默认接受 ----------
+
+    def _default_invite_on(self):
+        return self.config.get("Default Invite") != self.DEFAULT_INVITE_OPTIONS[1]
+
+    def _answer_default_invite(self):
+        """队长首场结算后游戏询问是否默认邀请这位队友：勾选默认时点「默认」勾上，每次询问
+        时不勾；两种设置都点「确定」关掉弹窗。弹窗没出现直接过。"""
+        box = self.box_of_screen(*self.DEFAULT_LABEL_BOX)
+        found = (self.wait_click_ocr if self._default_invite_on() else self.wait_ocr)(
+            match=re.compile("默认"), box=box, raise_if_not_found=False, time_out=6)
+        if not found:
+            self.log_info("无默认邀请弹窗")
+            return
+        if not self.ocr_and_click('确定', time_out=6, box=self.box_of_screen(*self.DEFAULT_CONFIRM_BOX)):
+            self.log_warning("默认邀请弹窗找不到「确定」")
+
+    def _accept_default_invite(self):
+        """队员首场结算后邀请条上的「默认接受」：勾选默认时点它，并连确认弹窗的勾选框
+        一起勾上；每次询问时不碰，下一场照常询问。"""
+        if not self._default_invite_on():
+            return
+        if self.wait_click_feature('Member_Confirm', threshold=0.7,
+                                   box=self.B('Member_Confirm'),
+                                   raise_if_not_found=False,
+                                   time_out=self.MEMBER_CONFIRM_TIMEOUT, after_sleep=1):
+            self.log_info("已点「默认接受」")
+        if self.wait_click_feature('Leader_Invitation', threshold=0.7,
+                                   box=self.B('Leader_Invitation'),
+                                   raise_if_not_found=False, time_out=6, after_sleep=1):
+            if not self.ocr_and_click('确定', time_out=6, box=self.box_of_screen(0.45, 0.45, 0.70, 0.70)):
+                self.log_warning("默认接受确认弹窗找不到「确定」")
 
     # ---------- 单人 / 队员流程 ----------
 
@@ -559,16 +675,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, BuffBattleTask):
 
             if self.count == 1:
                 self._member_first_settle_extra()
-                if not self.wait_click_feature('Member_Confirm', threshold=0.7,
-                                               box=self.B('Member_Confirm'),
-                                               raise_if_not_found=False,
-                                               time_out=self.MEMBER_CONFIRM_TIMEOUT, after_sleep=1):
-                    self.log_warning("找不到Member_Confirm")
-                if self.wait_click_feature('Leader_Invitation', threshold=0.7,
-                                           box=self.B('Leader_Invitation'),
-                                           raise_if_not_found=False, time_out=6, after_sleep=1):
-                    if not self.ocr_and_click('确定', time_out=6, box=self.box_of_screen(0.45, 0.45, 0.70, 0.70)):
-                        self.log_warning("找不到确认")
+                self._accept_default_invite()
 
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1

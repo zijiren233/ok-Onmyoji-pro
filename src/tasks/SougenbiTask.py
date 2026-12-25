@@ -91,8 +91,8 @@ class SougenbiTask(SoulPageSoloMixin, BaseTeamDungeonTask):
             "Team Name": "要应用的队伍预设名称（游戏内「队伍预设」里的名字）；留空跳过换队，按当前锁定阵容战斗",
         })
         self.config_type[self.ZONE_KEY] = {"type": "drop_down", "options": list(self.LAYERS)}
-        # 纯单人副本：身份与邀请配置不出现
-        self._drop_config_keys("UserStatus", "Friend 1", "Friend 2", "FindMode")
+        # 纯单人副本：身份、等好友与默认邀请配置不出现
+        self._drop_config_keys("UserStatus", "Friend 1", "Friend 2", "FindMode", "Team Wait", "Default Invite")
         # 显示顺序：打哪个之阵 → 场数/时限 → 战斗/加成参数 → 拟人留证 → 换队预设
         order_settings(self.default_config,
                        self.ZONE_KEY,

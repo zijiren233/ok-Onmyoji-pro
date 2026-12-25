@@ -15,9 +15,9 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
     TEAM_SESSION = True
     TEAM_ROLES = ("队长", "自动匹配", "公开组队")
     # 公开房等待入队上限：游戏侧空房 ~4:48 自动离开（实帧 04分48秒后自动离开）
-    # 会先触发 dissolved 收尾。队长私房邀请失败时仍按 TEAM_WAIT_TIMEOUT 尝试开局
+    # 会先触发 dissolved 收尾。队长私房等好友就位由基类 leader_battle 负责
     PUBLIC_JOIN_WAIT = 330
-    TEAM_WAIT_TIMEOUT = 60
+    TEAM_WAIT_TIMEOUT = 60    # 队长点「挑战」后等全员进战
     LOCK_BOX = None  # 石距房间左下角是「发言」。
 
     ROTATION_BTN_BOX = (0.78, 0.80, 0.97, 0.94)
@@ -31,7 +31,8 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
     README = """## 石距
 在组队大厅挑战石距，周末自动选择「愤怒的石距」。默认挑战次数为平日 2 场、周末 1 场。
 ## 组队方式
-- 「队长」创建仅限邀请的房间，再邀请设置中的好友。每个位置最多等 60 秒，超时后尝试开战。
+- 「队长」创建仅限邀请的房间，再邀请设置中的好友。等好友时长内好友全部进队才开战，期间会重发邀请；
+  到时仍有人未进队就退出房间结束任务。
 - 「自动匹配」加入系统匹配的队伍。排队超时会取消匹配。房主未开战或房间解散时，还有场次就重新匹配；
   匹配成功后原房主退出时本方会接任房主，等路人入队（挑战可点）即开战。
 - 「公开组队」建公开房（所有人可进），等任意路人入队（右下「挑战」可点）即开战；
@@ -45,7 +46,8 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
         ("dec", "组队身份", [
             ("队长", [
                 ("step", "创建仅限邀请的房间，邀请设置中的好友"),
-                ("step", "等待队友入房，点击「挑战」"),
+                ("step", "等好友全部进队，未到的定期重发邀请", "到时仍有人未进队 → 退出房间，结束任务"),
+                ("step", "点击「挑战」"),
             ]),
             ("自动匹配", [
                 ("step", "自动匹配进房，等待开战"),
@@ -88,7 +90,7 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
                        "AttackNumber", "Time Limit",
                        "BattleTime", "Green Enable", "Evidence Shots", "Buff Enable",
                        "Auto Rotation",
-                       "UserStatus", "Friend 1", "Friend 2", "FindMode",
+                       "UserStatus", "Friend 1", "Friend 2", "FindMode", "Team Wait", "Default Invite",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     # ---------- 任务入口 ----------
@@ -179,16 +181,16 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
         return self._click_create_and_enter_room(self.SEKIJI_CREATE_BTN_BOX, snapshot_prefix='石距大厅')
 
     def _prepare_and_start_battle(self):
-        """队长点击房间的「挑战」；灰键（还没队友）时先等人入队再点。
-        公开房等满 PUBLIC_JOIN_WAIT，队长私房沿用自己的 TEAM_WAIT_TIMEOUT。"""
+        """队长点击房间的「挑战」。公开房（等任意路人）灰键时先等人入队再点；
+        私房的好友由基类 leader_battle 等到全部进队才走到这里，挑战已经可点。"""
         self._round_entered = False
-        wait = self.PUBLIC_JOIN_WAIT if self.config["UserStatus"] == "公开组队" else self.TEAM_WAIT_TIMEOUT
-        state = self.wait_room_start_clickable(wait)
-        if state == 'dissolved':
-            self.log_warning("房间已解散，本轮未开战")
-            return
-        if state == 'limit':
-            return
+        if self.config["UserStatus"] == "公开组队":
+            state = self.wait_room_start_clickable(self.PUBLIC_JOIN_WAIT)
+            if state == 'dissolved':
+                self.log_warning("房间已解散，本轮未开战")
+                return
+            if state == 'limit':
+                return
         self._click_room_challenge()
 
     # ---------- 大厅「自动轮换」开关 ----------

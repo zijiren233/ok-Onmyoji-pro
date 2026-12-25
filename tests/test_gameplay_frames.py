@@ -78,40 +78,25 @@ class GameplayFrameTest(VisionFrameTest):
         for number in ('061', '124', '125'):
             self.assert_ocr(goryou, number, '挑战', (0.79, 0.75, 0.93, 0.98))
 
-    def test_soul_matched_landing_before_and_after_room_exit(self):
-        for initial, landing in (('234', '234'), ('55', '234'), ('76', '76'), ('66', '66'),
-                                 ('55', '67'), ('55', '194'), ('194', '194')):
-            with self.subTest(initial=initial, landing=landing):
-                task = self.task(SoulZonesTask)
-                self.set_frame(initial)
-                task.config['AttackNumber'] = 1
-                task._time_up = task._stamina_recent = lambda: False
-                task.change_auto = Mock()
-                task.Back_Home = Mock()
-                task._wait_battle_result = Mock(return_value=True)
-                task._rejoin_matched_room = Mock(side_effect=AssertionError('仍在本场内'))
-                task.click = Mock(side_effect=lambda box: self.set_frame('161'))  # 房间阵容锁切换
-                task.click_box = Mock(side_effect=lambda *a, **kw: self.set_frame('76'))
-                clicks = []
-
-                def replay(check, **kw):
-                    if kw['time_out'] == task.MATCH_ROOM_AUTO_START_TIMEOUT:
-                        self.set_frame(landing)
-                    for tick in range(1, 5):
-                        self.executor.frame = self.executor.frame.copy()
-                        state = check()
-                        if task.click_box.called and not clicks:
-                            clicks.append(tick)
-                        if state:
-                            return state
-                    return None
-
-                task.wait_until = replay
-                self.assertTrue(task._matched_member_loop())
-                self.assertEqual(task.click.call_count, int(initial == '55'))
-                self.assertEqual(clicks, [2] if landing == '234' else [])
-                self.assertEqual(task.change_auto.call_count, int(landing in ('234', '76')))
-                task._wait_battle_result.assert_called_once()
+    def test_empty_room_frames_never_count_as_a_teammate(self):
+        """队长等好友的「到位」判据=队友位里有字。空房实帧（御魂 55/161、觉醒 162、石距 193）
+        顶部紧贴「04分5x秒后自动离开」倒计时横幅，不得被读成队友：整窗等不到人、按片重发。"""
+        for cls, number in ((SoulZonesTask, '55'), (SoulZonesTask, '161'), (AwakeTask, '162'),
+                            (SekijiTask, '193')):
+            with self.subTest(task=cls.__name__, frame=number):
+                task = self.task(cls)
+                task.config.update(UserStatus='队长', **{'Friend 1': '甲', 'Friend 2': '乙'})
+                task._invite_one = Mock(return_value=True)
+                self.set_frame(number)
+                seen = []
+                task.wait_until = lambda check, time_out=0, _seen=seen, **kw: _seen.append(check())
+                # 固定时钟：这里只验「空位帧不被当成队友」，重发轮数不随真 OCR 耗时浮动
+                with patch('src.tasks.BaseTeamDungeonTask.time') as fake:
+                    fake.monotonic = lambda: 0.0
+                    self.assertIsNone(task._wait_teammates_ready(['甲', '乙']))
+                self.assertEqual(seen, [None] * 6)
+                # 5 个片间各给两位没到的好友重发一次
+                self.assertEqual([call.args[0] for call in task._invite_one.call_args_list], ['甲', '乙'] * 5)
 
     def test_team_rounds_prepare_each_challenge_and_handle_controls_once(self):
         for cls, role in ((AwakeTask, '队长'), (AwakeTask, '单人'), (SoulZonesTask, '队长'),
@@ -190,22 +175,6 @@ class GameplayFrameTest(VisionFrameTest):
                 task.change_auto.assert_called_once()
                 self.assertEqual(task.click_green.call_count, int(next_frame == '76'))
                 self.assertEqual(task.Find_finish.call_count, 1 if next_frame == '175' else 2)
-
-    def test_soul_match_does_not_count_a_reward_page_twice(self):
-        for page in ('67', '194'):
-            with self.subTest(page=page):
-                self.set_frame(page)
-                task = self.task(SoulZonesTask)
-                task.config.update(UserStatus='自动匹配', AttackNumber=2)
-                task._time_up = task._stamina_recent = lambda: False
-                task.wait_until = lambda check, **kw: check()
-                task.snapshot = task.Back_Home = Mock()
-                task._bump = Mock()
-                task.click_rect_random = Mock()  # 点击未让奖励页关闭
-                self.assertFalse(task._matched_member_loop())
-                self.assertTrue(task.click_rect_random.called)
-                task._bump.assert_called_once_with('timeout_fight')
-                self.assertEqual(task.count, 1)
 
     def test_room_hub_home_and_battle_are_distinguishable(self):
         task = self.task(SekijiTask)

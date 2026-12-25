@@ -756,7 +756,6 @@ class SoulZonesHubPilotTest(unittest.TestCase):
         self.assertNotIn('Team Entry', t.default_config)  # 入口配置已删
         self.assertIn('自动匹配', t.config_type['UserStatus']['options'])
         self.assertFalse(t._hub_room_ready)
-        self.assertFalse(t._hub_matched)
 
     def test_hub_leader_routing(self):
         t = self._task()
@@ -797,10 +796,13 @@ class SoulZonesHubPilotTest(unittest.TestCase):
     def test_mixin_mro(self):
         from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
         from src.tasks.SoulZonesTask import SoulZonesTask
+        from src.tasks.mixins.matched_room import MatchedRoomBattleMixin
 
         self.assertTrue(issubclass(SoulZonesTask, TeamHubNavigator))
         self.assertTrue(issubclass(SoulZonesTask, HomeBuffMixin))
         self.assertTrue(issubclass(SoulZonesTask, BaseTeamDungeonTask))
+        # 自动匹配复用石距/年兽的匹配骨架（进房、开战、重配），不再自写循环
+        self.assertTrue(issubclass(SoulZonesTask, MatchedRoomBattleMixin))
 
 
 if __name__ == '__main__':
