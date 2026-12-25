@@ -113,9 +113,12 @@ class TeamHubNavigator:
         （如「御魂悲鸣」，无分隔空格），收起态仍在 → 目标项选中复核以标题为准；
         选中态暖黄背景 r-b 实测 96-129、未选中 30-39 可作备用色判据。
         首次点击后复核失败=多半只是收起了别的二级，再点一次；
-        目标不在第一屏时滚动查找（SELECT_MAX_SWIPES 滑或到底为止）。失败留证返回 False。
+        目标不在第一屏时滚动查找（SELECT_MAX_SWIPES 滑或到底为止）。
+        列表可能被上一次任务留在中段：先回顶（途中顺手识别，见到目标即停）再从上往下找，
+        否则上方的项目永远滚不进视野。失败留证返回 False。
         """
         swipes = 0
+        self._return_column_to_top(item)
         for _attempt in range(self.SELECT_ATTEMPTS):
             hit = self._find_column_item(item, self.LEFT_COL_BOX)
             if hit is None:
@@ -142,16 +145,48 @@ class TeamHubNavigator:
         就直接补滑，绝不再点主项（收起态点主项会重新展开二级，下一滑又只收起，
         滚动永远走不到，金币妖怪「选不中目标」事故实测 16:11）。两滑均无变化按到底
         保守返回 False（宁可失败不误点）。"""
+        return self._scroll_column((0.82, 0.28))
+
+    def scroll_column_up(self, stop=None):
+        """左列上滚一页（scroll_column 的方向镜像，二级处理与到底判定同口径），返回是否
+        滚动过。stop 给出时每滑一次后调用，返回 True 表示目标已在列内、提前停（回顶途中
+        顺手识别）——返回值只表示「这一页滚动了」，是否见到目标由调用方自己再查。"""
+        return self._scroll_column((0.28, 0.82), stop)
+
+    def _scroll_column(self, travel, stop=None):
+        """按 travel=(起点 y, 终点 y) 在左列滑一页。指纹变了=滚动过；没变多半是二级
+        挡着（见 scroll_column 实测口径），收起后补滑一次；仍没变按到底/被挡返回 False。"""
+        y_from, y_to = travel
         before = self._column_signature()
-        self._swipe(0.20, 0.82, 0.20, 0.28, 0.5)
+        self._swipe(0.20, y_from, 0.20, y_to, 0.5)
         self.sleep(0.6)
+        if stop is not None and stop():
+            return True
         if self._column_signature() != before:
             return True
         if self._submenu_open() and not self._collapse_open_submenu():
             return False
-        self._swipe(0.20, 0.82, 0.20, 0.28, 0.5)
+        self._swipe(0.20, y_from, 0.20, y_to, 0.5)
         self.sleep(0.6)
+        if stop is not None and stop():
+            return True
         return self._column_signature() != before
+
+    def _return_column_to_top(self, item):
+        """左列回顶，途中每滚一页就在列内找目标，找到即停。返回是否在列内看到了目标。
+        目标已在屏内、或列首项「全部」仍在屏内（列表没被滚动过）时不滑动，常见路径零开销。
+        滑动上限 SELECT_MAX_SWIPES：指纹不变（到顶）会提前结束，上限只防列表卡住空转。"""
+        def spotted():
+            return self._find_column_item(item, self.LEFT_COL_BOX) is not None
+
+        if spotted() or self._find_column_item('全部', self.LEFT_COL_BOX):
+            return True
+        for i in range(self.SELECT_MAX_SWIPES):
+            self.log_info(f'左列回顶：第 {i + 1}/{self.SELECT_MAX_SWIPES} 轮')
+            # scroll_column_up 的 stop 只是省掉「指纹没变」后的收二级补滑；是否见到目标在这里判定
+            if not self.scroll_column_up(stop=spotted) or spotted():
+                break
+        return spotted()
 
     def _submenu_open(self):
         """二级列是否展开：列出 ≥2 行子项才算开。收起态该列只剩贴边噪声单行

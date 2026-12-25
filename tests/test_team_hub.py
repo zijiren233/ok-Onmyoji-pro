@@ -337,6 +337,67 @@ class TeamHubSelectTargetTest(unittest.TestCase):
         self.assertFalse(task2.select_target('金币妖怪'))
         self.assertTrue(any('选不中目标金币妖怪' in s for s in task2.snapshots))
 
+    def test_list_left_midway_scrolls_back_up_before_searching_down(self):
+        """列表被上一次任务留在中段（列首项「全部」已滚出屏）：先回顶——途中每滚一页
+        顺手识别，见到目标即停；不回顶的话上方项目永远滚不进视野（旧实现只会往下找）。"""
+        task = self._task()
+        # 起始态：已滚过一屏。左列首项「全部」@(0.2,0.217) 滚出视野（页标题「全部」@(0.41,…) 不在左列框内）
+        task.texts = [(cx, cy, t) for cx, cy, t in task.texts if not (t == '全部' and cx < 0.3)]
+        task.texts = [(cx, cy, t) for cx, cy, t in task.texts if t != '御魂']
+        task.add_text(0.2, 0.815, '经验妖怪')
+        task.add_text(0.2, 0.908, '金币妖怪')
+        strokes = []         # 每次滑动的（起点 y → 终点 y）
+        real_swipe = task._swipe
+
+        def swipe(x, y, to_x, to_y, duration):
+            strokes.append((y, to_y))
+            # 手指向下拖（y 增大）=内容上滚=回顶：把上方项目滚回视野
+            if to_y > y and task.swipes == 0:
+                task.texts = [(cx, cy, t) for cx, cy, t in task.texts if t != '金币妖怪']
+                task.add_text(0.2, 0.217, '全部')
+                task.add_text(0.2, 0.319, '御魂')
+            return real_swipe(x, y, to_x, to_y, duration)
+
+        def on_click(kind, key):
+            if kind == 'box' and key == '御魂':
+                set_title(task, '御魂悲鸣')
+
+        task._swipe, task.on_click = swipe, on_click
+        self.assertTrue(task.select_target('御魂'))
+        self.assertEqual(task.clicks, [('box', '御魂')])
+        self.assertEqual(len(strokes), 1, strokes)                 # 回顶途中见到目标即停，只滑一页
+        self.assertGreater(strokes[0][1], strokes[0][0], strokes)  # 方向是向下拖（回顶）
+
+    def test_list_already_at_top_never_scrolls_up(self):
+        """目标在第一屏、或列首项「全部」仍在屏内（列表没被滚动过）：不回顶，常见路径零开销。"""
+        task = self._task()
+
+        def on_click(kind, key):
+            if kind == 'box' and key == '御魂':
+                set_title(task, '御魂悲鸣')
+
+        task.on_click = on_click
+        task.on_swipe = lambda: self.fail('列表已在顶部，不应有任何回顶滑动')
+        self.assertTrue(task.select_target('御魂'))
+        self.assertEqual(task.swipes, 0)
+
+        # 目标在第二屏但列表在顶部：不回顶（「全部」在屏），直接走原来的向下查找
+        task2 = self._task()
+
+        def on_swipe():
+            if task2.swipes == 1:
+                task2.add_text(0.2, 0.815, '经验妖怪')
+
+        task2.on_swipe = on_swipe
+
+        def on_click2(kind, key):
+            if kind == 'box' and key == '经验妖怪':
+                set_title(task2, '经验妖怪')
+
+        task2.on_click = on_click2
+        self.assertTrue(task2.select_target('经验妖怪'))
+        self.assertEqual(task2.swipes, 1)                     # 只有向下查找的那一滑
+
     def test_scroll_blocked_by_submenu_heals_with_a_toggle_click(self):
         """二级展开且一滑没能收起（列不变、二级仍在）→ 点选中主项收起 → 补滑生效。"""
         task = self._task()
