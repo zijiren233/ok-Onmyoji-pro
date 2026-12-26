@@ -363,6 +363,58 @@ class SelectStateTest(unittest.TestCase):
         self.assertFalse(task.open_activity())
         self.assertIn(('box', '确定'), task.clicks)
 
+    def test_open_blocked_by_another_guild_activity_cancels(self):
+        """点「确定」被「同一时间只能开启一个阴阳寮集体活动」挡住（寮里同时还有宴会、退治、道馆
+        在进行）：提示压上来、弹窗不关，不再重点，点「取消」收场并写明原因，open_activity False。
+        提示只停几秒，淡出以后照样收场。"""
+        busy = (0.491, 0.330, '同一时间只能开启个阴阳寮集体活动。')   # OCR 吞了「一」
+        for toast_life in (None, 1):
+            with self.subTest(toast_life=toast_life):
+                task = _fake_task()
+                task.config['Difficulty'] = '难'
+                warnings = []
+                task.log_warning = lambda message, **_: warnings.append(message)
+                task.texts = [OPEN_BTN, DIFF_MENU, *OPEN_PROMPT, EXIT_DIALOG[1]]
+
+                def on_click(kind, key):
+                    if key == '确定':
+                        task.texts.append(busy)      # 开启被挡：提示压上来，弹窗不关
+                    elif key == '取消':
+                        task.texts.clear()           # 取消收场
+
+                task.on_click = on_click
+                with _window_clock(task):
+                    real_sleep = task.sleep
+
+                    def sleep(seconds):
+                        real_sleep(seconds)
+                        if toast_life and busy in task.texts:
+                            task.texts.remove(busy)
+
+                    task.sleep = sleep
+                    self.assertFalse(task.open_activity())
+                self.assertEqual(task.clicks.count(('box', '确定')), 1)
+                self.assertEqual(task.clicks.count(('box', '取消')), 1)
+                self.assertEqual(task.texts, [])
+                self.assertTrue(any('别的集体活动' in message for message in warnings), warnings)
+                self.assertFalse(any('未能关闭' in message for message in warnings), warnings)
+
+    def test_an_open_prompt_that_will_not_close_is_cancelled(self):
+        """点「确定」三次开启弹窗都还在（没被别的活动挡住，就是没开成）：告警、点「取消」收场，
+        open_activity False，不把弹窗留在画面上。"""
+        task = _fake_task()
+        task.config['Difficulty'] = '难'
+        warnings = []
+        task.log_warning = lambda message, **_: warnings.append(message)
+        task.texts = [OPEN_BTN, DIFF_MENU, *OPEN_PROMPT, EXIT_DIALOG[1]]
+        task.on_click = lambda kind, key: task.texts.clear() if key == '取消' else None
+        with _window_clock(task):
+            self.assertFalse(task.open_activity())
+        self.assertEqual(task.clicks.count(('box', '确定')), 3)
+        self.assertEqual(task.clicks.count(('box', '取消')), 1)
+        self.assertEqual(task.texts, [])
+        self.assertTrue(any('没有开启' in message for message in warnings), warnings)
+
     def test_run_open_failure_returns_false(self):
         """开启失败 → run() False + 回主页收尾（调度记失败，当周可重试）。"""
         task = _fake_task()
@@ -1608,6 +1660,116 @@ class FightFlowTest(unittest.TestCase):
         self.assertEqual(task2.fight_card(task2.CARDS[0], '神龙暗域#1'), ('failed', None))
         self.assertEqual(task2.clicks, [])                    # 战报打不开不点卡
 
+    def test_a_walk_that_ends_without_the_detail_page_reopens_it_from_the_report(self):
+        """走图到站详情页没有重新弹出来（人在目标暗域的场景里、怪物页没了）：不算进场失败，从战报把这只怪
+        再点开一次——人已在跟前，第二回直接是「挑战」，接着打完。再点开还是走不到「挑战」就跳过这一只，
+        不按失败结束。"""
+        scene = (0.5, 0.044, '白藏主暗域')
+        for reopen_ok, expected in ((True, ('ok', 1000)), (False, ('dead', None))):
+            with self.subTest(reopen_ok=reopen_ok):
+                from unittest.mock import Mock
+
+                task = self._battle_task(mode="限时打满")
+                task.log_info, task.snapshot = Mock(), Mock()
+                task._battle_watch = lambda *args, **kw: (True, 1000)
+                cards, order = [], []
+
+                def on_click(kind, key):
+                    if kind == 'rel' and len(cards) < 2:      # 从战报点卡：第一次出「前往」，再点开看情况
+                        cards.append(key)
+                        order.append('card')
+                        task.texts = [TAG, CHALLENGE_BTN if reopen_ok and len(cards) == 2 else GO_BTN]
+                    elif kind == 'box' and key == '前往':
+                        order.append('go')
+                        task.texts = [scene]                # 走图：详情页收起，只剩场景
+                    elif kind == 'box' and key == '挑战':
+                        order.append('challenge')
+                        task.texts = [SCORE_LABEL, SCORE_NUM, BATTLE_HP]
+
+                task.on_click = on_click
+                with _window_clock(task):
+                    self.assertEqual(task.fight_card(task.CARDS[0], '白藏主暗域#1'), expected)
+                self.assertEqual(order, ['card', 'go', 'card', 'challenge'] if reopen_ok else ['card', 'go'] * 2)
+                task.log_info.assert_any_call("白藏主暗域#1 到站后详情页没有重新弹出来，从战报再点开一次")
+                # 再打不开才留证；走图超时但人是到了的不算超时，不留证
+                self.assertEqual(task.snapshot.call_count, 0 if reopen_ok else 1)
+
+    def test_a_challenge_click_that_gets_no_reply_after_lead_entry_is_tried_again(self):
+        """提前进场的那一场：按倒计时等过了再点「挑战」，集结却比读数晚结束，这一下没有反应——过 15 秒
+        再点一次就开打，不按进场失败收场。不是提前进场、或「挑战」已经不在了，照旧判失败。"""
+        for gated, button_left, expected, taps_wanted in ((True, True, 'battle', 3), (False, True, 'failed', 2),
+                                                          (True, False, 'failed', 1)):
+            with self.subTest(gated=gated, button_left=button_left):
+                from unittest.mock import Mock
+
+                task = self._battle_task(mode="限时打满")
+                task.log_info = Mock()
+                task._assembly_ends = 1000.0 if gated else None
+                task.texts = [TAG, CHALLENGE_BTN]
+                taps, slept = [], []
+                with _window_clock(task) as clock:
+
+                    def on_click(kind, key):
+                        if kind == 'box' and key == '挑战':
+                            taps.append(round(clock.t, 1))
+                            if clock.t >= 1015 and button_left:
+                                task.texts = [BATTLE_HP]
+                            elif not button_left:
+                                task.texts = [TAG]          # 按钮没了（怪被别人打掉等）
+
+                    def sleep(seconds):
+                        slept.append(seconds)
+                        clock.t += seconds
+
+                    task.on_click, task.sleep = on_click, sleep
+                    entry = AbyssShadowsTask._start_challenge(task, SimpleNamespace(name='挑战'), 'elite', False)
+                self.assertEqual(entry, expected)
+                self.assertEqual(len(taps), taps_wanted)
+                self.assertEqual(15 in slept, gated and button_left)
+                if gated and button_left:
+                    self.assertGreaterEqual(taps[-1], 1015)     # 最后一下是在补等之后点的
+
+    def test_the_retry_after_a_rate_limit_clicks_the_challenge_even_if_its_text_hides_for_a_frame(self):
+        """限频提示闪过之后的重点是新一轮：第一下就该点下去（按钮文字恰好没读出来时点上次记下的位置），
+        不能因为上一轮补点过就当成「按钮已不在原位」而不点。"""
+        from src.tasks.AbyssShadowsTask import _CHALLENGE_BTN_RE
+        from unittest.mock import Mock
+
+        task = self._battle_task(mode="限时打满")
+        notice = (0.5, 0.33, '频繁点击，请稍后再试')
+        task.texts = [TAG, CHALLENGE_BTN, notice]
+        task.log_info = Mock()
+        state = {'clicks': 0, 'reads': 0}
+        real_ocr = task.ocr
+
+        def ocr(box=None, match=None, **kw):
+            hits = real_ocr(box=box, match=match, **kw)
+            if match is _CHALLENGE_BTN_RE and state['clicks']:
+                state['reads'] += 1
+                if state['reads'] == 2:                    # 限频后的第一下：按钮文字这一帧没读出来
+                    return []
+            return hits
+
+        def on_click(kind, key):
+            if kind == 'box' and key == '挑战':
+                state['clicks'] += 1
+                if state['clicks'] >= 2:
+                    task.texts = [BATTLE_HP]
+
+        task.ocr, task.on_click = ocr, on_click
+        with _window_clock(task):
+            clock_sleep = task.sleep
+
+            def sleep(seconds):
+                if seconds == 3:                           # 限频提示闪一下就没了，战斗没开
+                    task.remove_text(notice[2])
+                clock_sleep(seconds)
+
+            task.sleep = sleep
+            entry = AbyssShadowsTask._start_challenge(task, SimpleNamespace(name='挑战'), 'elite', False)
+        self.assertEqual((entry, state['clicks']), ('battle', 2))
+        task.log_info.assert_not_called()
+
     def test_close_monster_page_clicks_top_right_x(self):
         """关怪物页点右上红叉（通用 Daily_New_Cancel 复用）：左上返回箭头是外层地图页的
         组件，弹窗背景透明才看得见，点它关不掉怪物页。页没开着直接算已关、不点任何东西。"""
@@ -2197,24 +2359,38 @@ class LoopAndResumeTest(unittest.TestCase):
         self.assertFalse(loop._hunt_loop())
 
     def test_wait_assembly_enters_a_few_seconds_before_the_countdown_ends(self):
-        """倒计时剩 8 秒就放行进场（开战报、换队、走图都要时间），并记下集结结束的时刻；
-        还早、或集结提示在而倒计时读不出时，照旧等到「集结中」消失，不记结束时刻。"""
+        """倒计时连续两拍读到剩 10 秒以内就放行进场（开战报、换队、走图都要时间），并按后一拍的读数
+        记下集结结束的时刻；还早、或集结提示在而倒计时读不出时，照旧等到「集结中」消失，不记结束时刻。"""
         from unittest.mock import patch
 
-        for text, left in (('集结中 00:08', 8), ('集结中00:07', 7), ('集结中 0:05', 5), ('集结中 00:09', None),
-                           ('集结中 02:25', None), ('集结中 02:2S', None), ('集结中', None)):
+        for text, left in (('集结中 00:10', 10), ('集结中 00:08', 8), ('集结中00:07', 7), ('集结中 0:05', 5),
+                           ('集结中 00:11', None), ('集结中 02:25', None), ('集结中 02:2S', None), ('集结中', None)):
             with self.subTest(text=text):
                 task = _fake_task()
                 clock = [1000.0]
-                task.ASSEMBLY_WAIT = 2
+                task.ASSEMBLY_WAIT = 5
                 task.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
                 task.texts = [(0.51, 0.104, text)]
                 with patch('src.tasks.AbyssShadowsTask.time.time', side_effect=lambda: clock[0]):
                     self.assertEqual(task.wait_assembly(), 'ready' if left else 'failed')
-                self.assertEqual(task._assembly_ends, 1000.0 + left if left else None)
+                self.assertEqual(task._assembly_ends, 1000.0 + 2 + left if left else None)
+
+    def test_wait_assembly_needs_two_low_readings_in_a_row(self):
+        """倒计时单拍读错（三分零八秒读成八秒）不放行：连续两拍都读到剩得不多了才进场，
+        结束时刻按后一拍的读数记。"""
+        from unittest.mock import patch
+
+        task = _fake_task()
+        clock = [1000.0]
+        task.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+        readings = iter(['集结中 00:05', '集结中 03:08', '集结中 00:08', '集结中 00:06', '集结中 00:04'])
+        task._read_event_status = lambda: next(readings)
+        with patch('src.tasks.AbyssShadowsTask.time.time', side_effect=lambda: clock[0]):
+            self.assertEqual(task.wait_assembly(), 'ready')
+        self.assertEqual(task._assembly_ends, 1000.0 + 2 * 3 + 6)
 
     def test_lead_entry_holds_the_first_challenge_until_the_assembly_ends(self):
-        """倒计时剩 8 秒进场：主循环照常挑怪进场，第一场的「挑战」等集结结束（含余量）才点下去。"""
+        """倒计时剩 10 秒进场：主循环照常挑怪进场，第一场的「挑战」等集结结束（含余量）才点下去。"""
         from unittest.mock import patch
 
         task = self._loop_task(alive=lambda region: [task.CARDS[0]] if region == task._regions[0] else [])
@@ -2240,7 +2416,7 @@ class LoopAndResumeTest(unittest.TestCase):
         task.sleep, task.on_click, task.fight_card = sleep, on_click, fight
         with patch('src.tasks.AbyssShadowsTask.time.time', side_effect=lambda: clock[0]):
             self.assertTrue(task._hunt_loop())
-        self.assertEqual(tapped, [1011.0])          # 剩 8 秒 + 3 秒余量
+        self.assertEqual(tapped, [1013.0])          # 第二拍读到剩 8 秒 + 3 秒余量
 
     def test_wait_assembly_ignores_single_frame_miss(self):
         """「集结中」单帧漏读：下一拍又读到 → 继续等；连续两拍不见才放行
@@ -3263,9 +3439,20 @@ class AbyssOcrFrameTest(unittest.TestCase):
 
         task = self.task
         _set_vision_frame(task, '268')
-        with (patch.object(task, '_enabled', True), patch.object(task, 'ASSEMBLY_LEAD', 145)):
+        with (patch.object(task, '_enabled', True), patch.object(task, 'sleep'), patch.object(task, 'ASSEMBLY_LEAD', 145)):
             self.assertEqual(task.wait_assembly(), 'ready')
             self.assertAlmostEqual(task._assembly_ends - time.time(), 145, delta=5)
+
+    def test_a_walk_that_ends_in_the_target_scene_without_the_detail_page_is_told_from_a_lost_page(self):
+        """走完没等到「挑战」：人在目标暗域的场景里、怪物页没了（取证帧，白藏主暗域）→ 到站后详情页
+        没有重新弹出来，从战报再点开就能接着打。怪物页开着、战斗里、或人在别的暗域都不算。"""
+        task = self.task
+        for frame, destination, expected in (('363', '白藏主暗域', True), ('363', '神龙暗域', False),
+                                             ('270', '神龙暗域', False), ('271', '神龙暗域', False),
+                                             ('362', '黑豹暗域', False)):
+            with self.subTest(frame=frame, destination=destination):
+                _set_vision_frame(task, frame)
+                self.assertEqual(task._arrived_without_page(destination), expected)
 
     def test_cross_region_prompt_must_match_requested_region(self):
         from unittest.mock import patch

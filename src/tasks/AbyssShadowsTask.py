@@ -296,8 +296,10 @@ class AbyssShadowsTask(BaseBattleTask):
     LOW_HP_TACTICS = ['延后补打', '摸一下']  # 首项是旧配置值，界面显示「补打」。
     DEFAULT_CROSS_REGION_HP = 80
     ASSEMBLY_WAIT = 240                             # 集结期兜底上限（官方 3 分钟 + 余量）
-    ASSEMBLY_LEAD = 8     # 集结倒计时剩这么多秒就先进场：开战报、换队、走图都要时间
+    ASSEMBLY_LEAD = 10    # 集结倒计时连续两拍读到剩这么多秒就先进场：开战报、换队、走图都要时间
     ASSEMBLY_MARGIN = 3   # 倒计时读数有舍入和识别延迟，读数归零后再等这么久才点「挑战」
+    # 提前进场的那一场点了「挑战」没反应：集结可能比倒计时读数晚结束，过这么久再重点一次
+    GATED_RETRY_WAIT = 15
     STALL_GIVEUP = 3                                # 同一只怪连续未读到正分的场数上限
     # 活动结束时正在进行的挑战也会结算，只需预留进场和首轮出手时间。
     CHALLENGE_SECS = 30 * 60
@@ -652,8 +654,23 @@ class AbyssShadowsTask(BaseBattleTask):
                                time_out=4, settle_time=0, raise_if_not_found=False):
             self.log_warning(f"无法确认本次消费将开启「{diff}」难度的狭间暗域", screenshot=True)
             return False
-        # 正文与「确定」在连续两帧同帧在场才点，以正文连续两帧消失确认生效
-        if not self._confirm_popup(prompt, what="开启确认"):
+        # 正文与「确定」在连续两帧同帧在场才点，以正文连续两帧消失确认生效。
+        # 被别的寮集体活动挡住时提示压上来、弹窗不关：不再重点，点「取消」收场。
+        # 提示只停几秒，等到时见到就记下，之后一律按已收场处理，原因说明和收场不依赖它还在
+        blocked = []
+
+        def blocked_by_other_activity():
+            if not blocked and self.guild_activity_busy():
+                blocked.append(True)
+            return bool(blocked)
+
+        if not self._confirm_popup(prompt, what="开启", stop=blocked_by_other_activity):
+            if blocked:
+                self.log_warning("寮里同时还有别的集体活动在进行，狭间暗域现在开不了"
+                                 "（游戏提示「同一时间只能开启一个阴阳寮集体活动」）", notify=True)
+            else:
+                self.log_warning("点了「确定」后开启弹窗还在，狭间暗域没有开启", screenshot=True)
+            self._confirm_popup(prompt, _CANCEL_RE, what="开启")     # 弹窗留着就点「取消」收场
             return False
         if self.wait_until(lambda: self.select_page_state() == 'open', time_out=10, settle_time=0,
                            raise_if_not_found=False):
@@ -761,24 +778,29 @@ class AbyssShadowsTask(BaseBattleTask):
         return text
 
     def wait_assembly(self):
-        """连续两帧没有集结提示才放行；倒计时读到剩余不超过 ASSEMBLY_LEAD 秒也放行，
+        """连续两帧没有集结提示才放行；倒计时连续两拍都读到剩余不超过 ASSEMBLY_LEAD 秒也放行，
         先去开战报、换队和走图，到「挑战」前再等集结结束（见 _wait_assembly_over）。
         活动已结束时返回 finish。"""
         deadline = time.time() + self.ASSEMBLY_WAIT
         texts = ''
-        clear = 0
+        clear = lead = 0
         while time.time() < deadline and self.enabled:
             texts = self._read_event_status()
             if _FINISH_RE.search(texts):
                 return 'finish'
-            if _ASSEMBLY_RE.search(texts):
+            left = _assembly_seconds_left(texts) if _ASSEMBLY_RE.search(texts) else None
+            if left is not None and left <= self.ASSEMBLY_LEAD:
+                # 连续两拍都读到剩得不多了才放行：单拍读错（把三分零八秒读成八秒）不能就这么闯进去
                 clear = 0
-                left = _assembly_seconds_left(texts)
-                if left is not None and left <= self.ASSEMBLY_LEAD:
+                lead += 1
+                if lead >= 2:
                     self._assembly_ends = time.time() + left
                     self.log_info(f"集结还剩 {left} 秒，先进场挑怪、走图，到「挑战」前再等集结结束")
                     return 'ready'
+            elif _ASSEMBLY_RE.search(texts):
+                clear = lead = 0
             else:
+                lead = 0
                 clear += 1
                 if clear >= 2:
                     return 'ready'
@@ -903,7 +925,23 @@ class AbyssShadowsTask(BaseBattleTask):
         return None
 
     def fight_card(self, card, key, defer_hp=False, early_exit=True, require_reward=False, can_claim=True):
-        """从战报进入怪物页并挑战。返回状态和本场伤害，延后时返回血量。"""
+        """从战报进入怪物页并挑战。返回状态和本场伤害，延后时返回血量。
+        走到怪物跟前详情页却没有重新弹出来时（实测偶发），从战报把这只怪的页面再点开一次：
+        人已在跟前，这回直接是「挑战」；再打不开就按打不开跳过这一只，不按失败结束整个任务。"""
+        for attempt in range(2):
+            status, damage = self._fight_from_report(card, key, defer_hp=defer_hp, early_exit=early_exit,
+                                                     require_reward=require_reward, can_claim=can_claim)
+            if status != 'reopen':
+                return status, damage
+            if attempt:
+                break
+            self.log_info(f"{key} 到站后详情页没有重新弹出来，从战报再点开一次")
+        self.log_warning(f"从战报再点开 {key} 也没能开打，本轮先跳过这一只", screenshot=True)
+        self.snapshot(f"详情页未重开-{key}")
+        return 'dead', None
+
+    def _fight_from_report(self, card, key, defer_hp=False, early_exit=True, require_reward=False, can_claim=True):
+        """从战报点开怪物页，核对类型、奖励名额和血量后开打。走图到站详情页没重开的返回 'reopen'。"""
         region = key.rsplit('#', 1)[0]
         for attempt in range(2):
             selected = self._switch_region_via_report(region)
@@ -1034,6 +1072,8 @@ class AbyssShadowsTask(BaseBattleTask):
         entry = 'ready'
         if button.name == '前往':
             entry, button = self._await_challenge(card, region_key, require_reward, go_button=button)
+            if entry == 'reopen':
+                return 'reopen', None
         if entry == 'ready' or entry in ('battle', 'settlement', 'prepare'):
             # 走图途中「挑战」也可能已被点下（见 _await_challenge）：没经过 _start_challenge，
             # 本场身份同样先记下，崩溃恢复和补等结算才认得出这一场。
@@ -1131,7 +1171,11 @@ class AbyssShadowsTask(BaseBattleTask):
             taps.append(1)
 
         taps = []
-        for attempt in range(2):
+        retries = 0
+        # 提前进场的那一场：集结按倒计时读数等过了，读数偏早时这一下点在集结期里，游戏不回应
+        gated = self._assembly_ends is not None
+        while True:
+            taps.clear()
             self._check_finish()
             if self._finish:
                 return 'finish'
@@ -1154,10 +1198,17 @@ class AbyssShadowsTask(BaseBattleTask):
             if reply in ('battle', 'prepare', 'settlement'):
                 return reply
             if reply != 'busy':
+                if (reply is None and gated
+                        and self.ocr(match=_CHALLENGE_BTN_RE, box=self.box_of_screen(*self.GO_BOX))):
+                    gated = False
+                    self.log_info(f"点了「挑战」没有反应，集结可能还没结束，过 {self.GATED_RETRY_WAIT} 秒再重点一次")
+                    self.sleep(self.GATED_RETRY_WAIT)
+                    continue
                 self.log_warning("挑战后未看到准备、战斗或结算画面")
                 return self._entry_timeout()
-            if attempt:
+            if retries:
                 break
+            retries += 1
             self.sleep(3)
             reply = self._challenge_reply()
             if reply in ('finish', 'battle', 'prepare', 'settlement'):
@@ -1224,11 +1275,13 @@ class AbyssShadowsTask(BaseBattleTask):
         # 点了也还有消失信号的补点兜底，总好过卡在弹窗上空等
         return (getattr(self, '_popup_last_frame', None), hit) if hit else None
 
-    def _confirm_popup(self, prompt, button_re=_OK_RE, *, what="弹窗"):
+    def _confirm_popup(self, prompt, button_re=_OK_RE, *, what="弹窗", stop=None):
         """点掉正文匹配 prompt 的弹窗按钮：按钮连续两帧稳定才点，以正文连续两帧消失
         确认生效（click_entry_confirm 消失信号），未生效自动补点，补点时重新定位按钮。
-        返回弹窗是否已关闭。"""
+        返回弹窗是否已关闭。stop 给出时，等待中它返回 True 就不再等、不再补点，直接按未关闭
+        返回，弹窗留给调用方收场（点「开启」被别的寮集体活动挡住时提示压上来，再点也关不掉）。"""
         box = self.box_of_screen(*(self.POPUP_CANCEL_BOX if button_re is _CANCEL_RE else self.POPUP_OK_BOX))
+        stopped = []
 
         def click_button():
             found = self._stable_popup_button(prompt, button_re, box)
@@ -1236,9 +1289,16 @@ class AbyssShadowsTask(BaseBattleTask):
                 frame, hit = found
                 self._click_on_frame(frame, self.click_box, hit, after_sleep=0.3)
 
+        def gone():
+            if stop and stop():
+                stopped.append(True)
+                return True
+            return prompt.search(self._popup_text()) is None
+
         closed = self.click_entry_confirm(
-            click_button, lambda: prompt.search(self._popup_text()) is None,
-            window=2, attempts=3, poll_range=(0.3, 0.4), signal='disappear', pre_check=False)
+            click_button, gone, window=2, attempts=3, poll_range=(0.3, 0.4), signal='disappear', pre_check=False)
+        if stopped:
+            return False
         if not closed:
             self.log_warning(f"{what}确认弹窗未能关闭", screenshot=True)
         return closed
@@ -1249,7 +1309,8 @@ class AbyssShadowsTask(BaseBattleTask):
 
     def _await_challenge(self, card, region_key, require_reward=False, go_button=None):
         """从点「前往」或弹窗确认开始等走图，挑战按钮出现即返回；走图途中「挑战」已被点下
-        （补点误中等）时返回战斗、准备或结算状态，由调用方接着打。
+        （补点误中等）时返回战斗、准备或结算状态，由调用方接着打；到站后详情页没有重新弹出来
+        （人已在目标暗域的场景里）返回 'reopen'，由调用方从战报再点开一次。
         go_button 给出时由本方法点「前往」：同区点完直接出「挑战」，跨区先出确认弹窗。
         两条链路都走统一补点（click_entry_confirm）——「前往」以「弹窗或挑战按钮出现」
         为生效信号，弹窗「确定」以正文连续两帧消失为生效信号。"""
@@ -1333,9 +1394,18 @@ class AbyssShadowsTask(BaseBattleTask):
                 if result != 'confirmed':
                     return result, None
             confirmed.add(prompt)
+        entry = self._entry_timeout()
+        if entry == 'failed' and self.enabled and self._arrived_without_page(destination):
+            return 'reopen', None
         self.log_warning("前往后没等到「挑战」按钮", screenshot=True)
         self.snapshot(f"等挑战超时-{region_key}")
-        return self._entry_timeout(), None
+        return entry, None
+
+    def _arrived_without_page(self, destination):
+        """走完没等到「挑战」、也不在战斗里：人已在目标暗域的场景里（顶栏读得到区名）而怪物页
+        没开着——到站后详情页没有重新弹出来。从战报再点开就能接着打，不算进场失败。"""
+        return (self._current_region_name() == destination
+                and not self._monster_page_open() and self._fight_underway() is None)
 
     def _entry_timeout(self):
         """仅进场未响应时根据活动时间收尾，战斗或结算失败须单独报告。"""
