@@ -32,6 +32,7 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
 - 「队长」创建仅限邀请的房间，再邀请设置中的好友。等好友时长内好友全部进队才开战，期间会重发邀请；
   到时仍有人未进队就退出房间结束任务。需要填写好友；不邀请好友请用「公开组队」或「自动匹配」。
 - 「自动匹配」加入系统匹配的队伍。排队超时会取消匹配。房主未开战或房间解散时，还有场次就重新匹配；
+  一场打完房间散了，先等房主重新邀请（20 秒内），接到就回同一个队接着打，等不到再重新匹配。
   匹配成功后原房主退出时本方会接任房主，等路人入队后点「挑战」代为开战（空房不点），续场等上一场的队友都回房再开。
 - 「公开组队」建公开房（所有人可进），有路人入队就点「挑战」开战，空房不点；续场等上一场的队友都回房再开，
   有人一直不回则等 30 秒后按到场的人开战。无人入队到房间自动离开就重建，连续两轮无人按收工处理。好友配置被忽略。
@@ -49,7 +50,7 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
             ]),
             ("自动匹配", [
                 ("step", "自动匹配进房，等待开战"),
-                ("step", "房主未开战或房间解散时，剩余场次重新匹配"),
+                ("step", "房主未开战或房间解散时，剩余场次重新匹配", "解散后先等房主重新邀请，接到就回房续打"),
                 ("step", "原房主退出接任房主：等路人入队后点「挑战」代为开战，空房不点"),
             ]),
             ("公开组队", [
@@ -131,6 +132,10 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
         return bool(self.leader_battle())
 
     # ---------- 差异钩子 ----------
+
+    def _reinvite_target(self):
+        """只接石距的重新邀请。"""
+        return "石距"
 
     def _invite_targets(self):
         """公开组队等任意路人入队，不按好友名单等待/邀请。"""

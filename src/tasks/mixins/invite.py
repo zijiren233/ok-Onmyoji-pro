@@ -53,6 +53,8 @@ class FriendInviterMixin:
     DEFAULT_LABEL_BOX: tuple[float, float, float, float] = (0.43, 0.45, 0.60, 0.56)    # 弹窗「默认」勾选项文字
     DEFAULT_CONFIRM_BOX: tuple[float, float, float, float] = (0.31, 0.50, 0.69, 0.79)  # 弹窗「确定」按钮带
     MEMBER_CONFIRM_TIMEOUT: int = 10                # 队员侧等「默认接受」出现的上限（新房间首场结算后）
+    # 队员侧本次运行已经确认过「默认接受」：同一位房主之后不会再问，不再为它登记弹窗、等长窗口
+    _default_accept_done = False
     # 公开房（身份「公开组队」）等任意路人入队的上限。无人入队回大厅重建，连续
     # EMPTY_ROOM_ROUNDS 轮按收工。游戏侧空房约 5 分钟自动离开/自动开始，通常先于上限结束等待
     PUBLIC_JOIN_WAIT: int = 330
@@ -293,7 +295,8 @@ class FriendInviterMixin:
         """本身份在新房间首场结算后会遇到的默认邀请询问，登记成弹窗巡检（sweep_prompts）的
         (名称, 识别, 处理)。只有声明了「默认邀请」设置键的玩法才有。
         - 队长：默认邀请弹窗
-        - 队员：邀请条上的「默认接受」；设置为「每次询问」时不登记，不碰它，下一场照常询问
+        - 队员：邀请条上的「默认接受」；设置为「每次询问」或这次运行里已经确认过时不登记，
+          不碰它，下一场照常询问
         - 自动匹配进房可能是队员也可能是房主：两种都登记，谁出现处理谁"""
         if "Default Invite" not in self.default_config:
             return []
@@ -306,10 +309,12 @@ class FriendInviterMixin:
         return []
 
     def _sees_default_accept(self):
-        """本身份首场后会不会被问「默认接受」：看得到这条询问的队员侧身份，且没设成
-        「每次询问」。等它的窗口比别的弹窗长，只在该等它的时候才用。"""
+        """本身份首场后会不会被问「默认接受」：看得到这条询问的队员侧身份，没设成
+        「每次询问」，而且这次运行里还没替这位房主确认过。等它的窗口比别的弹窗长，
+        只在该等它的时候才用。"""
         role = self.config.get("UserStatus")
-        return role in self.DEFAULT_INVITE_ROLES and role != "队长" and self._default_invite_on()
+        return (role in self.DEFAULT_INVITE_ROLES and role != "队长"
+                and self._default_invite_on() and not self._default_accept_done)
 
     def _default_invite_prompt(self):
         """队长侧：游戏询问是否默认邀请这位队友。勾选默认=先把「默认」勾上再点确定，
@@ -322,18 +327,24 @@ class FriendInviterMixin:
 
         return ('默认邀请', lambda frame: self._text_on(frame, '默认', self.DEFAULT_LABEL_BOX), handle)
 
-    def _default_accept_prompt(self):
-        """队员侧：邀请条上的「默认接受」。点它，再把它引出的确认弹窗（勾选框+确定）
-        一次做完——引出来的确认是点击的结果，由本处理自己等。"""
-        def handle(hit, frame):
-            if not self._click_on_frame(frame, self.click_box, hit, after_sleep=1):
-                return
-            self.log_info("已点「默认接受」")
-            if self.wait_click_feature('Leader_Invitation', threshold=0.7,
+    def _confirm_default_accept(self, hit, frame):
+        """队员侧：点邀请条上的「默认接受」，再把它引出的确认弹窗（勾选框+确定）一次做完
+        ——引出来的确认是点击的结果，由本方法自己等。确认点完才记下这位房主已默认接受。"""
+        if not self._click_on_frame(frame, self.click_box, hit, after_sleep=1):
+            return False
+        self.log_info("已点「默认接受」")
+        if not self.wait_click_feature('Leader_Invitation', threshold=0.7,
                                        box=self.B('Leader_Invitation'),
                                        raise_if_not_found=False, time_out=6, after_sleep=1):
-                if not self.ocr_and_click('确定', time_out=6, box=self.box_of_screen(0.45, 0.45, 0.70, 0.70)):
-                    self.log_warning("默认接受确认弹窗找不到「确定」")
+            self.log_warning("默认接受的确认弹窗没有出现")
+            return False
+        if not self.ocr_and_click('确定', time_out=6, box=self.box_of_screen(0.45, 0.45, 0.70, 0.70)):
+            self.log_warning("默认接受确认弹窗找不到「确定」")
+            return False
+        self._default_accept_done = True
+        return True
 
+    def _default_accept_prompt(self):
+        """队员侧：邀请条上的「默认接受」。确认一次做完，见 _confirm_default_accept。"""
         return ('默认接受', lambda frame: self._feature_on(frame, 'Member_Confirm', self.B('Member_Confirm')),
-                handle)
+                lambda hit, frame: self._confirm_default_accept(hit, frame))

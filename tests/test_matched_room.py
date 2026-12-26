@@ -419,6 +419,55 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertFalse(t._attempts_exhausted)
         self.assertEqual(t.in_home_calls, 1)      # 收尾统一回主页一次
 
+    def test_a_matched_member_takes_the_hosts_new_invite_before_rematching(self):
+        """匹配进的房本方是队员：打完一场房间散了，房主多半会重新邀请——年兽的邀请条一出就点
+        「接受」回同一个队接着打，不退回大厅重新匹配；条上写的是别的副本就不接，照旧重新匹配。"""
+        for card, done, matches in (('年兽', True, 0), ('石距', False, 1)):
+            with self.subTest(card=card):
+                t = self._room_task(in_room=True)
+                t.config["AttackNumber"] = 2
+                t.frame = FakeFrame()
+                t.ready_drum_button = lambda rect=None: None     # 人在庭院：没有准备鼓
+                t.battle_controls_visible = lambda: False
+                t._round_host = False                            # 上一场是队员视角
+                t._lock_team = Mock()
+                rounds = []
+
+                def fake_round(page):
+                    rounds.append(page)
+                    t.remove_text('协战队伍')                    # 打完即散，人回庭院
+                    t.features = [(0.5, 0.4, 'Home_Town')]
+                    if len(rounds) == 1:                         # 房主的重新邀请
+                        t.features.append((0.11, 0.505, 'Invitation_Confirm'))
+                        t.add_text(0.33, 0.55, card)
+                    return True
+
+                t._matched_round = fake_round
+                t.on_click = lambda kind, key: (t.features.clear(), t.add_text(0.122, 0.057, '协战队伍'))
+                match = Mock(return_value=False)
+                self.assertEqual(t._matched_room_battle(match), done)
+                self.assertEqual(match.call_count, matches)
+                self.assertEqual(rounds, ['room', 'room'] if done else ['room'])
+                self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')] if done else [])
+
+    def test_a_matched_host_who_lost_the_room_rematches_without_waiting_for_an_invite(self):
+        """上一场本方是房主：没人会给房主发邀请，散了直接重新匹配，邀请条在也不点。"""
+        t = self._room_task(in_room=True)
+        t.config["AttackNumber"] = 2
+        t.frame = FakeFrame()
+        t.ready_drum_button = lambda rect=None: None
+        t.battle_controls_visible = lambda: False
+        t._round_host = True
+        t._lock_team = Mock()
+        t.remove_text('协战队伍')
+        t.features = [(0.5, 0.4, 'Home_Town'), (0.11, 0.505, 'Invitation_Confirm')]
+        t.add_text(0.33, 0.55, '年兽')
+        t._matched_round = lambda page: True
+        match = Mock(return_value=False)
+        self.assertFalse(t._matched_room_battle(match))
+        match.assert_called_once()
+        self.assertEqual(t.clicks, [])
+
     def test_disband_before_ready_rematches_even_after_challenge_click(self):
         from unittest.mock import Mock
 

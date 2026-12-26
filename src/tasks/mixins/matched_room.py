@@ -6,6 +6,7 @@ class MatchedRoomBattleMixin:
     MATCH_READY_WAIT = 120      # 等待准备页或战斗界面
     STUCK_ROOM_ROUNDS = 3       # 连续这么多轮没能开战又退不出房间就结束任务
     _round_entered = False      # 已看到准备页或战斗界面
+    _round_host = None          # 上一场在房间里是不是房主视角（结算后散房时决定等不等重新邀请）
 
     def _matched_room_battle(self, match):
         """用 match 进入房间，开战前散房就重新匹配。结算成功才累计场次。"""
@@ -21,6 +22,10 @@ class MatchedRoomBattleMixin:
                     return False
             else:
                 page = 'room' if self._still_in_room() else 'rejoin'
+            if page == 'rejoin' and self._round_host is False and self._member_room_or_reinvite() == 'room':
+                # 上一场是跟着别人打的：房间散了房主可能随即重新邀请（跨区房主打完就散队），
+                # 先接它回同一个队接着打，等不到再走下面的重新匹配
+                page = 'room'
             if page == 'rejoin' and not self._rejoin_matched_room(match):
                 if getattr(self, '_attempts_exhausted', False):
                     # 匹配被入场幂等否决（大厅角标=今日已打完）：按完成收工
@@ -66,7 +71,9 @@ class MatchedRoomBattleMixin:
             self.log_info("战斗结束后已不在房间，回主页重新匹配")
             self.in_home_and_back()
         if match():
-            self._mark_room_entered()     # 新的一间房：首场后的默认邀请会再来一次，锁态重新认
+            # 新的一间房：首场后的默认邀请会再来一次，锁态重新认；换了一位房主，默认接受也要重问
+            self._mark_room_entered()
+            self._default_accept_done = False
             return True
         return False
 
@@ -77,6 +84,7 @@ class MatchedRoomBattleMixin:
             # 本方是房主视角（右下有「挑战」键，空房时是灰键）时等有人进队再点；队员视角没有
             # 这个键，这里等的是房主开战（房间消失）或散房
             host = self.room_host_view()
+            self._round_host = host
             state = self.wait_room_start_clickable(
                 self.MATCH_ROOM_READY_WAIT if host else self.MATCH_READY_WAIT)
             if state == 'limit':

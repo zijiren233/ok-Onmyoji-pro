@@ -46,7 +46,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
   任一步失败即结束不回落。注意：选「壹层」时目标在二级层列的可见范围之外会直接
   失败（二级列滚动暂不支持，拾层实测可见）。
 - 队员原地等待队长邀请，不进入探索页面。每进一个新房间，首场结束后游戏询问是否默认邀请或默认接受这位队友，
-  按「默认邀请」设置勾选或不勾。
+  按「默认邀请」设置勾选或不勾。每场打完房间散了就等队长重新邀请，接到回房续打，等满 20 秒没有按散队收工。
 - 觉醒选层页有「队伍预设」选队出战（同时替换御魂和队伍）：单人模式选层后自动按
   队伍名换队，失败即结束任务；队长/队员模式暂未接入自动换队（预设开启时任务开始
   会先在式神录套御魂，失败即结束；面板换队未接入时按当前锁定阵容继续）。
@@ -85,6 +85,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                 ("dec", "收到邀请?", [
                     ("是", [
                         ("step", "Member_battle：跟随进战", "首场检测自动；首场后按「默认邀请」设置点「默认接受」"),
+                        ("step", "每场打完房间散了就等队长重新邀请，接到回房续打，等不到收工"),
                     ]),
                     ("否", [
                         ("step", "等待邀请超时 → return False"),
@@ -241,3 +242,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
             self.log_info("大厅路已在房间，跳过场景建队")
             return True
         return super().leader_page()
+
+    def _reinvite_target(self):
+        """队员只接觉醒的重新邀请；层随队长，不核对到层。"""
+        return "觉醒"

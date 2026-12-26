@@ -15,6 +15,7 @@ class NianBeastTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, B
 任务在组队大厅选择「年兽」，使用「自动匹配」加入队伍。默认挑战 2 场。
 ## 匹配和阵容
 - 「匹配等待上限」默认 120 秒。等待超时会取消匹配，房主未开战或房间解散时会重新匹配。
+  一场打完房间散了，先等房主重新邀请（20 秒内），接到就回同一个队接着打，等不到再重新匹配。
 - 开启预设并填写队伍名后，任务先在式神录应用御魂。队伍名留空时使用当前配置。"""
     FLOW_CHART = [
         ("start", "在庭院开启加成，按设置应用御魂"),
@@ -22,7 +23,7 @@ class NianBeastTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, B
         ("step", "进入协战房间，等待队友，准备战斗"),
         ("loop", "按次数和时限连战", [
             ("step", "开启自动战斗，结算后记录已完成场次"),
-            ("step", "房间解散后重新匹配"),
+            ("step", "房间解散后重新匹配", "解散后先等房主重新邀请，接到就回房续打"),
         ]),
         ("end", "达到目标、次数用完或体力不足时返回庭院"),
     ]
@@ -71,4 +72,8 @@ class NianBeastTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, B
         return bool(self._matched_room_battle(
             match=lambda: self.auto_match("年兽", wait=self.config.get("Match Wait"),
                                           on_selected=lambda: self._hub_badge_veto("年兽"))))
+
+    def _reinvite_target(self):
+        """只接年兽的重新邀请。"""
+        return "年兽"
 

@@ -1,9 +1,10 @@
 """用游戏截图回放组队、副本、探索和罪狱试炼的页面识别。"""
+import re
 import time
 from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE
-from tests._vision_frames import VisionFrameTest
+from tests._vision_frames import VisionFrameTest, requires_local_frames
 
 if OK_AVAILABLE:
     from src.config import config
@@ -402,3 +403,47 @@ class GameplayFrameTest(VisionFrameTest):
         sequence = iter(('67', '211'))
         task.click_rect_random = lambda *a, **kw: self.set_frame(next(sequence))
         self.assertEqual(task.Find_finish(1), 1)
+
+
+@requires_local_frames('346')
+class InviteCardFrameTest(VisionFrameTest):
+    """跨区非好友发来的组队邀请：邀请条上叠着一行好友申请，组队邀请那一行连同「接受」绿勾和
+    「默认接受」齿轮整体下移一个行高。两个按钮的搜索框要同时盖住叠行与不叠行两种摆法。"""
+
+    # 两个按钮在叠行实帧上的落点（1920x1080 像素）与模板取帧时首行的落点
+    STACKED = {'Member_Confirm': (305, 498, 408, 592), 'Invitation_Confirm': (179, 517, 250, 576)}
+    FIRST_ROW = {'Member_Confirm': (305, 337), 'Invitation_Confirm': (179, 356)}
+
+    def _single_row_card(self):
+        """把叠行实帧上的两个按钮贴到没有叠行时的首行位置。"""
+        self.set_frame('346')
+        stacked = self.executor.frame
+        self.set_frame('175')                     # 没有邀请条的庭院
+        image = self.executor.frame.copy()
+        for name, (x1, y1, x2, y2) in self.STACKED.items():
+            x, y = self.FIRST_ROW[name]
+            image[y:y + y2 - y1, x:x + x2 - x1] = stacked[y1:y2, x1:x2]
+        self.set_image(image)
+
+    def test_both_buttons_are_found_on_a_stacked_and_on_a_single_row_card(self):
+        task = self.task(SoulZonesTask)
+        task.config.update(UserStatus='队员', **{'Default Invite': '勾选默认'})
+        for layout, band in (('首行', (0.28, 0.36)), ('叠行', (0.44, 0.52))):
+            with self.subTest(layout=layout):
+                self._single_row_card() if layout == '首行' else self.set_frame('346')
+                hits = {name: task.find_one(name, threshold=0.7, box=task.B(name)) for name in self.STACKED}
+                self.assertTrue(all(hits.values()), hits)
+                self.assertTrue(all(band[0] < hit.y / 1080 < band[1] for hit in hits.values()),
+                                {name: hit.y / 1080 for name, hit in hits.items()})
+        # 叠行实帧上其余判据：结算后的巡检认得出「默认接受」，绿勾那一行读得到副本名
+        self.set_frame('346')
+        self.assertEqual([name for name, detect, _ in task._settle_prompts() if detect(task.frame)], ['默认接受'])
+        accept = task.find_one('Invitation_Confirm', threshold=0.7, box=task.B('Invitation_Confirm'))
+        box = task._reinvite_text_box(accept)
+        self.assertTrue(task.ocr(match=re.compile('悲鸣'), box=box, frame=task.frame))
+        self.assertFalse(task.ocr(match=re.compile('神罚'), box=box, frame=task.frame))
+        for number in ('175', '161', '155'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual([task.find_one(name, threshold=0.7, box=task.B(name)) for name in self.STACKED],
+                                 [None, None])

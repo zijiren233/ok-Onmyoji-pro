@@ -33,6 +33,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     「自动匹配」身份由 MatchedRoomBattleMixin 接管进房、开战与重配（_rematch_room）。
     每进一个新房间（建队、重建、重新匹配），首场结算后游戏都会问一次默认邀请/默认接受，
     连同玩法自己的弹窗一趟同帧巡检收掉；同一房间的续场不再问，也就不再等。
+    队员侧一场打完房间可能已经散了（跨区房主打完会散队、再重新邀请）：原地等房主的重新
+    邀请，在邀请条上点「接受」回房续打，等不到才收工（_member_room_or_reinvite）。
 
     页面「队伍预设」面板换队：单人模式进副本选层页后自动按预设选队出战
     （_apply_alone_page_preset，面板几何见 PANEL_* 类属性）；队长/队员模式在
@@ -117,6 +119,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     def _humanize_reset(self):
         super()._humanize_reset()
         self._prep_preset_done = False
+        self._default_accept_done = False
 
     # ── 匹配/协战房间战斗链几何（同族实测同框，
     #    原 BaseTeamDungeonTask/TrueOrochiTask/matched_room 三处重声明，单源化） ──
@@ -394,6 +397,91 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     # 队员接受邀请后等房间画出来的上限（秒），与队长建队后确认进房的窗口同口径
     MEMBER_LANDING_WAIT = 8
 
+    # 队员侧一场打完房间已经散了：等房主重新邀请的上限（秒）。跨区房主打完会散队重新邀请；
+    # 等到头也没有就按散房收工或重新匹配
+    MEMBER_REINVITE_WAIT = 20
+    # 邀请条「接受」绿勾右侧的文字带（x1, x2；y 贴着绿勾所在那一行）：邀请人的昵称和副本名
+    REINVITE_TEXT_X = (0.23, 0.62)
+    REINVITE_TEXT_HALF_HEIGHT = 0.075
+
+    def _reinvite_target(self):
+        """接重新邀请之前核对邀请条上写的是不是本任务要打的副本，返回要在绿勾那一行找到的
+        名字；None=不核对。"""
+        return None
+
+    def _reinvite_text_box(self, accept):
+        """绿勾所在那一行右侧的文字带（已换算的屏幕框）。"""
+        height = self.frame.shape[0]
+        middle = (accept.y + accept.height / 2) / height
+        return self.box_of_screen(self.REINVITE_TEXT_X[0], middle - self.REINVITE_TEXT_HALF_HEIGHT,
+                                  self.REINVITE_TEXT_X[1], middle + self.REINVITE_TEXT_HALF_HEIGHT)
+
+    def _reinvite_card(self, target):
+        """这一帧上的组队邀请条：「接受」绿勾在，而且（要核对时）同一行写着要打的副本名，
+        返回绿勾框；别的副本的邀请和没有邀请条都返回 None。"""
+        accept = self.find_one('Invitation_Confirm', threshold=0.7, box=self.B('Invitation_Confirm'))
+        if not accept or not target:
+            return accept
+        return accept if self.ocr(match=re.compile(re.escape(target)), frame=self.frame,
+                                  box=self._reinvite_text_box(accept)) else None
+
+    def _member_room_or_reinvite(self):
+        """队员侧一场打完人还在不在队里，返回现在在哪：
+        - 'room'：在房间里。还在原来的队，或者房间散了、接了房主的重新邀请回到他的新房——
+          接到的算一个新房间，首场后照例收默认接受这类询问
+        - 'battle'：队还在，下一场已经开打（准备页/战斗）
+        - None：房间散了，等到头也没等来房主的重新邀请
+        房间散了就在原地等邀请条，一出就点「接受」。设了「勾选默认」而这位房主的默认接受
+        还没确认过的，先把邀请条上的齿轮连同它引出的确认做完——之后游戏自动接受，多半
+        等不到点绿勾。"""
+        if self._still_in_room():
+            return 'room'
+        if self._left_room_for_battle():
+            return 'battle'
+        target = self._reinvite_target()
+
+        def landing():
+            # 等的这几秒里队长也可能直接开下一场（房间没散，只是上一拍标题没读出来）
+            if self._left_room_for_battle():
+                return 'battle'
+            if self._room_title_on():
+                return 'room'
+            return self._reinvite_card(target) or None
+
+        page = self.wait_until(landing, time_out=self.MEMBER_REINVITE_WAIT, settle_time=0,
+                               raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
+        if not page:
+            if target and self.find_one('Invitation_Confirm', threshold=0.7, box=self.B('Invitation_Confirm')):
+                self.log_info(f"邀请条上写的不是{target}，不接")
+            else:
+                self.log_info(f"{self.MEMBER_REINVITE_WAIT} 秒内没有等到房主的重新邀请")
+        elif page != 'battle' and page != 'room':
+            if self._sees_default_accept():
+                gear = self.find_one('Member_Confirm', threshold=0.7, box=self.B('Member_Confirm'))
+                if gear:
+                    self._confirm_default_accept(gear, self.frame)
+            box = self.B('Invitation_Confirm')
+            clicked = False
+            for _ in range(2):
+                # 确认过默认接受的游戏可能已经把人放进了房间，邀请条不在了；还在就点「接受」
+                hit = self.find_one('Invitation_Confirm', threshold=0.7, box=box)
+                if hit:
+                    clicked = True
+                    self.click_box(hit, after_sleep=1)
+                    self.log_info("已接受房主的重新邀请")
+                if self._room_title_visible(time_out=self.MEMBER_LANDING_WAIT):
+                    page = 'room'
+                    break
+            else:
+                self.snapshot('重新邀请-没回到房间')
+                self.log_warning('接受了房主的重新邀请却没有回到房间' if clicked
+                                 else '邀请条已经不见了，人却没有进入房间')
+                return None
+        if page == 'room':
+            self._mark_room_entered()
+            self.log_info("已回到房间")
+        return page
+
     def _lock_team(self, lock: bool = True):
         """同一房间续场时沿用已确认的阵容锁，一间房只认一次。首场要在准备页换队时反过来
         先解锁：锁定状态下点「挑战」直接开打，不出准备页。"""
@@ -641,6 +729,10 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("队员跟随")
+                break
+            # 一场打完房间散了：等房主重新邀请再跟，等满也没有才收工
+            if self.count > 1 and not self._member_room_or_reinvite():
+                self.log_info("队伍已散，队员收工")
                 break
             self._lock_team()
             state = self._prepare_dungeon_round()
