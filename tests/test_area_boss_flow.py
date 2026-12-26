@@ -1,0 +1,325 @@
+"""地域鬼王的挑鬼王与挑战循环：每只打一场逐只往后换、被拒与没开战的收尾口径、排除规则、难度调节。"""
+import unittest
+from itertools import chain, repeat
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from tests._support import requires_ok
+
+
+@requires_ok
+class AreaBossFlowTest(unittest.TestCase):
+    def setUp(self):
+        from src.tasks.AreaBossTask import AreaBossTask
+
+        self.cls = AreaBossTask
+        self.addCleanup(setattr, AreaBossTask, '_capped_day', None)
+        AreaBossTask._capped_day = None
+        task = AreaBossTask(SimpleNamespace(scene=None), None)
+        task.config = task.default_config.copy()
+        task.sleep = Mock()
+        task.log_info = Mock()
+        task.log_warning = Mock()
+        task.info_set = Mock()
+        task.snapshot = Mock()
+        task.box_of_screen = lambda *bounds: bounds
+        task.B = lambda name: name
+        # 挑战循环依赖的外部步骤全部替身：列表、详情页、加锁、开战、结算
+        task._stamina_recent = Mock(return_value=False)
+        task._time_up = Mock(return_value=False)
+        task._close_detail = Mock(return_value=True)
+        task._detail_open = Mock(return_value=False)
+        task._open_list = Mock(return_value=True)
+        task._set_difficulty = Mock(return_value=True)
+        task._preset_swap_team = Mock(return_value="")
+        task.dismiss_reward_scroll = Mock(return_value=None)
+        task.lock_lineup_while_auto_pending = Mock(return_value=True)
+        task.ocr_and_click = Mock(return_value=True)
+        task._boss_daily_cap_toast = Mock(return_value=False)
+        task.prepare_battle = Mock(return_value='battle')
+        task.Find_finish = Mock(return_value=1)
+        task.wait_click_feature = Mock(return_value=False)
+        self.task = task
+
+    # ---------- 挑战循环 ----------
+
+    def test_each_boss_is_fought_once_before_moving_on(self):
+        task = self.task
+        task._pick_boss = Mock(side_effect=['独山湖', '蝴蝶谷', '神农架'])
+        self.assertTrue(task.Battle())
+        self.assertEqual([call.kwargs['first_battle'] for call in task.prepare_battle.call_args_list],
+                         [True, False, False])
+        self.assertEqual(task.Find_finish.call_count, 3)
+        self.assertEqual(task._set_difficulty.call_count, 3)
+        # 每只打完回到循环头先关掉它的详情页，再开列表找下一只
+        self.assertEqual(task._close_detail.call_count, 3)
+        self.assertEqual(task._open_list.call_count, 3)
+        self.assertEqual(task._boss_tried, {'独山湖', '蝴蝶谷', '神农架'})
+        self.assertIsNone(task._boss)
+        self.assertEqual(task.count, 4)
+
+    def test_daily_cap_toast_finishes_the_day_and_is_remembered(self):
+        task = self.task
+        task._pick_boss = Mock(return_value='独山湖')
+        task._boss_daily_cap_toast = Mock(return_value=True)
+        self.assertTrue(task.Battle())
+        task.prepare_battle.assert_not_called()
+        task.Find_finish.assert_not_called()
+        self.assertEqual(task._boss_daily_cap_toast.call_count, 1)
+        self.assertEqual(self.cls._capped_day, task._game_day())
+        # 同一天再跑：不再打开列表、不再挑鬼王
+        task._open_list.reset_mock()
+        task._pick_boss.reset_mock()
+        self.assertTrue(task.Battle())
+        task._open_list.assert_not_called()
+        task._pick_boss.assert_not_called()
+
+    def test_a_new_day_runs_again(self):
+        task = self.task
+        self.cls._capped_day = '2000-01-01'
+        task._pick_boss = Mock(return_value=None)
+        self.assertTrue(task.Battle())
+        task._open_list.assert_called_once()
+
+    def test_bosses_that_never_start_are_replaced_until_the_run_gives_up(self):
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', '乙', '丙', '丁'])
+        task.prepare_battle = Mock(return_value=None)
+        task._detail_open = Mock(return_value=True)
+        self.assertFalse(task.Battle())
+        self.assertEqual(task._pick_boss.call_count, self.cls.MAX_STALLS)
+        self.assertEqual(task._boss_tried, {'甲', '乙', '丙'})
+        self.assertEqual(task._close_detail.call_count, self.cls.MAX_STALLS * 2)
+        task.Find_finish.assert_not_called()
+
+    def test_a_stall_after_a_win_or_a_cap_toast_still_finishes_cleanly(self):
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', '乙', None])
+        task.prepare_battle = Mock(side_effect=['battle', None])
+        task._detail_open = Mock(return_value=True)
+        self.assertTrue(task.Battle())
+        self.assertEqual(task.Find_finish.call_count, 1)
+
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', '乙'])
+        task.prepare_battle = Mock(return_value=None)
+        task._detail_open = Mock(return_value=True)
+        task._boss_daily_cap_toast = Mock(side_effect=[False, True])
+        self.assertTrue(task.Battle())
+
+    def test_battle_lost_or_timed_out_fails_the_run(self):
+        for result in (2, 3):
+            with self.subTest(result=result):
+                task = self.task
+                task._pick_boss = Mock(return_value='甲')
+                task.Find_finish = Mock(return_value=result)
+                self.assertFalse(task.Battle())
+
+    def test_no_acceptable_boss_finishes_while_an_unopenable_list_fails(self):
+        task = self.task
+        task._pick_boss = Mock(return_value=None)
+        self.assertTrue(task.Battle())
+        task.prepare_battle.assert_not_called()
+
+        task = self.task
+        task._pick_boss = Mock(return_value=None)
+        task._open_list = Mock(return_value=False)
+        self.assertFalse(task.Battle())
+        task._pick_boss.assert_not_called()
+        task.prepare_battle.assert_not_called()
+
+    def test_preset_swap_failure_ends_the_run_before_any_battle(self):
+        task = self.task
+        task._pick_boss = Mock(return_value='甲')
+        task._preset_swap_team = Mock(return_value='地鬼队')
+        task.switch_team_by_page_preset = Mock(return_value=False)
+        self.assertFalse(task.Battle())
+        task.prepare_battle.assert_not_called()
+        task.switch_team_by_page_preset.assert_called_once()
+
+    # ---------- 挑鬼王 ----------
+
+    def picker(self, pages, **config):
+        """pages 是一屏卡片（元组列表）时每次扫描都返回它；给了多屏（列表的列表）就按顺序返回，最后一屏之后不再变。"""
+        task = self.task
+        task.config = task.default_config.copy()
+        task.config.update(config)
+        task._boss_tried = set()
+        task._close_detail.reset_mock()
+        if pages and isinstance(pages[0], tuple):
+            task._list_cards = Mock(return_value=pages)
+        else:
+            task._list_cards = Mock(side_effect=chain(pages, repeat(pages[-1])))
+        task._card_done = Mock(return_value=False)
+        task._open_card = Mock(return_value=None)
+        task._detail_rule = Mock(return_value='')
+        task._list_open = Mock(return_value=True)
+        task._swipe = Mock()
+        task._scan_rounds = Mock(return_value=15)
+        return task
+
+    BOUNTY = [('白尼罗河', None, 0.47), ('莱茵河', None, 0.64)]
+
+    def test_done_and_excluded_cards_are_skipped_without_being_opened(self):
+        task = self.picker([('少林寺藏经阁', '治疗效果下降80%', 0.41), ('蝴蝶谷', '治疗效果下降80%', 0.62),
+                            ('神农架', '至少2个R卡上阵', 0.84)], **{'Exclude Rules': ['阵容限制']})
+        task._card_done = Mock(side_effect=lambda cy: cy == 0.41)
+        task._open_card = Mock(return_value='蝴蝶谷')
+        self.assertEqual(task._pick_boss(), '蝴蝶谷')
+        task._open_card.assert_called_once_with('蝴蝶谷', 0.62)
+        # 选定之后就返回，排在后面的卡片不再看
+        self.assertEqual(task._boss_tried, {'少林寺藏经阁'})
+
+    def test_bounty_rules_are_read_on_the_detail_page_and_excluded_bosses_are_closed(self):
+        task = self.picker(self.BOUNTY, **{'Area Boss': '悬赏', 'Exclude Rules': ['阵容限制', '回合限制']})
+        task._open_card = Mock(side_effect=['白尼罗河', '莱茵河'])
+        task._detail_rule = Mock(side_effect=['至少2个N卡上阵', '限定68回合'])
+        self.assertIsNone(task._pick_boss())
+        self.assertEqual(task._close_detail.call_count, 2)
+        self.assertEqual(task._boss_tried, {'白尼罗河', '莱茵河'})
+
+        task = self.picker(self.BOUNTY, **{'Area Boss': '悬赏'})
+        task._open_card = Mock(return_value='白尼罗河')
+        task._detail_rule = Mock(return_value='至少2个N卡上阵')
+        self.assertEqual(task._pick_boss(), '白尼罗河')
+        task._close_detail.assert_not_called()
+
+    def test_a_card_without_a_list_rule_is_judged_on_its_detail_page(self):
+        task = self.picker([('秦始皇兵马俑', None, 0.62)], **{'Exclude Rules': ['成员数限制']})
+        task._open_card = Mock(return_value='秦始皇兵马俑')
+        task._detail_rule = Mock(return_value='我方成员数保持≥5')
+        self.assertIsNone(task._pick_boss())
+        task._close_detail.assert_called_once()
+
+    def test_reputation_locked_and_unresponsive_cards_are_skipped(self):
+        task = self.picker(self.BOUNTY, **{'Area Boss': '悬赏'})
+        task._open_card = Mock(side_effect=[self.cls.LOCKED, '莱茵河'])
+        self.assertEqual(task._pick_boss(), '莱茵河')
+        self.assertEqual(task._boss_tried, {'白尼罗河'})
+
+        task = self.picker(self.BOUNTY, **{'Area Boss': '悬赏'})
+        task._open_card = Mock(side_effect=[None, '莱茵河'])
+        self.assertEqual(task._pick_boss(), '莱茵河')
+        self.assertEqual(task._boss_tried, {'白尼罗河'})
+
+    def test_a_list_closed_by_a_click_is_reopened_before_rescanning(self):
+        task = self.picker(self.BOUNTY, **{'Area Boss': '悬赏'})
+        task._open_card = Mock(side_effect=[None, '莱茵河'])
+        task._list_open = Mock(side_effect=[False, True])
+        task._open_list = Mock(return_value=True)
+        self.assertEqual(task._pick_boss(), '莱茵河')
+        task._open_list.assert_called_once()
+
+        task = self.picker([[], self.BOUNTY], **{'Area Boss': '悬赏'})
+        task._open_card = Mock(return_value='莱茵河')
+        task._list_open = Mock(return_value=False)
+        task._open_list = Mock(return_value=True)
+        self.assertEqual(task._pick_boss(), '莱茵河')
+        task._open_list.assert_called_once()
+
+    def test_a_boss_fought_under_another_list_title_is_not_opened_twice(self):
+        task = self.picker([('击杀512003次', '治疗效果下降80%', 0.41), ('少林寺藏经阁', '治疗效果下降80%', 0.62)])
+        task._boss_tried = {'独山湖'}
+        task._open_card = Mock(side_effect=['独山湖', '少林寺藏经阁'])
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertEqual(task._pick_boss(), '少林寺藏经阁')
+        self.assertEqual(task._boss_tried, {'独山湖', '击杀512003次'})
+
+    def test_the_list_is_scrolled_past_tried_cards_and_stops_at_the_bottom(self):
+        task = self.picker([('击杀512003次', '治疗效果下降80%', 0.41)])
+        task._boss_tried = {'击杀512003次'}
+        self.assertIsNone(task._pick_boss())
+        self.assertEqual(task._swipe.call_count, 2)
+
+        task = self.picker([[('击杀512003次', '治疗效果下降80%', 0.41)], [('击杀449417次', '治疗效果下降80%', 0.41)]])
+        task._boss_tried = {'击杀512003次'}
+        task._open_card = Mock(return_value='少林寺藏经阁')
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertEqual(task._pick_boss(), '少林寺藏经阁')
+        self.assertEqual(task._swipe.call_count, 1)
+
+    # ---------- 排除规则 ----------
+
+    def test_each_rule_category_matches_the_rules_it_names(self):
+        task = self.task
+        cases = {
+            '阵容限制': ['限定晴明出战', '限定博雅出战', '至少2个R卡上阵', '至少2个N卡上阵', '至少4个R卡上阵'],
+            '回合限制': ['限定68回合', '限定71回合'],
+            '治疗下降': ['治疗效果下降80%', '治疗效果下降60%'],
+            '成员数限制': ['我方成员数保持≥5'],
+            '鬼火削减': ['自动回复鬼火减3'],
+        }
+        for option, rules in cases.items():
+            task.config['Exclude Rules'] = [option]
+            for rule in rules:
+                with self.subTest(option=option, rule=rule):
+                    self.assertEqual(task._rule_excluded(rule), option)
+        task.config['Exclude Rules'] = list(self.cls.RULE_PATTERNS)
+        for rule in sum(cases.values(), []):
+            with self.subTest(rule=rule):
+                self.assertIsNotNone(task._rule_excluded(rule))
+        task.config['Exclude Rules'] = ['属性削弱']
+        for rule in sum(cases.values(), []):
+            self.assertEqual(task._rule_excluded(rule), None, rule)
+
+    def test_rules_are_only_excluded_by_selected_categories_and_keywords(self):
+        task = self.task
+        self.assertIsNone(task._rule_excluded('至少2个N卡上阵'))
+        task.config['Exclude Rules'] = ['回合限制']
+        self.assertIsNone(task._rule_excluded('至少2个N卡上阵'))
+        task.config['Exclude Keywords'] = '博雅， N卡、至少4个R;鬼火'
+        self.assertEqual(task._rule_excluded('限定博雅出战'), '关键词「博雅」')
+        self.assertEqual(task._rule_excluded('至少2个N卡上阵'), '关键词「N卡」')
+        self.assertEqual(task._rule_excluded('限定晴明出战'), None)
+        self.assertEqual(task._exclude_keywords(), ['博雅', 'N卡', '至少4个R', '鬼火'])
+
+    # ---------- 难度 ----------
+
+    def stepper(self, levels, difficulty=60, ultra=False):
+        task = self.task
+        task._set_difficulty = self.cls._set_difficulty.__get__(task)
+        task.config['Difficulty'] = difficulty
+        task._read_level = Mock(side_effect=levels)
+        task._ultra_mode = Mock(return_value=ultra)
+        task.click_box = Mock()
+        return task
+
+    def test_difficulty_is_stepped_down_or_up_to_the_configured_level(self):
+        task = self.stepper([60, 59, 58, 57, 56, 55], difficulty=55)
+        self.assertTrue(task._set_difficulty())
+        self.assertEqual([call.args[0] for call in task.click_box.call_args_list], [task._LEVEL_DOWN_BOX] * 5)
+
+        task = self.stepper([1, 2, 3], difficulty=3)
+        self.assertTrue(task._set_difficulty())
+        self.assertEqual([call.args[0] for call in task.click_box.call_args_list], [task._LEVEL_UP_BOX] * 2)
+
+        task = self.stepper([60])
+        task.click_box.assert_not_called()
+        self.assertTrue(task._set_difficulty())
+
+    def test_unreadable_or_frozen_level_keeps_the_page_difficulty(self):
+        task = self.stepper([None, None, None])
+        self.assertFalse(task._set_difficulty())
+        task.click_box.assert_not_called()
+
+        task = self.stepper([40] * 10, difficulty=50)
+        self.assertFalse(task._set_difficulty())
+        self.assertEqual(task.click_box.call_count, 6)
+
+        task = self.stepper([40, None, None, None], difficulty=50)
+        self.assertFalse(task._set_difficulty())
+        self.assertEqual(task.click_box.call_count, 1)
+
+    def test_ultra_page_and_out_of_range_settings(self):
+        task = self.stepper([], ultra=True)
+        self.assertTrue(task._set_difficulty())
+        task._read_level.assert_not_called()
+
+        for value, expected in (('abc', 60), (99, 60), (0, 1), ('40', 40)):
+            with self.subTest(value=value):
+                task = self.stepper([], difficulty=value)
+                self.assertEqual(task._difficulty(), expected)
+
+
+if __name__ == '__main__':
+    unittest.main()

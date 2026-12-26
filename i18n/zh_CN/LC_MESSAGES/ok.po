@@ -132,6 +132,12 @@ msgstr "探索预设换队"
 msgid "Explore Team Name"
 msgstr "探索队伍名"
 
+msgid "Exclude Keywords"
+msgstr "排除关键词"
+
+msgid "Exclude Rules"
+msgstr "排除规则"
+
 msgid "Find Earring"
 msgstr "寻找耳环"
 

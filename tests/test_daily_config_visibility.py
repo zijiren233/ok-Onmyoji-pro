@@ -92,6 +92,29 @@ class DailyConfigVisibilityTest(unittest.TestCase):
             self.assertTrue(self.visible(form, "Confirm Dialog"))
         self.assertEqual(form.config["Refresh Limit"], 11)
 
+    def test_area_boss_rule_exclusion_is_a_multi_select_right_after_the_difficulty(self):
+        from src.tasks.AreaBossTask import AreaBossTask
+
+        form = self.form(AreaBossTask, **{"Exclude Rules": ["阵容限制"], "Difficulty": 40})
+        keys = list(form.config_widget_by_key)
+        start = keys.index("Area Boss")
+        self.assertEqual(keys[start:start + 6],
+                         ["Area Boss", "AttackNumber", "Time Limit", "Difficulty", "Exclude Rules", "Exclude Keywords"])
+        chooser = form.config_widget_by_key["Exclude Rules"]
+        self.assertEqual(chooser.options, list(AreaBossTask.RULE_PATTERNS))
+        self.assertEqual([box.text() for box in chooser.check_boxes], list(AreaBossTask.RULE_PATTERNS))
+        self.assertEqual([box.isChecked() for box in chooser.check_boxes],
+                         [option == "阵容限制" for option in chooser.options])
+        chooser.check_boxes[chooser.options.index("回合限制")].setChecked(True)
+        self.assertEqual(form.config["Exclude Rules"], ["阵容限制", "回合限制"])
+        form.config_widget_by_key["Exclude Keywords"].line_edit.setText("博雅 N卡")
+        self.assertEqual(form.config["Exclude Keywords"], "博雅 N卡")
+        level = form.config_widget_by_key["Difficulty"].spin_box
+        level.setValue(61)
+        self.assertEqual(form.config["Difficulty"], 60)
+        level.setValue(25)
+        self.assertEqual(form.config["Difficulty"], 25)
+
     def test_kekkai_actions_and_card_preference_are_independent(self):
         from src.tasks.UtilizeTask import UtilizeTask
 
