@@ -75,7 +75,8 @@ class BattleSettlementMixin:
     def battle_result_visible(self):
         return bool(self._settlement_page())
 
-    def _settlement_page(self, *, read_tip=False, read_time=False, read_secret_rank=False, frame=None):
+    def _settlement_page(self, *, read_tip=False, read_time=False, read_secret_rank=False,
+                         after_settlement=False, frame=None):
         for name in ('Battle_Success', 'Battle_Failure'):
             if hit := self.find_one(name, threshold=0.9, box=self.B(name), frame=frame):
                 return name, hit
@@ -96,6 +97,10 @@ class BattleSettlementMixin:
                                   box=self.box_of_screen(0.20, 0.36, 0.92, 0.60), frame=frame)
                 if len(levels) >= 2:
                     return 'experience', tip[0]
+                if after_settlement:
+                    # 已经认出过一层结算页：之后的「点击屏幕继续」就是下一层（掉落展示页
+                    # 没有等级行，中央的展示物还会随皮肤和活动换），只看提示文字
+                    return 'reward', tip[0]
         return None
 
     def Find_finish(self, battle_time, *, secret=False):
@@ -105,9 +110,10 @@ class BattleSettlementMixin:
             return 3
 
         polls = 0
+        fought = False     # 这场确实进过战斗（读到过战斗中的操作按钮）
 
         def observe():
-            nonlocal polls
+            nonlocal polls, fought
             polls += 1
             # 每轮查模板，经验提示、普通用时和秘闻排行分摊到不同帧。
             # 不做帧恒等检查：一轮探测含多段 OCR，常慢于采集节奏，漂移即弃结果会让
@@ -115,7 +121,18 @@ class BattleSettlementMixin:
             frame = self.frame
             page = self._settlement_page(read_tip=polls % 4 == 1, read_time=polls % 4 == 3,
                                          read_secret_rank=secret and polls % 4 == 2, frame=frame)
-            return page
+            if page:
+                return page
+            if not fought:
+                # 纯读，不走 battle_controls_visible（它会登记开战确认用的那一帧）
+                fought = bool(self._read_battle_controls(frame))
+            elif polls % 4 == 0 and self.ocr(match=self.CONTINUE_TIP_RE,
+                                             box=self.box_of_screen(*self.CONTINUE_TIP_BOX), frame=frame):
+                # 打过之后出现的「点击屏幕继续」就是结算提示：奖励展示页中央的样式会随
+                # 皮肤和活动换，不靠它认。经验页判据里的等级行是为了排除庭院的同名提示，
+                # 「这场刚打过」同样能排除。排在每轮探测的空档上，不抢在既有判据前面
+                return 'reward', self.CONTINUE_TAP_RECT
+            return None
 
         page = self.wait_until(observe, time_out=battle_time, settle_time=0, post_action=lambda: self.sleep(0.4))
         if page:
@@ -148,7 +165,8 @@ class BattleSettlementMixin:
                 if frame is None or frame is last_frame:
                     return None
                 last_frame = frame
-                found = self._settlement_page(read_tip=True, read_time=True, read_secret_rank=secret, frame=frame)
+                found = self._settlement_page(read_tip=True, read_time=True, read_secret_rank=secret,
+                                              after_settlement=True, frame=frame)
                 # 不做帧恒等检查：一轮探测含多段 OCR，常慢于采集节奏，检测期间帧推进
                 # 是常态——漂移即弃结果会让观察窗永远等不到一次有效扫描（探索经验
                 # 结算 tip 页实测误报「普通怪结算未确认」）。命中框坐标轻微滞后无害，
@@ -167,7 +185,8 @@ class BattleSettlementMixin:
             if not page:
                 # 预算内没有任何一轮有效扫描（帧冻结、点击被吞画面未动）：按唯一
                 # 失败判据复核当前帧——仍见结算页则当作下一层继续点，否则净空交还
-                page = self._settlement_page(read_tip=True, read_time=True, read_secret_rank=secret)
+                page = self._settlement_page(read_tip=True, read_time=True, read_secret_rank=secret,
+                                             after_settlement=True)
                 if not page:
                     return True
         return False

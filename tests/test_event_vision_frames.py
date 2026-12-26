@@ -226,6 +226,59 @@ class EventVisionFrameTest(VisionFrameTest):
                 self.set_frame(number)
                 self.assertIsNone(task._settlement_page(read_tip=True, read_time=True))
 
+    @requires_local_frames('345', '340', '76', '55')
+    def test_continue_tip_after_a_fought_battle_is_a_settlement_page_whatever_it_looks_like(self):
+        """奖励展示页中央的样式会随皮肤和活动换，展示物模板认不出时靠上下文兜底：这场读过
+        战斗中的操作按钮之后出现的「点击屏幕继续」就是结算提示；点掉一层结算页之后再出现的
+        是下一层。照样点掉，不看等级行也不看样式。没打过就出现的同名提示不认（庭院也有）。"""
+        task = self.task(SoulZonesTask)
+        real_find_one = task.find_one
+
+        def find_one(names, **kw):                      # 展示物换了样式：达摩和宝箱模板都不中
+            names = [names] if isinstance(names, str) else list(names)
+            return None if any('Battle_Finish' in name for name in names) else real_find_one(names, **kw)
+
+        task.find_one = find_one
+        task.snapshot = Mock()
+        taps = []
+
+        def tap(target, **_):
+            taps.append(getattr(target, 'name', target))
+            if len(taps) >= 2:
+                stage[0] = 'closed'
+
+        task.click_rect_random = tap
+        # 回放脚本：等结算时依次出现的画面 → 点掉一层后出现的画面 → 两层都点完后的画面
+        script = {'waiting': [], 'following': [], 'closed': ['55']}
+        stage = ['waiting']
+
+        def poll(condition, **_):
+            numbers = script[stage[0]]
+            if stage[0] == 'waiting':
+                stage[0] = 'following'
+            for number in numbers:
+                self.set_frame(number)
+                if hit := condition():
+                    return hit
+            return None
+
+        task.wait_until = poll
+
+        def run(waiting, following, limit):
+            stage[:] = ['waiting']
+            script.update(waiting=waiting, following=following)
+            taps.clear()
+            task.snapshot.reset_mock()
+            return task.Find_finish(limit), list(taps)
+
+        # 两层：胜利横幅点掉后才是掉落展示页，展示物模板都不中，接续按提示文字点掉
+        self.assertEqual(run(['76', '340'], ['345'] * 6, 5), (1, ['Battle_Success', '点击屏幕继续']))
+        # 没有横幅：战斗里直接切到掉落展示页，读过战斗按钮后按提示文字点掉
+        self.assertEqual(run(['76'] + ['345'] * 3, ['55'], 5), (1, [task.CONTINUE_TAP_RECT]))
+        # 没读过战斗按钮就出现「点击屏幕继续」：不凭提示文字认，等到超时
+        self.assertEqual(run(['345'] * 4, ['55'], 0.5), (3, []))
+        task.snapshot.assert_called_once()
+
     def test_wanted_rows_pagination_and_challenge_button(self):
         task = self.task(WantedQuestsTask)
         self.assert_template(task, '79', ['Wanted', 'Wanted2'], (0.15, 0.17, 0.27, 0.6))
