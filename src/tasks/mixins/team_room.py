@@ -8,9 +8,10 @@ click_entry_confirm，以及 BuffBattleTask 单源的房间标题几何 ROOM_TIT
 「挑战」能不能点先看键色：金键能点，灰键点了只弹「需要有队友才能开始战斗」，而这条提示
 点过才出现，不能当判据。金/灰两态模板都命中（0.98/0.95），按「挑战」两字色块的 R−B 均值
 区分（金 ≈72，灰 ≈0）；键色每轮只读一小块像素，灰键或没键时不必再匹配模板。
-room_challenge_ready 再加一条队友位有人：御魂/觉醒/石距/年兽房空房的键是灰的，键色本身
+room_challenge_ready 再看队友到齐没有：御魂/觉醒/石距/年兽房空房的键是灰的，键色本身
 就说明了有没有人；妖气/真蛇房空着也是金键（横幅「自动开始」，单人模式由此开战），
-等人进队的身份仍要等到人，所以两条都要。
+等人进队的身份仍要等到人。房主开战还要等上一场一起打的队友都回到房间——每场打完
+各人各自关结算页回房，一个人先回来就开打会把还在结算页的队友落下。
 """
 import re
 import time
@@ -34,16 +35,21 @@ class TeamRoomMixin:
     # 到点改为「自动开始」）。刚建房的等人窗口按剩余寿命封顶，并留出退房余量
     ROOM_LIFETIME = 300
     ROOM_EXIT_MARGIN = 15
+    # 房主开战前等队友回房：续场回到房间，房里队友不少于上一场开战时的人数才点「挑战」。
+    # 有人迟迟不回（退队了），等满这么多秒就按到场的开战
+    TEAM_RETURN_GRACE = 30
     # 进房登记（_mark_room_entered）：_room_since 进房时刻，等人窗口按房间剩余寿命封顶，
     # 开战离房时作废；_room_fresh 新房间标记，这一间的首场结算后要收默认邀请这类
-    # 每间房只问一次的弹窗
+    # 每间房只问一次的弹窗；_room_team_size 这间房上一场开战时的队友数（0=还没开过）
     _room_since = None
     _room_fresh = False
+    _room_team_size = 0
 
     def _mark_room_entered(self):
         """进了一个新房间（建队进房、队员接受邀请、重新匹配进房都要登记）。"""
         self._room_since = time.monotonic()
         self._room_fresh = True
+        self._room_team_size = 0
 
     def _room_title_visible(self, time_out=6):
         """协战房间落位判据：左上「协战队伍」标题（ROOM_TITLE_* 单源 BuffBattleTask）。"""
@@ -81,9 +87,9 @@ class TeamRoomMixin:
         """队友位（已换算的屏幕框）里读得到字=有人。"""
         return bool(self.ocr(box=box, threshold=self.OCCUPANCY_THRESHOLD))
 
-    def room_has_teammate(self):
-        """房间里至少有一个队友：任一队友位读到字。"""
-        return any(self._slot_occupied(self.box_of_screen(*box)) for box in self.TEAM_SLOT_BOXES)
+    def room_teammate_count(self):
+        """这一帧队友位里有人的个数。"""
+        return sum(self._slot_occupied(self.box_of_screen(*box)) for box in self.TEAM_SLOT_BOXES)
 
     def challenge_button_gold(self):
         """右下「挑战」是不是金键。读不到像素时按金键放行，交给模板匹配与队友位判据。"""
@@ -105,10 +111,27 @@ class TeamRoomMixin:
         return self.find_one('Challenge_Featrue', threshold=0.7,
                              box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX))
 
-    def room_challenge_ready(self):
-        """房主现在该开战了：挑战键可点且房里有队友；否则 None。"""
+    def room_challenge_ready(self, waited=0.0):
+        """房主现在该开战了：挑战键可点，且该来的队友都回到了房间；否则 None。
+
+        「该来的」以房里上一场开战时的队友数为准：续场每场打完各人各自回房，人数没回到
+        上一场那么多就还有人没回来。在这间房头一回当房主（建好房、接任房主）还没有这个
+        数，头一拍只记下在场人数、下一拍才开战——单帧漏读不会把该等的人少算，接任房主时
+        房里剩的就是上一场的队友。waited=这一轮在房里已经等了多少秒：有人迟迟不回，
+        等满 TEAM_RETURN_GRACE 就按到场的算，之后也按这场的人数等人。空房无论如何不点。"""
         hit = self.room_challenge_button()
-        return hit if hit and self.room_has_teammate() else None
+        if not hit:
+            return None
+        count = self.room_teammate_count()
+        if count < 1:
+            return None
+        if not self._room_team_size:
+            self._room_team_size = count
+            return None
+        if count < self._room_team_size and waited < self.TEAM_RETURN_GRACE:
+            return None
+        self._room_team_size = count
+        return hit
 
     def _click_room_challenge(self) -> bool:
         """点房主右下「挑战」开战：按钮消失（连续 2 轮）确认进战，落空补点一次。
@@ -137,16 +160,18 @@ class TeamRoomMixin:
         return started
 
     def wait_room_start_clickable(self, timeout):
-        """等房里进了人、房主可以开战。空房不点：挑战键可点且队友位有人才算。
-        返回 'clickable'、'limit'（时限/体力到点）、'disbanded'（房间没了；房间收走后
-        另有去处的玩法经 _room_departed 改报）或 None（等到头仍是空房）。"""
+        """等该来的队友回到房间、房主可以开战。空房不点：挑战键可点且队友到齐才算，
+        到齐的口径见 room_challenge_ready。返回 'clickable'、'limit'（时限/体力到点）、
+        'disbanded'（房间没了；房间收走后另有去处的玩法经 _room_departed 改报）或 None
+        （等到头人没到齐）。"""
+        began = time.monotonic()
 
         def state():
             if self._stamina_recent() or self._time_up():
                 return 'limit'
             if not self._still_in_room():
                 return self._room_departed()
-            if self.room_challenge_ready():
+            if self.room_challenge_ready(waited=time.monotonic() - began):
                 return 'clickable'
             return None
 

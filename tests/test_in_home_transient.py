@@ -56,6 +56,8 @@ class InHomeTransientTest(unittest.TestCase):
 
         task._find_home_features = _find_home_features
         task.reset = lambda: (task.reset_calls.append(1), True)[1]
+        # 本组按「一帧一探」数探测次数：等待只问一拍，不取共享桩的连问三拍
+        task.wait_until = lambda condition, **kw: condition()
         return task
 
     def test_transient_first_frame_skips_lodge_reset(self):

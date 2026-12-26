@@ -339,7 +339,7 @@ class SekijiTaskTest(unittest.TestCase):
         t.config['UserStatus'] = '队长'
         warns = []
         t.log_warning = lambda msg, **kw: warns.append(msg)
-        t.room_has_teammate = lambda: False
+        t.room_teammate_count = lambda: 0
         self.assertIs(t._gather_team(), False)
         self.assertTrue(any('未填写好友' in w for w in warns))
 
@@ -575,7 +575,7 @@ class NianBeastTaskTest(unittest.TestCase):
         t = _make_task()
         t.add_text(0.122, 0.057, '协战队伍')
         t.features.append((0.95, 0.89, 'Challenge_Featrue'))
-        t.wait_until = lambda condition, **kw: condition()   # 单帧：只看当下判据
+        t.wait_until = lambda condition, **kw: condition() or condition()   # 连问两拍：头一拍只记在场人数
         t._matched_ready_up = lambda wait: False
         self.assertFalse(t._matched_round())                 # 空房：等到头没开战
         self.assertEqual(t.clicks, [])                       # 全程没点挑战

@@ -111,9 +111,115 @@ class MatchedRoomBattleTest(unittest.TestCase):
         t.features.append((0.93, 0.83, "Challenge_Featrue"))
         self.assertIsNone(t.room_challenge_ready())
         t.add_text(0.83, 0.18, "队友乙")                     # 队友位 2 有人也行
+        self.assertIsNone(t.room_challenge_ready())         # 头一拍只记在场人数
         self.assertIsNotNone(t.room_challenge_ready())
         t.features.clear()                                   # 队员视角没有挑战键
         self.assertIsNone(t.room_challenge_ready())
+
+    def test_host_waits_for_every_teammate_of_the_last_round(self):
+        """上一场两个队友一起打：续场回到房间先只回来一个，不点「挑战」；都回了才点。"""
+        t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        t.add_text(0.50, 0.18, "队友甲")
+        t.add_text(0.83, 0.18, "队友乙")
+        t.room_challenge_ready()                            # 头一拍只记在场人数
+        self.assertIsNotNone(t.room_challenge_ready())       # 第一场：房里两人都在
+        t.remove_text("队友乙")                               # 下一场：乙还在结算页没回房
+        self.assertIsNone(t.room_challenge_ready())
+        self.assertIsNone(t.room_challenge_ready(waited=t.TEAM_RETURN_GRACE - 1))
+        t.add_text(0.83, 0.18, "队友乙")
+        self.assertIsNotNone(t.room_challenge_ready())       # 都回来了，不必等宽限
+
+    def test_someone_who_never_comes_back_does_not_stall_the_room(self):
+        """有人退队不回了：等满宽限期按到场的人开战，之后的续场也按这场的人数等人。"""
+        t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        t.add_text(0.50, 0.18, "队友甲")
+        t.add_text(0.83, 0.18, "队友乙")
+        t.room_challenge_ready()
+        self.assertIsNotNone(t.room_challenge_ready())
+        t.remove_text("队友乙")
+        self.assertIsNotNone(t.room_challenge_ready(waited=t.TEAM_RETURN_GRACE))
+        self.assertEqual(t._room_team_size, 1)
+        self.assertIsNotNone(t.room_challenge_ready())       # 续场不再为乙干等
+
+    def test_first_start_in_a_room_takes_the_headcount_over_two_polls(self):
+        """刚当上房主（建好房、接任房主）还没有「上一场的人数」：头一拍只记在场人数，下一拍
+        才开战；头一拍漏读了一位，下一拍读到就按两位开战，之后也按两位等人。"""
+        t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        t.add_text(0.50, 0.18, "队友甲")
+        t.add_text(0.83, 0.18, "队友乙")
+        self.assertIsNone(t.room_challenge_ready())
+        self.assertEqual(t._room_team_size, 2)
+        self.assertIsNotNone(t.room_challenge_ready())
+        t.remove_text("队友乙")
+        self.assertIsNone(t.room_challenge_ready())          # 续场：乙没回房不开战
+
+        t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        t.add_text(0.50, 0.18, "队友甲")
+        self.assertIsNone(t.room_challenge_ready())
+        t.add_text(0.83, 0.18, "队友乙")
+        self.assertIsNotNone(t.room_challenge_ready())
+        self.assertEqual(t._room_team_size, 2)
+        t.remove_text("队友乙")
+        self.assertIsNone(t.room_challenge_ready())
+
+    def test_empty_room_is_never_clicked_even_after_the_grace(self):
+        """宽限期只放宽「少几个人」，空房照样不点。"""
+        t = self._room_task(in_room=True)
+        t.frame = FakeFrame()
+        t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        self.assertIsNone(t.room_challenge_ready(waited=10 * t.TEAM_RETURN_GRACE))
+
+    def test_wait_room_start_clickable_gives_stragglers_the_grace(self):
+        """等人回房的轮询：宽限期内人没到齐不点，到齐立刻点；等满宽限按到场的点。"""
+        clock, returns_at = [0.0], [None]
+
+        def poll(check, time_out=0, **kw):
+            for _ in range(time_out // 10):
+                clock[0] += 10
+                if clock[0] == returns_at[0]:
+                    t.add_text(0.83, 0.18, "队友乙")         # 乙在这一刻回到房间
+                if state := check():
+                    return state
+            return None
+
+        def room():
+            task = self._room_task(in_room=True)
+            task.frame = FakeFrame()
+            task.features.append((0.93, 0.83, "Challenge_Featrue"))
+            task.add_text(0.50, 0.18, "队友甲")
+            task.add_text(0.83, 0.18, "队友乙")
+            task.wait_until = poll
+            return task
+
+        with patch("src.tasks.mixins.team_room.time") as fake:
+            fake.monotonic = lambda: clock[0]
+            t = room()
+            self.assertEqual(t.wait_room_start_clickable(20), "clickable")   # 上一场两人一起打
+            # 续场乙先没回来：宽限期内不点，第 20 秒到齐才点
+            clock[0], returns_at[0] = 0.0, 20
+            t.remove_text("队友乙")
+            self.assertEqual(t.wait_room_start_clickable(60), "clickable")
+            self.assertEqual(clock[0], 20)
+            # 乙退队不回：等满宽限期按到场的甲开战
+            clock[0], returns_at[0] = 0.0, None
+            t.remove_text("队友乙")
+            self.assertEqual(t.wait_room_start_clickable(40), "clickable")
+            self.assertEqual(clock[0], t.TEAM_RETURN_GRACE)
+            # 时限没等满宽限：不点
+            clock[0] = 0.0
+            t.add_text(0.83, 0.18, "队友乙")
+            self.assertEqual(t.wait_room_start_clickable(20), "clickable")
+            clock[0] = 0.0
+            t.remove_text("队友乙")
+            self.assertIsNone(t.wait_room_start_clickable(20))
 
     def test_task_time_limit_while_waiting_for_teammate_ends_without_starting(self):
         t = self._room_task(in_room=True)
@@ -444,20 +550,21 @@ class MatchedRoomFramesTest(VisionFrameTest):
             with self.subTest(task=cls.__name__, frame=number):
                 task = self.task(cls)
                 self.set_frame(number)
-                self.assertFalse(task.room_has_teammate())
+                self.assertEqual(task.room_teammate_count(), 0)
                 # 御魂/觉醒/石距/年兽房空房键是灰的（键色先判，不必匹配模板）；真蛇房空着也是
                 # 金键（单人由此开战），但没队友仍不算到齐
                 self.assertEqual(task.challenge_button_gold(), number == '331')
                 self.assertEqual(bool(task.room_challenge_button()), number == '331')
                 self.assertIsNone(task.room_challenge_ready())
                 self.set_ready_room(number)
-                self.assertTrue(task.room_has_teammate())
+                self.assertEqual(task.room_teammate_count(), 1)
+                self.assertIsNone(task.room_challenge_ready())     # 头一拍只记在场人数
                 self.assertIsNotNone(task.room_challenge_ready())
         for number in ('114', '191'):
             with self.subTest(frame=number):
                 task = self.task(GoldYoukaiTask)
                 self.set_frame(number)
-                self.assertFalse(task.room_has_teammate())
+                self.assertEqual(task.room_teammate_count(), 0)
                 self.assertTrue(task.challenge_button_gold())
                 self.assertIsNotNone(task.room_challenge_button())  # 金键：妖气空房可点
                 self.assertIsNone(task.room_challenge_ready())     # 但没队友不算到齐
@@ -474,8 +581,9 @@ class MatchedRoomFramesTest(VisionFrameTest):
         images = Path(__file__).resolve().parents[1] / 'assets' / 'images'
         task = self.task(GoldYoukaiTask)
         self.set_image(_load_image(str(images / 'manual_HubRoom_HostChallengeGold.png')))
-        self.assertTrue(task.room_has_teammate())
+        self.assertEqual(task.room_teammate_count(), 4)
         self.assertTrue(task.challenge_button_gold())
+        self.assertIsNone(task.room_challenge_ready())             # 头一拍只记在场人数
         self.assertIsNotNone(task.room_challenge_ready())
         self.set_image(_load_image(str(images / 'manual_HubRoom_ChallengeGrey.png')))
         self.assertFalse(task.challenge_button_gold())

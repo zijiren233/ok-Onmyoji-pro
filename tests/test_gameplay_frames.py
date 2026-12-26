@@ -296,7 +296,7 @@ class GameplayFrameTest(VisionFrameTest):
 
     def test_youkai_match_distinguishes_room_battle_result_and_disband(self):
         task = self.task(ExperienceYoukaiTask)
-        task.wait_until = lambda check, **kw: check()
+        task.wait_until = lambda check, **kw: check() or check()   # 连问两拍：头一拍只记在场人数
         task._click_room_challenge = Mock(return_value=True)   # 点击与补点本身另有单测
         for number, expected in [('55', None), ('234', 'prep'), ('76', 'battle'),
                                  ('235', 'settled'), ('236', 'settled'), ('65', 'settled'),

@@ -1,4 +1,5 @@
 import re
+import time
 
 from src.task_settings import configure_preset_settings
 from src.tasks.BuffBattleTask import BuffBattleTask
@@ -142,16 +143,18 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
 
     def _wait_youkai_entry(self, timeout, *, matched=False, following=False):
         host_took_over = False
+        began = time.monotonic()
 
         def entered():
             nonlocal host_took_over
             if self._stamina_recent() or self._time_up():
                 return 'limit'
             if self._still_in_room():
-                # 匹配房原房主退出后本方可能接任房主：右下出现可点的「挑战」且有人进队
-                # 就替全场开战。空房不点——妖气空房的「挑战」点了就单人开战，宁可等匹配
-                # 进人，到点游戏也会自动开始。点击带消失确认与补点，只发起一次
-                if matched and not host_took_over and self.room_challenge_ready():
+                # 匹配房原房主退出后本方可能接任房主：右下出现可点的「挑战」且上一场的队友
+                # 都回了房间就替全场开战。空房不点——妖气空房的「挑战」点了就单人开战，宁可
+                # 等匹配进人，到点游戏也会自动开始。点击带消失确认与补点，只发起一次
+                if matched and not host_took_over and self.room_challenge_ready(
+                        waited=time.monotonic() - began):
                     self.log_info("已接任房主，替全场开战")
                     host_took_over = True
                     self._click_room_challenge()

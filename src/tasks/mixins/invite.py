@@ -150,12 +150,15 @@ class FriendInviterMixin:
         seconds = self._num_config("Team Wait", self.TEAM_WAIT_TOTAL)
         return min(max(seconds, self.TEAM_WAIT_MIN), self.TEAM_WAIT_MAX)
 
-    def _wait_teammates_ready(self, targets):
+    def _wait_teammates_ready(self, targets, *, returning=False):
         """等填了的好友全部进队（AND 语义）：队友位都有人=到位，不区分谁站哪个位
         （先接受邀请的好友会占靠前的空位）。「等好友时长」内每隔 REINVITE_INTERVAL 秒
         重发一次未到好友的邀请。返回 'ready'（全部到位）、'limit'（挑战时限到点）、
         'disbanded'（房间已不在）或 None（到时仍有人未到）。
 
+        returning=同一房间的续场：每场打完各人各自关结算页回房，没到位的好友多半还在
+        路上，先等满 TEAM_RETURN_GRACE 秒再按「没收到邀请」重发——续场一开场就重发会
+        打开邀请面板，面板挡着队友位反而认不出人回来了。
         等人窗口受房间剩余寿命封顶（空房约 5 分钟被游戏收走）：刚建的房邀请本身就
         耗时长，不至于等到房间没了；开过一场的房间倒计时重新计，封顶实际不再生效。
         期间房间被收走按 'disbanded' 交给调用方重建。"""
@@ -170,14 +173,18 @@ class FriendInviterMixin:
 
         left = float(self._team_wait())
         left = min(left, max(0.0, self._room_time_left() - self.ROOM_EXIT_MARGIN))
-        self.log_info(f"等好友进队，上限 {left:g} 秒，未到的每 {self.REINVITE_INTERVAL} 秒重发邀请")
+        reinvite_after = self.TEAM_RETURN_GRACE if returning else 0.0
+        note = f"，回房的好友先等 {self.TEAM_RETURN_GRACE} 秒再重发" if returning else ""
+        self.log_info(f"等好友进队，上限 {left:g} 秒，未到的每 {self.REINVITE_INTERVAL} 秒重发邀请{note}")
+        spent = 0.0
         while left > 0:
             state = self.wait_until(arrival, time_out=min(left, self.REINVITE_INTERVAL), settle_time=0,
                                     raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
             if state:
                 return state
+            spent += min(left, self.REINVITE_INTERVAL)
             left -= min(left, self.REINVITE_INTERVAL)
-            if left >= self.REINVITE_INTERVAL:
+            if left >= self.REINVITE_INTERVAL and spent > reinvite_after:
                 # 重发要逐个翻页签找人，离线的好友一轮要几十秒：耗时计入等待窗，
                 # 且只在还够再等一片时才重发
                 began = time.monotonic()
@@ -198,21 +205,22 @@ class FriendInviterMixin:
             self._invite_one(name, self.INVITE_SLOT_POINTS[i], self.INVITE_CONFIRM_BOXES[i],
                              findmode=self.config["FindMode"])
 
-    def _gather_team(self):
+    def _gather_team(self, *, returning=False):
         """开战前等人进队。返回 'ready'（可以点挑战）、'limit'、'disbanded'（房间没了）、
         None（等到头没人来）或 False（队长没填好友也没有队友，私房开不了战，已告警）。
         房间收走后另有去处的玩法由 _room_departed 改报其他状态（如妖气自动开战后的
         战斗状态），这里原样透传。
         - 填了好友：等全部进队（窗口按刚建的房的剩余寿命封顶，见 _wait_teammates_ready）
         - 公开房：等任意路人入队
+        returning=同一房间的续场（好友多半是回房慢，别急着重发邀请，见 _wait_teammates_ready）
         """
         targets = self._invite_targets()
         if targets:
-            return self._wait_teammates_ready(targets)
+            return self._wait_teammates_ready(targets, returning=returning)
         if self._public_room():
             state = self.wait_room_start_clickable(self.PUBLIC_JOIN_WAIT)
             return 'ready' if state == 'clickable' else state
-        if not self.room_has_teammate():
+        if not self.room_teammate_count():
             self.log_warning("队长模式未填写好友，仅邀请的房间不会有队友进队，开不了战；"
                              "请填写好友，或改用「单人」「公开组队」或「自动匹配」", notify=True)
             return False

@@ -290,6 +290,19 @@ class LeaderWaitTest(unittest.TestCase):
                 self.assertEqual(seen, slices)
                 self.assertEqual(len(t.invited), invites)
 
+    def test_returning_friends_get_a_grace_before_the_first_reinvite(self):
+        """续场回到房间：没到位的好友多半还在回房路上，头 30 秒不重发邀请（重发会打开
+        邀请面板挡住队友位），过点再按没收到邀请重发；窗口太短等不到就只等不重发。"""
+        for total, slices, invites in ((120, [20] * 6, 4), (45, [20, 20, 5], 0)):
+            with self.subTest(total=total):
+                t = self._leader(**{'Team Wait': total})
+                t.add_text(*self.SLOT_1, '甲')
+                seen = []
+                t.wait_until = lambda check, time_out=0, _seen=seen, **kw: _seen.append(time_out)
+                self.assertIsNone(t._wait_teammates_ready(['甲', '乙'], returning=True))
+                self.assertEqual(seen, slices)
+                self.assertEqual(len(t.invited), invites)
+
     def test_reinvite_time_counts_against_the_wait_window(self):
         """重发要逐个翻页签找人，离线好友一轮要几十秒：耗时计入等待窗，到点不再重发。"""
         from unittest.mock import patch
@@ -765,6 +778,65 @@ class SoulZonesIdentityTest(unittest.TestCase):
         t.click_box = Mock()
         self.assertFalse(t._matched_round('room'))
         t.click_box.assert_not_called()
+
+    def test_matched_host_waits_for_the_whole_team_between_rounds(self):
+        """匹配接任房主、房里两个队友：续场回到房间先只回来一个时不点「挑战」，
+        上一场一起打的队友都回房才开下一场。"""
+        from unittest.mock import Mock
+
+        t = _make_task(SoulZonesTask, UserStatus='自动匹配', AttackNumber=2)
+        t.add_text(0.122, 0.057, '协战队伍')
+        t.add_text(0.50, 0.18, '路人甲')
+        t.add_text(0.83, 0.18, '路人乙')
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))
+        t.on_click = lambda kind, key: t.features.clear()   # 点完成员进战，房间切走
+        t._matched_ready_up = lambda wait: 'battle'
+        t.apply_battle_controls = Mock()
+        t._wait_battle_result = Mock(return_value=True)
+        self.assertTrue(t._matched_round('room'))
+        self.assertEqual(t.clicks, [('box', 'Challenge_Featrue')])      # 第一场：两人都在
+
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))           # 回到房间，仍是房主
+        t.remove_text('路人乙')                                         # 乙还在结算页没回房
+        t._matched_round('room')
+        t._matched_round('room')                                        # 轮询几拍都不点
+        self.assertEqual(t.clicks, [('box', 'Challenge_Featrue')])
+        t.add_text(0.83, 0.18, '路人乙')
+        self.assertTrue(t._matched_round('room'))
+        self.assertEqual(t.clicks, [('box', 'Challenge_Featrue')] * 2)   # 到齐才开下一场
+
+    def test_leader_waits_for_both_friends_again_after_every_round(self):
+        """队长填了两个好友：每场回到房间都要等两人都回房才点「挑战」，
+        先回来的那个不会触发挥下的开战。"""
+        from unittest.mock import Mock
+
+        t = _make_task(SoulZonesTask, UserStatus='队长', AttackNumber=2,
+                       **{'Friend 1': '甲', 'Friend 2': '乙'})
+        t.add_text(0.122, 0.057, '协战队伍')
+        t.add_text(0.50, 0.18, '甲')
+        t.add_text(0.83, 0.18, '乙')
+        starts = []
+        polls = []
+        t._lock_team = Mock()
+        t._prepare_and_start_battle = lambda: starts.append(t.count)
+        t._prepare_dungeon_round = Mock(return_value='battle')
+        t._wait_battle_result = Mock(return_value=True)
+        t._after_settle = Mock(side_effect=lambda: t.remove_text('乙'))   # 打完一场乙还在结算页
+
+        def poll(check, **kw):
+            for i in range(6):
+                polls.append((len(starts), any(text == '乙' for _, _, text in t.texts)))
+                if state := check():
+                    return state
+                if t.count == 2 and i == 1:
+                    t.add_text(0.83, 0.18, '乙')       # 第二场：第三拍乙回到房间
+            return None
+
+        t.wait_until = poll
+        self.assertTrue(t.leader_battle())
+        self.assertEqual(starts, [1, 2])                # 两场都在两人到齐后才点挑战
+        missing = [started for started, both in polls if not both]
+        self.assertEqual(missing, [1, 1])                # 乙没回房的两拍里都还没开第二场
 
     def test_each_new_room_in_the_matched_loop_gets_its_own_settle_sweep(self):
         """匹配骨架：每场结算后都走结算收尾。重新匹配进的新房间重新登记（首场弹窗会再问

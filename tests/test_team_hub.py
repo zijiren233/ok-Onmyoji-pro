@@ -104,7 +104,12 @@ class FakePrimitives:
 
     def wait_until(self, condition, time_out=0, settle_time=-1, raise_if_not_found=False,
                    post_action=None, pre_action=None):
-        return condition()
+        # 真实框架隔一拍重问到成立或超时；这里最多连问三拍（新房间头一拍只记在场人数，
+        # 下一拍才谈开战）。条件函数不得有只能触发一次的副作用
+        for _ in range(3):
+            if hit := condition():
+                return hit
+        return None
 
     def wait_click_ocr(self, box=None, match=None, after_sleep=0, time_out=0, **kw):
         hits = self.ocr(box=box, match=match)

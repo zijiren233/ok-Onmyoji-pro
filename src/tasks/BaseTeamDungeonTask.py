@@ -27,6 +27,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     仍有人未进队就退出房间结束任务，不带空位开战。没填好友的私房不会有队友，直接提示
     配置问题收尾。等不到人的房间被游戏收走（空房约 5 分钟自动离开）时回大厅重建，连续
     两轮按收工。队员原地等邀请，不进探索页面。
+    匹配接任房主与公开房由 TeamRoomMixin 等人：空房不点；同一房间续场时每场回到房间
+    要等上一场一起打的队友都回来才开下一场，有人一直不回则等满宽限期按到场的人开战。
     「自动匹配」身份由 MatchedRoomBattleMixin 接管进房、开战与重配（_rematch_room）。
     每进一个新房间（建队、重建、重新匹配），首场结算后游戏都会问一次默认邀请/默认接受，
     连同玩法自己的弹窗一趟同帧巡检收掉；同一房间的续场不再问，也就不再等。
@@ -442,7 +444,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             if self._stamina_recent():
                 self._stamina_quit("队长连战")
                 break
-            state = self._gather_team()
+            state = self._gather_team(returning=self.count > 1)   # 续场：等上一场的好友都回房
             if state is False:
                 done = False
                 break
