@@ -62,6 +62,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         self.default_config.update({
             "UserStatus": "队长",
             "Friend 1": "",
+            "Friend 1 Tab": self.FRIEND_TAB_AUTO,
             "FindMode": "好友",
             "Auto Rotation": "开",
             "手动领取小纸人宝箱": False,
@@ -69,6 +70,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         self.config_description.update({
             "UserStatus": "队伍角色：队长创建队伍，队员加入队伍，单人独自挑战",
             "Friend 1": "填写要邀请的好友昵称，不邀请请留空",
+            "Friend 1 Tab": self.FRIEND_TAB_DESCRIPTION,
             "FindMode": "邀请好友时的查找页签：好友 / 跨区 / 寮友",
             "Auto Rotation": "游戏内「自动轮换」开关（困28队伍轮换由游戏管理）：开启时任务在首圈确保"
                              "该开关已打开（左下角白度检测，需先在游戏里设置好轮换队伍）；"
@@ -94,7 +96,7 @@ class ExplorationTask(FriendInviterMixin, BuffBattleTask):
         order_settings(self.default_config,
                        "AttackNumber", "Time Limit", "BattleTime", "Green Enable", "翻页上限",
                        "Evidence Shots", "Buff Enable", "Auto Rotation", "手动领取小纸人宝箱",
-                       "UserStatus", "Friend 1", "FindMode",
+                       "UserStatus", "Friend 1", "Friend 1 Tab", "FindMode",
                        "Humanize Enable", "Humanize Min", "Humanize Max")
         # 探索队伍由游戏内「自动轮换」管理，点怪进战也没有准备界面，「预设换队」不成立（不声明相关配置）
         # 探索图里会遇到协助悬赏邀请弹窗：处理方式走全局配置（src/config.py「协作邀请」组）

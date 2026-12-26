@@ -130,7 +130,8 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
                        "Awake", "Awake Zones",
                        "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
                        "Evidence Shots", "Buff Enable",
-                       "UserStatus", "Friend 1", "Friend 2", "FindMode", "Team Wait", "Default Invite",
+                       "UserStatus", "Friend 1", "Friend 1 Tab", "Friend 2", "Friend 2 Tab",
+                       "FindMode", "Team Wait", "Default Invite",
                        "Humanize Enable", "Humanize Min", "Humanize Max",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
 

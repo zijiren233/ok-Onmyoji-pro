@@ -19,7 +19,7 @@ from tests._support import requires_ok as _requires_ok
 GROUP_FILES = ("src/tasks/CourtyardAffairTask.py", "src/tasks/MailTask.py", "src/tasks/DailyTask.py")
 
 # 本组任务不得出现的跨任务配置键（预设/换队/邀请类配置归属战斗与邀请任务）
-FOREIGN_CONFIG_KEYS = ("Preset Enable", "Team Name", "Group Name", "FindMode",
+FOREIGN_CONFIG_KEYS = ("Preset Enable", "Team Name", "Group Name", "FindMode", "Friend 1 Tab", "Friend 2 Tab",
                        "Relic Team", "Instant Team", "Card Rule")
 
 

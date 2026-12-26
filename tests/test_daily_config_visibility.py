@@ -156,7 +156,7 @@ class DailyConfigVisibilityTest(unittest.TestCase):
 
         form = self.form(VerifyOnceSoulZones, **{"UserStatus": "队长", "Friend 1": "好友", "Preset Enable": True,
                                                  "Moans Team": "悲鸣队", "Team Name": "通用队"})
-        for key in ("UserStatus", "AttackNumber", "Friend 1", "FindMode", "Team Name"):
+        for key in ("UserStatus", "AttackNumber", "Friend 1", "Friend 1 Tab", "FindMode", "Team Name"):
             self.assertFalse(self.visible(form, key), key)
         for key in ("Soul Zones", "Moans Team", "Group Name", "翻页上限"):
             self.assertTrue(self.visible(form, key), key)

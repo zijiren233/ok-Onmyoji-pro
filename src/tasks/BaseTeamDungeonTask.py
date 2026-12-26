@@ -74,7 +74,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         self.default_config.update({
             "UserStatus": "队长",
             "Friend 1": "",
+            "Friend 1 Tab": self.FRIEND_TAB_AUTO,
             "Friend 2": "",
+            "Friend 2 Tab": self.FRIEND_TAB_AUTO,
             "FindMode": "最近",
             "Team Wait": self.TEAM_WAIT_TOTAL,
             "Default Invite": self.DEFAULT_INVITE_OPTIONS[0],
@@ -87,8 +89,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                           "（支持大厅匹配的玩法另有「自动匹配」=匹配路人队伍进房，本方可能是队员也可能是房主）。",
             "Friend 1": "邀请几位就填几位，不邀请请不要填写",
             "Friend 2": "第二位邀请的好友昵称（只邀请一位请留空）",
-            "FindMode": "邀请好友时优先搜索的页签，未找到则依次搜索其余页签（最近/好友/跨区/寮友）；"
-                        "邀请面板无「最近」页签，选「最近」时直接按列表顺序搜",
+            "Friend 1 Tab": self.FRIEND_TAB_DESCRIPTION,
+            "Friend 2 Tab": self.FRIEND_TAB_DESCRIPTION,
+            "FindMode": self.FINDMODE_DESCRIPTION,
             "Team Wait": "队长模式等好友进队的总时长（秒）：填了的好友全部进队才开战，期间定期重发邀请；"
                          "到时仍有人未进队就退出房间结束任务，不带空位开战。队长模式需填写好友，"
                          "不邀请好友请换用其他身份",

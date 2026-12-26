@@ -73,7 +73,7 @@ class ExploreRaidLoopTask(ExplorationTask, RealmRaidTask):
         })
         # 循环任务固定单人连打：隐藏继承自探索任务的多人配置项（humanize_allowed 读不到 UserStatus
         # 时按「单人」缺省，与固定单人语义一致；Friend 1 / FindMode 仅队长邀请流程读取，循环内不触达）
-        self._drop_config_keys("UserStatus", "Friend 1", "FindMode", "AttackNumber")
+        self._drop_config_keys("UserStatus", "Friend 1", "Friend 1 Tab", "FindMode", "AttackNumber")
         self.config_description.update({
             "Loop Minutes": "循环总时长（分钟）：到点后当前阶段打完即收尾",
             "Tickets": "个人突破券达到此张数时结束探索，进入突破。默认 27 张。",

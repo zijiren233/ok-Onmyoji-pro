@@ -472,10 +472,14 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         for cls in (GoldYoukaiTask, AwakeTask, ExplorationTask):
             t = cls(_stub_executor(), None)
             self.assertIn("FindMode", t.default_config, f"{cls.__name__} 缺少 FindMode")
+            self.assertIn("Friend 1 Tab", t.default_config, f"{cls.__name__} 缺少好友所在页签")
+            self.assertEqual(t.config_type["FindMode"]["type"], "drop_down", f"{cls.__name__} 的 FindMode 应为下拉框")
         for cls in (GoryouRealmTask, HeroTask, HuntTask):
             t = cls(_stub_executor(), None)
             self.assertNotIn("FindMode", t.default_config,
                              f"{cls.__name__} 无邀请流程不应声明 FindMode")
+            self.assertNotIn("Friend 1 Tab", t.default_config,
+                             f"{cls.__name__} 无邀请流程不应声明好友所在页签")
 
     def test_hunt_battletime_covers_four_minutes_and_settlement(self):
         from src.tasks.HuntTask import HuntTask

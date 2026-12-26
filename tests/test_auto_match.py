@@ -492,9 +492,10 @@ class NianBeastTaskTest(unittest.TestCase):
     def test_config_ownership(self):
         """仅匹配：UserStatus/邀请好友/寻找模式全裁掉；匹配等待上限默认 120。"""
         t = self._task()
-        for key in ('UserStatus', 'Friend 1', 'Friend 2', 'FindMode'):
+        for key in ('UserStatus', 'Friend 1', 'Friend 1 Tab', 'Friend 2', 'Friend 2 Tab', 'FindMode'):
             self.assertNotIn(key, t.default_config)
             self.assertNotIn(key, t.config_description)
+            self.assertNotIn(key, t.config_type)
         self.assertEqual(t.default_config.get('Match Wait'), 120)
         self.assertEqual(t.config_type['Match Wait']['min'], 30)
         self.assertEqual(t.config_type['Match Wait']['max'], 600)

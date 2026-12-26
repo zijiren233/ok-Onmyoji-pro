@@ -88,7 +88,8 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
                        "AttackNumber", "Time Limit",
                        "BattleTime", "Green Enable", "Evidence Shots", "Buff Enable",
                        "Auto Rotation",
-                       "UserStatus", "Friend 1", "Friend 2", "FindMode", "Team Wait", "Default Invite",
+                       "UserStatus", "Friend 1", "Friend 1 Tab", "Friend 2", "Friend 2 Tab", "FindMode",
+                       "Team Wait", "Default Invite",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     # ---------- 任务入口 ----------

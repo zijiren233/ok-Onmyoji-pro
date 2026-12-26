@@ -14,13 +14,23 @@ from src.task_settings import show_when
 
 class FriendInviterMixin:
     """协战队伍邀请好友与等人进队。配置键由各任务基类在 default_config 里声明
-    （Friend 1/Friend 2/FindMode 必有，Team Wait/Default Invite 可选），这里只负责
-    身份下拉、类型和显隐的接线。"""
+    （Friend 1/Friend 2 与各自的所在页签、FindMode 必有，Team Wait/Default Invite 可选），
+    这里只负责身份下拉、类型和显隐的接线。"""
 
     # 邀请页签默认优先级（调用方以 FindMode 配置指定 first）。
     # 「最近」页签在协战邀请面板不存在（仅 好友/寮友/跨区）：配置项保留做旧档
     # 兼容，但不再进搜索列表——默认「最近」时直接按列表顺序搜，免去每轮先空等 6s 死页签
     FINDMODE_TABS = ["好友", "跨区", "寮友"]
+    FINDMODE_OPTIONS = ("最近", "好友", "跨区", "寮友")      # FindMode 下拉的选项，「最近」留给旧档
+    # 每位好友的所在页签（配置键 "Friend N Tab"，两位可以不一样）：名字不在当前页签时要
+    # 白等到超时才换下一页，跨区的好友排在这之后。选对了直接去那一页找
+    FRIEND_TAB_OPTIONS = ("自动", "好友", "跨区", "寮友")
+    FRIEND_TAB_AUTO = "自动"
+    FRIEND_TAB_DESCRIPTION = ("这位好友在邀请面板的哪个页签：选对就直接去那一页找，最快；"
+                             "选「自动」按「寻找队友模式」的顺序找。这一页里没找到时仍会到其余页签找一遍")
+    FINDMODE_DESCRIPTION = ("邀请好友时先搜哪一页签，没找到再依次搜其余页签（最近/好友/跨区/寮友）；"
+                           "邀请面板无「最近」页签，选「最近」时直接按列表顺序搜。"
+                           "给队友单独指定了页签的，以单独指定的为先")
     # 协战房间「+」空位逐位点击点（三人房第 1 位 c≈(0.504,0.354)、第 2 位 c≈(0.831,0.350)，
     # 共用一点会把第 2 次邀请点在队友 1 头像上）与该位队友的昵称牌区域（整位框，长昵称
     # 不会被裁掉；与 TeamRoomMixin.TEAM_SLOT_BOXES 同框）；五人房由妖气基类覆写
@@ -62,7 +72,15 @@ class FriendInviterMixin:
         """身份下拉及其子项：邀请参数属于队长，「等好友时长」只对填了好友的队长显示，
         「默认邀请/默认接受」属于看得到该询问的身份，拟人参数缩进在「单人」下。"""
         friends = [key for key in ("Friend 1", "Friend 2") if key in self.default_config]
-        leader = [*friends, "FindMode"]
+        leader = []
+        for key in friends:
+            # 所在页签紧跟在名字后面，填了名字才显示
+            tab = f"{key} Tab"
+            leader += [key, tab]
+            self.config_type[tab] = {"type": "drop_down", "options": list(self.FRIEND_TAB_OPTIONS)}
+            show_when(self.config_type, tab, key,
+                      condition=lambda config, key=key: bool(str(config.get(key) or "").strip()))
+        leader.append("FindMode")
         children = {"队长": leader}
         if "Team Wait" in self.default_config:
             leader.append("Team Wait")
@@ -83,6 +101,8 @@ class FriendInviterMixin:
         if "单人" in roles:
             children["单人"] = ["Humanize Enable"]
         self.config_type["UserStatus"] = {"type": "drop_down", "options": roles, "sub_configs": children}
+        # FindMode 是下拉框：任务基类没自己声明选项的（组队副本族）按这里的补上
+        self.config_type.setdefault("FindMode", {"type": "drop_down", "options": list(self.FINDMODE_OPTIONS)})
         show_when(self.config_type, "FindMode", *friends,
                   condition=lambda config: any(str(config.get(key) or "").strip() for key in friends))
 
@@ -105,13 +125,28 @@ class FriendInviterMixin:
         return [name for key in ("Friend 1", "Friend 2")
                 if (name := str(self.config.get(key) or "").strip())]
 
+    def _friend_tab_hint(self, name):
+        """给这位好友单独指定的页签（Friend N Tab）；没填名字、选「自动」或填的不是真实页签
+        都返回 None。"""
+        for key in ("Friend 1", "Friend 2"):
+            if str(self.config.get(key) or "").strip() == name:
+                tab = self.config.get(f"{key} Tab")
+                return tab if tab in self.FINDMODE_TABS else None
+        return None
+
     def _invite_one(self, f: str, invite_xy: tuple, confirm_box: tuple, findmode, base_tabs=None) -> bool:
         """邀请单个好友：invite_xy=(x,y) 邀请按钮位置，confirm_box 该好友进队后昵称出现的
-        区域；逐页签查找，整体最多重试 3 次。"""
+        区域；逐页签查找，整体最多重试 3 次。
+
+        先找哪一页：给这位好友单独指定的页签，没指定按 findmode（查找页签设置），都不是
+        真实页签就按列表顺序；指定的页签里没有仍会到其余页签找。邀请发出后面板关闭，
+        对方 20 秒内没进队是还没接受，不在别的页签里——不再往下搜其余页签（面板已经
+        关了，每页都要白等到超时），直接进入下一次重试。"""
         name = re.compile(re.escape(f))
+        first = self._friend_tab_hint(f) or findmode
         for attempt in range(3):
             self.click_relative(*invite_xy, after_sleep=1)
-            for tab in self._invite_tabs(base_tabs, findmode):
+            for tab in self._invite_tabs(base_tabs, first):
                 if self.wait_click_ocr(match=re.compile(tab), box=self.box_of_screen(0.25, 0.09, 0.62, 0.22),
                                        time_out=6, raise_if_not_found=False):
                     if self.ocr_and_click(name, time_out=3, box=self.box_of_screen(0.26, 0.24, 0.74, 0.75)):
@@ -122,6 +157,7 @@ class FriendInviterMixin:
                                          raise_if_not_found=False, post_action=lambda: self.sleep(0.5)):
                             self.log_info(f"好友「{f}」已进队")
                             return True
+                        break
             self.log_warning(f"第 {attempt + 1} 次邀请 {f} 失败")
         return False
 

@@ -52,7 +52,8 @@ class VerifyMixin:
         """保留档案键；被直接调用的步骤无需经过正式任务的入口开关。"""
         full_run = self.OWNER_SETTINGS is None
         if full_run:
-            editable = set(self.default_config).difference(ONCE_SETTINGS, ("Friend 1", "Friend 2", "FindMode"))
+            editable = set(self.default_config).difference(
+                ONCE_SETTINGS, ("Friend 1", "Friend 1 Tab", "Friend 2", "Friend 2 Tab", "FindMode"))
         else:
             editable = set(self.OWNER_SETTINGS).union(HUMANIZE_SETTINGS, ("Evidence Shots",))
         for key in self.default_config:

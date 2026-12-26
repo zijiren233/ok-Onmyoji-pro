@@ -311,7 +311,7 @@ class SougenbiSoloTest(unittest.TestCase):
     def test_config_is_solo_only(self):
         task = self._task()
         self.assertEqual(task.name, '战斗-业原火')
-        for key in ('UserStatus', 'Friend 1', 'Friend 2', 'FindMode'):
+        for key in ('UserStatus', 'Friend 1', 'Friend 1 Tab', 'Friend 2', 'Friend 2 Tab', 'FindMode'):
             self.assertNotIn(key, task.default_config)
             self.assertNotIn(key, task.config_type)
         self.assertEqual(task.config_type[SougenbiTask.ZONE_KEY]['options'], list(SougenbiTask.LAYERS))

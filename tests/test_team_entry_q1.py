@@ -6,6 +6,7 @@
 - 御魂身份分流：队长=大厅建队链、自动匹配=交给匹配骨架（进房/开战/重配），失败即败、
   不回落建队邀请链；单人保持选层页；
 - 队长等好友：等好友时长内全部进队才开战，未到的按昵称定期重发邀请，到时退房结束任务；
+  邀请按每位好友各自的所在页签先找，发出去没被接受不在其余页签里接着找；
   队长没填好友不空等也不点灰着的「挑战」，直接提示；房间被游戏收走回大厅重建；
 - 首场后的默认邀请/默认接受按「默认邀请」设置行事；队员原地等邀请，不进探索；
 - 觉醒：队长恒大厅（属性塔项映射、buff 前置庭院开、失败即败）、单人保持选层页；
@@ -474,6 +475,77 @@ class LeaderWaitTest(unittest.TestCase):
         boxes = [t.box_of_screen(*box) for box in t.TEAM_SLOT_BOXES]
         t._reinvite_missing(['甲', '乙'], boxes)
         self.assertEqual(t.invited, [('甲', t.INVITE_SLOT_POINTS[1])])
+
+    def _inviter(self, rosters, joins=None, **config):
+        """真邀请链 + 邀请面板桩。rosters={页签: [昵称…]}：点空位打开面板停在第一页，点页签
+        换页并换名单，点名单里的名字再点「邀请」=发出邀请、面板关闭；joins={昵称: 队友位}
+        里的昵称收到邀请后出现在那一位。返回 (任务, 面板关着时被搜过的页签)。"""
+        joins = joins or {}
+        t = _make_task(SoulZonesTask, UserStatus='队长', **{'Friend 1': '甲', 'Friend 2': '乙', **config})
+        tabs = list(rosters)
+        room, invited, closed_searches = [], [], []
+        state = {'tab': None}
+
+        def show(tab):
+            state['tab'] = tab
+            panel = [(0.30 + 0.10 * i, 0.15, name) for i, name in enumerate(tabs)] if tab else []
+            panel += [(0.45, 0.35 + 0.10 * i, name) for i, name in enumerate(rosters.get(tab, []))]
+            t.texts = [*room, *panel]
+
+        def on_click(kind, key):
+            if kind == 'rel' and key[1] < 0.5:           # 点空位「+」：打开面板
+                show(tabs[0])
+            elif kind == 'ocr' and key in tabs:          # 点页签
+                show(key)
+            elif kind == 'ocr':
+                invited.append(key)
+            elif key == (0.6, 0.79):                     # 点「邀请」：面板关闭
+                if invited[-1] in joins:
+                    room.append((0.50 + 0.33 * joins[invited[-1]], 0.18, invited[-1]))
+                show(None)
+
+        def wait_click_ocr(box=None, match=None, **kw):
+            if not state['tab']:
+                closed_searches.append(match.pattern)
+            return FakePrimitives.wait_click_ocr(t, box=box, match=match, **kw)
+
+        t.on_click = on_click
+        t.wait_click_ocr = wait_click_ocr
+        t.ocr_and_click = lambda match, time_out=6, box=None, **kw: t.wait_click_ocr(box=box, match=match)
+        return t, closed_searches
+
+    @staticmethod
+    def _tab_clicks(t, rosters):
+        return [key for kind, key in t.clicks if kind == 'ocr' and key in rosters]
+
+    def test_a_friend_is_searched_on_their_own_tab_first(self):
+        """给好友指定了所在页签就直接去那一页找：跨区的好友不再先在「好友」页白等一轮；
+        指错了仍到其余页签找到；没指定的照「寻找队友模式」的顺序，两位好友可以不一样。"""
+        rosters = {'好友': ['路人'], '跨区': ['甲'], '寮友': ['乙']}
+        for config, want in (({'Friend 1 Tab': '跨区'}, ['跨区']),
+                             ({'Friend 1 Tab': '好友'}, ['好友', '跨区']),
+                             ({'Friend 1 Tab': '自动'}, ['好友', '跨区']),
+                             ({'FindMode': '寮友'}, ['寮友', '好友', '跨区']),
+                             ({'FindMode': '寮友', 'Friend 1 Tab': '跨区'}, ['跨区'])):
+            with self.subTest(config=config):
+                t, closed = self._inviter(rosters, joins={'甲': 0}, **config)
+                self.assertTrue(t._invite_one('甲', t.INVITE_SLOT_POINTS[0], t.INVITE_CONFIRM_BOXES[0],
+                                              t.config['FindMode']))
+                self.assertEqual(self._tab_clicks(t, rosters), want)
+                self.assertEqual(closed, [])
+        t, closed = self._inviter(rosters, joins={'乙': 1}, **{'Friend 1 Tab': '跨区'})
+        self.assertTrue(t._invite_one('乙', t.INVITE_SLOT_POINTS[1], t.INVITE_CONFIRM_BOXES[1], t.config['FindMode']))
+        self.assertEqual(self._tab_clicks(t, rosters), ['好友', '跨区', '寮友'])    # 乙 没指定：列表顺序
+
+    def test_an_unanswered_invite_does_not_search_the_other_tabs(self):
+        """邀请发出后对方 20 秒没进队：面板已经关了，对方是还没接受、不在别的页签里——
+        不再在关着的面板上把其余页签各白等到超时，直接进入下一次重试。"""
+        rosters = {'好友': ['路人'], '跨区': ['甲']}
+        t, closed = self._inviter(rosters, **{'Friend 1 Tab': '跨区'})
+        self.assertFalse(t._invite_one('甲', t.INVITE_SLOT_POINTS[0], t.INVITE_CONFIRM_BOXES[0], t.config['FindMode']))
+        self.assertEqual(self._tab_clicks(t, rosters), ['跨区'] * 3)      # 三次重试各只搜指定的那一页
+        self.assertEqual(closed, [])
+        self.assertEqual([key for kind, key in t.clicks if key == (0.6, 0.79)], [(0.6, 0.79)] * 3)
 
     def test_leader_exits_without_starting_when_a_friend_never_arrives(self):
         t = self._leader()

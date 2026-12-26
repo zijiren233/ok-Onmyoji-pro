@@ -31,7 +31,8 @@ class NianBeastTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, B
         super().__init__(*args, **kwargs)
         self.name = "日常-年兽"
         self.description = "在组队大厅自动匹配年兽队伍并连续挑战。"
-        self._drop_config_keys("UserStatus", "Friend 1", "Friend 2", "FindMode", "Team Wait", "Default Invite",
+        self._drop_config_keys("UserStatus", "Friend 1", "Friend 1 Tab", "Friend 2", "Friend 2 Tab",
+                               "FindMode", "Team Wait", "Default Invite",
                                "Humanize Min", "Humanize Max", "Humanize Enable")
         self.default_config.update({
             "Match Wait": 120,

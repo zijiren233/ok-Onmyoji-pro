@@ -40,10 +40,15 @@ class TeamSettingsTest(unittest.TestCase):
                         if friend in task.default_config:
                             task.config[friend] = " "
                             self.assertEqual(visible(friend), role == "队长")
+                            self.assertFalse(visible(f"{friend} Tab"))
                     self.assertFalse(visible("FindMode"))
                     name_key = "Friend 2" if "Friend 2" in task.config else "Friend 1"
                     task.config[name_key] = " 好友[1] "
                     self.assertEqual(visible("FindMode"), role == "队长")
+                    self.assertEqual(visible(f"{name_key} Tab"), role == "队长")
+                    other = "Friend 1" if name_key == "Friend 2" else None
+                    if other:
+                        self.assertFalse(visible(f"{other} Tab"))
                     if role != "公开组队":   # 公开组队等任意路人，不按好友名单等待/邀请
                         self.assertEqual(task._invite_targets(), ["好友[1]"])
                     if "Humanize Enable" in task.config:
@@ -55,11 +60,85 @@ class TeamSettingsTest(unittest.TestCase):
                             self.assertEqual(visible(key), role != "队员")
         task = self.task(NianBeastTask)
         self.assertTrue(settings_visibility(task.config, task.config_type)("Match Wait"))
-        for key in ("UserStatus", "Friend 1", "Friend 2", "FindMode", "Humanize Enable",
-                    "Team Wait", "Default Invite"):
+        for key in ("UserStatus", "Friend 1", "Friend 2", "FindMode", "Friend 1 Tab", "Friend 2 Tab",
+                    "Humanize Enable", "Team Wait", "Default Invite"):
             self.assertNotIn(key, task.default_config)
+            self.assertNotIn(key, task.config_type)
         task = self.task(ExplorationTask)
         self.assertFalse(settings_visibility(task.config, task.config_type)("翻页上限"))
+
+    def test_each_friend_has_a_tab_dropdown_right_after_their_name(self):
+        """邀请好友的三类任务里，每位好友的所在页签是紧跟名字的下拉框（自动/好友/跨区/寮友）；
+        「寻找队友模式」都是下拉框，没单独指定页签的好友按它先搜。不邀请好友的任务两个键都不留。"""
+        for cls in (SoulZonesTask, AwakeTask, SekijiTask, TrueOrochiTask, GoldYoukaiTask, ExperienceYoukaiTask,
+                    ExplorationTask):
+            with self.subTest(task=cls.__name__):
+                task = self.task(cls)
+                keys = list(task.default_config)
+                tabs = [key for key in keys if key.endswith(" Tab")]
+                self.assertEqual(tabs, ["Friend 1 Tab"] + (["Friend 2 Tab"] if "Friend 2" in keys else []))
+                for tab in tabs:
+                    self.assertEqual(keys[keys.index(tab.removesuffix(" Tab")) + 1], tab)
+                    self.assertEqual(task.default_config[tab], "自动")
+                    spec = task.config_type[tab]
+                    self.assertEqual((spec["type"], spec["options"]), ("drop_down", ["自动", "好友", "跨区", "寮友"]))
+                    self.assertEqual(spec["show_when"][0], (tab.removesuffix(" Tab"),))
+                    self.assertEqual(task.config_description[tab], task.FRIEND_TAB_DESCRIPTION)
+                    self.assertIn(tab, task.config_type["UserStatus"]["sub_configs"]["队长"])
+                self.assertEqual(task.config_type["FindMode"]["type"], "drop_down")
+                self.assertEqual(set(task.config_type["FindMode"]["options"]) - {"最近"}, set(task.FINDMODE_TABS))
+        for cls in (NianBeastTask, SougenbiTask, ExploreRaidLoopTask):
+            with self.subTest(task=cls.__name__):
+                task = self.task(cls)
+                for key in ("Friend 1 Tab", "Friend 2 Tab"):
+                    for table in (task.default_config, task.config_description, task.config_type):
+                        self.assertNotIn(key, table)
+                self.assertFalse(task.default_config.keys() & {"Friend 1", "Friend 2", "FindMode"})
+
+    def test_friend_tab_dropdowns_follow_their_name_in_the_real_form(self):
+        """真实配置表单：两位好友的「所在页签」是紧跟名字的下拉框，填了名字才显示，选了的值
+        写回配置；换成队长以外的身份整组不显示。"""
+        from ok.core import config_schema
+        from ok.ui.qt.tasks import tasks_page
+        from ok.util.config import Config
+        from src.ui.task_settings_patch import install_task_settings_patch
+        from tests.test_instances import _qapp
+
+        app = _qapp()
+        for module, key in ((tasks_page, "ConfigForm"), (config_schema, "config_visibility")):
+            self.enterContext(patch.object(module, key, getattr(module, key)))
+        install_task_settings_patch()
+        task = self.task(SoulZonesTask)
+        with TemporaryDirectory() as folder:
+            config = Config("SoulZonesTask", task.default_config, folder=folder)
+            form = tasks_page.ConfigForm(task, config, task.default_config, task.config_description, task.config_type)
+            self.addCleanup(form.close)
+            rows = form.config_widget_by_key
+            order = list(rows)
+            self.assertEqual(order[order.index("Friend 1"):order.index("FindMode") + 1],
+                             ["Friend 1", "Friend 1 Tab", "Friend 2", "Friend 2 Tab", "FindMode"])
+            rows["UserStatus"].combo_box.setCurrentText("队长")
+            app.processEvents()
+            for key in ("Friend 1", "Friend 2"):
+                self.assertFalse(rows[key].isHidden(), key)
+            for key in ("Friend 1 Tab", "Friend 2 Tab", "FindMode"):      # 没填名字：页签都先不露面
+                self.assertTrue(rows[key].isHidden(), key)
+            rows["Friend 1"].update_config("跨区好友")
+            app.processEvents()
+            self.assertFalse(rows["Friend 1 Tab"].isHidden())
+            self.assertFalse(rows["FindMode"].isHidden())
+            self.assertTrue(rows["Friend 2 Tab"].isHidden())
+            tab = rows["Friend 1 Tab"].combo_box
+            self.assertEqual([tab.itemText(i) for i in range(tab.count())], ["自动", "好友", "跨区", "寮友"])
+            self.assertEqual([rows["FindMode"].combo_box.itemText(i) for i in range(rows["FindMode"].combo_box.count())],
+                             ["最近", "好友", "跨区", "寮友"])
+            tab.setCurrentText("跨区")
+            app.processEvents()
+            self.assertEqual(config["Friend 1 Tab"], "跨区")
+            rows["UserStatus"].combo_box.setCurrentText("自动匹配")
+            app.processEvents()
+            for key in ("Friend 1", "Friend 1 Tab", "Friend 2", "Friend 2 Tab", "FindMode"):
+                self.assertTrue(rows[key].isHidden(), key)
 
     def test_team_wait_and_default_invite_follow_the_roles_that_see_them(self):
         """「等好友时长」只属于填了好友的队长；「默认邀请」属于看得到该询问的身份：

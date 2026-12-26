@@ -59,7 +59,9 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
         self.default_config.update({
             "UserStatus": "队长",
             "Friend 1": "",
+            "Friend 1 Tab": self.FRIEND_TAB_AUTO,
             "Friend 2": "",
+            "Friend 2 Tab": self.FRIEND_TAB_AUTO,
             "FindMode": "最近",
             "Team Wait": self.TEAM_WAIT_TOTAL,
             "Preset Enable": False,
@@ -74,8 +76,9 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                           "一直无人入队时游戏约 5 分钟自动开战，好友配置被忽略",
             "Friend 1": "邀请几位就填几位，不邀请请不要填写",
             "Friend 2": "第二位邀请的好友昵称（只邀请一位请留空）",
-            "FindMode": "邀请好友时优先搜索的页签，未找到则依次搜索其余页签（最近/好友/跨区/寮友）；"
-                        "邀请面板无「最近」页签，选「最近」时直接按列表顺序搜",
+            "Friend 1 Tab": self.FRIEND_TAB_DESCRIPTION,
+            "Friend 2 Tab": self.FRIEND_TAB_DESCRIPTION,
+            "FindMode": self.FINDMODE_DESCRIPTION,
             "Team Wait": "队长模式等好友进队的总时长（秒）：填了的好友全部进队才开战，期间定期重发邀请；"
                          "到时仍有人未进队就结束任务，不带空位开战",
             "Preset Enable": "预设换队：开启后两段式应用「队伍名」预设——进战斗前先在式神录套御魂，"
@@ -85,12 +88,6 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                          "留空跳过换队，按当前配置战斗",
             "Group Name": "队伍预设分组名（可选）：式神录套御魂与战斗准备页预设面板都先定位到该分组"
                           "再找队伍，留空在当前分组里直接找",
-        })
-        self.config_type.update({
-            "FindMode": {
-                "type": "drop_down",
-                "options": ["最近", "好友", "跨区", "寮友"],
-            },
         })
         self._configure_team_roles(["队长", "自动匹配", "队员", "单人", "公开组队"])
         configure_preset_settings(self.config_type)

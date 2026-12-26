@@ -693,6 +693,12 @@ msgstr "Wait for friends (seconds)"
 msgid "Default Invite"
 msgstr "Default invite"
 
+msgid "Friend 1 Tab"
+msgstr "Friend 1 tab"
+
+msgid "Friend 2 Tab"
+msgstr "Friend 2 tab"
+
 msgid "勾选默认"
 msgstr "Tick by default"
 
@@ -707,3 +713,21 @@ msgstr "How long the leader waits for friends to join, in seconds. The battle st
 
 msgid "首场结束后游戏会询问是否默认邀请或默认接受这位队友：勾选默认=后续自动邀请或接受，每次询问=不勾选，之后照常询问"
 msgstr "After the first battle the game asks whether to always invite or always accept this teammate. Tick by default invites or accepts automatically in later rounds; Ask every time leaves it unticked and keeps asking."
+
+msgid "最近"
+msgstr "Recent"
+
+msgid "好友"
+msgstr "Friends"
+
+msgid "跨区"
+msgstr "Cross-server"
+
+msgid "寮友"
+msgstr "Guild friends"
+
+msgid "这位好友在邀请面板的哪个页签：选对就直接去那一页找，最快；选「自动」按「寻找队友模式」的顺序找。这一页里没找到时仍会到其余页签找一遍"
+msgstr "Which tab of the invite panel lists this friend. Picking the right tab searches that tab first, which is fastest; Auto follows the Find mode order. The other tabs are still searched when the friend is not on the chosen tab."
+
+msgid "邀请好友时先搜哪一页签，没找到再依次搜其余页签（最近/好友/跨区/寮友）；邀请面板无「最近」页签，选「最近」时直接按列表顺序搜。给队友单独指定了页签的，以单独指定的为先"
+msgstr "Which tab is searched first when inviting friends, then the remaining tabs in turn (Recent/Friends/Cross-server/Guild friends). The invite panel has no Recent tab, so Recent simply follows the list order. A tab chosen for a specific teammate takes precedence."
