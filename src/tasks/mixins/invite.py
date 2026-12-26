@@ -52,7 +52,9 @@ class FriendInviterMixin:
     DEFAULT_INVITE_ROLES = ()
     DEFAULT_LABEL_BOX: tuple[float, float, float, float] = (0.43, 0.45, 0.60, 0.56)    # 弹窗「默认」勾选项文字
     DEFAULT_CONFIRM_BOX: tuple[float, float, float, float] = (0.31, 0.50, 0.69, 0.79)  # 弹窗「确定」按钮带
-    MEMBER_CONFIRM_TIMEOUT: int = 10                # 队员侧等「默认接受」出现的上限（新房间首场结算后）
+    # 队员侧等「默认接受」出现的上限（新房间首场结算后）。它挂得比别的弹窗晚，各玩法同一张
+    # 邀请条，窗口统一给长
+    MEMBER_CONFIRM_TIMEOUT: int = 30
     # 队员侧本次运行已经确认过「默认接受」：同一位房主之后不会再问，不再为它登记弹窗、等长窗口
     _default_accept_done = False
     # 公开房（身份「公开组队」）等任意路人入队的上限。无人入队回大厅重建，连续

@@ -32,6 +32,9 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
         "水": "觉醒水灵鲤",
         "雷": "觉醒天雷鼓",
     }
+    # 四个属性塔各用各的阵容：所选属性可填专用队伍名，单人选层页换队时优先用它
+    VARIANT_OPTION = "Awake"
+    VARIANT_TEAMS = {"火": "Fire Team", "风": "Wind Team", "水": "Water Team", "雷": "Thunder Team"}
 
     # ── 任务说明与流程图：GUI「流程」页签渲染 ──
     README = """## 任务说明
@@ -39,7 +42,7 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
 确认阵容锁定后可连续挑战。点过准备后，下次开战前重新检查阵容锁。
 ## 要点
 - 加成在任务开头于**庭院**开启（加成面板主页化），进探索后不再重复开。
-- 队长模式等好友全部进队才开战：等好友时长内未到的好友会定期重发邀请，到时仍有人未进队就退出房间结束任务，不带空位开战。需要填写好友；空房的「挑战」开不了战，没填好友会提示并结束。
+- 队长模式等好友全部进队才开战：等好友时长内未到的好友会定期重发邀请，到时仍有人未进队就退出房间结束任务，不带空位开战。需要填写好友；空房的「挑战」开不了战，没填好友会提示并结束。续场同样等上一场的好友都回到房间才开下一场。
 - 队长组队一律走组队大厅：庭院底栏点「组队」进大厅左列选属性塔（火=觉醒业火轮/
   风=觉醒风转符/水=觉醒水灵鲤/雷=觉醒天雷鼓）+所选层建队（不公开默认已勾，复核
   一遍）。觉醒大厅项无「智能匹配」（底部只有 刷新/创建队伍），不提供匹配身份。
@@ -48,8 +51,9 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
 - 队员原地等待队长邀请，不进入探索页面。每进一个新房间，首场结束后游戏询问是否默认邀请或默认接受这位队友，
   按「默认邀请」设置勾选或不勾。每场打完房间散了就等队长重新邀请，接到回房续打，等满 20 秒没有按散队收工。
 - 觉醒选层页有「队伍预设」选队出战（同时替换御魂和队伍）：单人模式选层后自动按
-  队伍名换队，失败即结束任务；队长/队员模式暂未接入自动换队（预设开启时任务开始
-  会先在式神录套御魂，失败即结束；面板换队未接入时按当前锁定阵容继续）。
+  队伍名换队，失败即结束任务；火/风/水/雷可各填专用队伍名，留空时使用通用队伍名。
+  队长/队员模式暂未接入自动换队（预设开启时任务开始会先在式神录按通用队伍名套御魂，
+  失败即结束），出战式神沿用当前阵容。
 - 属性/层数由下拉配置决定，页内按 OCR 导航。"""
     FLOW_CHART = [
         ("start", "启动：战斗-觉醒"),
@@ -104,6 +108,20 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
         self.default_config.update({
             "Awake": "火",
             "Awake Zones": "拾层",
+            "Fire Team": "",
+            "Wind Team": "",
+            "Water Team": "",
+            "Thunder Team": "",
+        })
+        self.config_description.update({
+            "Awake": "挑战的属性塔：火=觉醒业火轮、风=觉醒风转符、水=觉醒水灵鲤、雷=觉醒天雷鼓；"
+                     "各属性可配专用队伍名（仅单人换队时使用）",
+            "Fire Team": "业火轮专用队伍预设名称（游戏内「队伍预设」里的名字），留空则使用通用队伍名",
+            "Wind Team": "风转符专用队伍预设名称，留空则使用通用队伍名",
+            "Water Team": "水灵鲤专用队伍预设名称，留空则使用通用队伍名",
+            "Thunder Team": "天雷鼓专用队伍预设名称，留空则使用通用队伍名",
+            "Team Name": "通用队伍预设名称：所选属性未配置专用队伍名时使用；留空跳过换队/御魂应用，"
+                         "按当前阵容与配置战斗",
         })
         self.config_type.update({
             "Awake": {
@@ -120,15 +138,17 @@ class AwakeTask(TeamHubNavigator, BaseTeamDungeonTask):
         for key in ("Awake", "Awake Zones"):
             show_when(self.config_type, key, "UserStatus",
                       condition=lambda cfg: cfg.get("UserStatus") != "队员")
+        self._configure_variant_teams()
         # 觉醒大厅无匹配按钮（实测底行只有 刷新/创建队伍），基类共享描述里的
         # 「自动匹配」注记在本任务界面上不适用，覆写为本任务口径
         self.config_description.update({
             "UserStatus": "身份：队长=大厅建队邀请好友；队员=原地等待队长邀请；单人=独自挑战"
                           "（觉醒大厅无匹配入口，无「自动匹配」选项）",
         })
-        # 显示顺序：属性/层数 → 场数/时限 → 战斗/加成参数 → 身份邀请（拟人缩进在「单人」下）→ 换队预设
+        # 显示顺序：属性/层数（专用队伍行缩进其下）→ 场数/时限 → 战斗/加成参数 → 身份邀请
+        # （拟人缩进在「单人」下）→ 换队预设
         order_settings(self.default_config,
-                       "Awake", "Awake Zones",
+                       "Awake", "Awake Zones", "Fire Team", "Wind Team", "Water Team", "Thunder Team",
                        "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
                        "Evidence Shots", "Buff Enable",
                        "UserStatus", "Friend 1", "Friend 1 Tab", "Friend 2", "Friend 2 Tab",

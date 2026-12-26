@@ -3,7 +3,7 @@ import time
 
 from ok import TaskDisabledException
 
-from src.task_settings import configure_preset_settings
+from src.task_settings import configure_preset_settings, show_when
 from src.tasks.BuffBattleTask import BuffBattleTask
 from src.tasks.mixins.invite import FriendInviterMixin
 from src.tasks.mixins.team_room import TeamRoomMixin
@@ -73,6 +73,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     # 已经自己把锁锁回去了，这一眼通常只是确认；一间房只认一次，之后不再重检
     PREP_PRESET_SWAP: bool = False
     _prep_preset_done = False     # 本次运行已在准备页换过队（面板出战后阵容在本玩法内持续生效）
+    # 按副本变体分的专用队伍名（御魂按层、觉醒按属性）：VARIANT_OPTION 是变体所在的配置键，
+    # VARIANT_TEAMS 是 {选项值: 专用队伍名的配置键}。单人挑战该变体时选层页优先换成专用队伍，
+    # 留空回退通用的 Team Name；组队身份不用它。没有这一层的玩法两个都不声明
+    VARIANT_OPTION: str | None = None
+    VARIANT_TEAMS: dict[str, str] = {}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -115,6 +120,24 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         })
         self._configure_team_roles(list(self.TEAM_ROLES))
         configure_preset_settings(self.config_type)
+
+    def _configure_variant_teams(self):
+        """专用队伍名的显隐接线（声明了 VARIANT_TEAMS 的玩法在定好变体下拉之后调用）：
+        专用队伍行只显示当前所选变体的那一行，并且只属于「单人」且开了预设的身份；当前
+        变体填了专用队伍名时通用的 Team Name 不再显示，分组和翻页上限改跟着专用队伍名走。"""
+        option, teams = self.VARIANT_OPTION, self.VARIANT_TEAMS
+        self.config_type[option]["sub_configs"] = {value: [key] for value, key in teams.items()}
+        self.config_type["UserStatus"]["sub_configs"]["单人"].extend(teams.values())
+        self.config_type[self.PRESET_ENABLE_KEY]["sub_configs"][True].extend(teams.values())
+
+        def dedicated(config):
+            return config.get("UserStatus") == "单人" and bool(self._variant_team_name(config))
+
+        settings = ("UserStatus", option, *teams.values())
+        show_when(self.config_type, "Team Name", *settings, condition=lambda config: not dedicated(config))
+        for key in ("Group Name", "翻页上限"):
+            show_when(self.config_type, key, "Team Name", *settings,
+                      condition=lambda config: dedicated(config) or bool(str(config.get("Team Name") or "").strip()))
 
     def _humanize_reset(self):
         super()._humanize_reset()
@@ -248,8 +271,17 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
 
     # ---------- 差异钩子 ----------
 
+    def _variant_team_name(self, config):
+        """config 里当前所选变体的专用队伍名（去空白）；没有这一层或该变体没有专用键时为空串。"""
+        key = self.VARIANT_TEAMS.get(config.get(self.VARIANT_OPTION)) if self.VARIANT_OPTION else None
+        return str(config.get(key) or "").strip() if key else ""
+
     def _dungeon_team_name(self):
-        """单人模式面板换队时按副本优先使用的预设队伍名；返回 None 则回退通用的 Team Name。"""
+        """单人模式面板换队时按副本变体优先使用的专用队伍名；返回 None 则回退通用的 Team Name。"""
+        name = self._variant_team_name(self.config)
+        if name:
+            self.log_info(f"{self.config[self.VARIANT_OPTION]} 使用专用队伍「{name}」")
+            return name
         return None
 
     def dungeon_page(self):

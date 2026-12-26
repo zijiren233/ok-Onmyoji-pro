@@ -227,7 +227,7 @@ class TeamSettingsTest(unittest.TestCase):
             rows = form.config_widget_by_key
             rows["UserStatus"].combo_box.setCurrentText("单人")
             rows["Preset Enable"].switch_button.setChecked(True)
-            for zone, key in task.ZONE_TEAMS.items():
+            for zone, key in task.VARIANT_TEAMS.items():
                 rows["Soul Zones"].combo_box.setCurrentText(zone)
                 rows[key].update_config("专用队")
                 app.processEvents()
@@ -235,9 +235,9 @@ class TeamSettingsTest(unittest.TestCase):
                 self.assertTrue(rows["Team Name"].isHidden())
                 self.assertFalse(rows["Group Name"].isHidden())
                 self.assertFalse(rows["翻页上限"].isHidden())
-                self.assertTrue(all(rows[other].isHidden() for other in task.ZONE_TEAMS.values() if other != key))
+                self.assertTrue(all(rows[other].isHidden() for other in task.VARIANT_TEAMS.values() if other != key))
             rows["UserStatus"].combo_box.setCurrentText("队员")
-            for key in ("Soul Zones", *task.ZONE_TEAMS.values(), "Group Name", "翻页上限"):
+            for key in ("Soul Zones", *task.VARIANT_TEAMS.values(), "Group Name", "翻页上限"):
                 self.assertTrue(rows[key].isHidden(), key)
             self.assertFalse(rows["Team Name"].isHidden())
             rows["Team Name"].update_config("通用队")
@@ -247,7 +247,7 @@ class TeamSettingsTest(unittest.TestCase):
             self.assertTrue(rows["Group Name"].isHidden())
             reopened = Config("SoulZonesTask", task.default_config, folder=folder)
             self.assertEqual(reopened["Team Name"], "通用队")
-            self.assertTrue(all(reopened[key] == "专用队" for key in task.ZONE_TEAMS.values()))
+            self.assertTrue(all(reopened[key] == "专用队" for key in task.VARIANT_TEAMS.values()))
 
     def test_soul_solo_and_team_paths_consume_the_displayed_name(self):
         task = self.task(SoulZonesTask, **{"Preset Enable": True, "Group Name": " 分组 ",
@@ -263,6 +263,71 @@ class TeamSettingsTest(unittest.TestCase):
                 else:
                     self.assertTrue(task._apply_preset_souls())
                     task._shikigami_apply_souls.assert_called_with("通用队", "分组")
+
+    def test_awake_tower_names_follow_the_selected_tower_in_the_real_form(self):
+        """觉醒四个属性塔的专用队伍名与御魂各层同一套机制：只显示当前所选属性的那一行（单人且开了
+        预设），填了之后通用队伍名让位；换成队长，层数照选，专用队伍行收起、通用队伍名回来。"""
+        from ok.core import config_schema
+        from ok.ui.qt.tasks import tasks_page
+        from ok.util.config import Config
+        from src.ui.task_settings_patch import install_task_settings_patch
+        from tests.test_instances import _qapp
+
+        app = _qapp()
+        for module, key in ((tasks_page, "ConfigForm"), (config_schema, "config_visibility")):
+            self.enterContext(patch.object(module, key, getattr(module, key)))
+        install_task_settings_patch()
+        task = self.task(AwakeTask)
+        self.assertEqual(task.VARIANT_TEAMS, {"火": "Fire Team", "风": "Wind Team",
+                                              "水": "Water Team", "雷": "Thunder Team"})
+        with TemporaryDirectory() as folder:
+            config = Config("AwakeTask", task.default_config, folder=folder)
+            form = tasks_page.ConfigForm(task, config, task.default_config, task.config_description, task.config_type)
+            self.addCleanup(form.close)
+            rows = form.config_widget_by_key
+            rows["UserStatus"].combo_box.setCurrentText("单人")
+            rows["Preset Enable"].switch_button.setChecked(True)
+            for tower, key in task.VARIANT_TEAMS.items():
+                rows["Awake"].combo_box.setCurrentText(tower)
+                rows[key].update_config("专用队")
+                app.processEvents()
+                self.assertFalse(rows[key].isHidden(), key)
+                self.assertFalse(rows["Awake Zones"].isHidden())
+                self.assertTrue(rows["Team Name"].isHidden())
+                self.assertFalse(rows["Group Name"].isHidden())
+                self.assertFalse(rows["翻页上限"].isHidden())
+                self.assertTrue(all(rows[other].isHidden() for other in task.VARIANT_TEAMS.values() if other != key))
+            rows["UserStatus"].combo_box.setCurrentText("队长")
+            app.processEvents()
+            for key in ("Awake", "Awake Zones", "Team Name"):
+                self.assertFalse(rows[key].isHidden(), key)
+            for key in (*task.VARIANT_TEAMS.values(), "Group Name", "翻页上限"):
+                self.assertTrue(rows[key].isHidden(), key)
+            reopened = Config("AwakeTask", task.default_config, folder=folder)
+            self.assertTrue(all(reopened[key] == "专用队" for key in task.VARIANT_TEAMS.values()))
+
+    def test_awake_solo_swaps_to_the_tower_team_and_team_roles_use_the_shared_one(self):
+        """单人选层页按所选属性的专用队伍名换队，那一项留空回退通用队伍名；队长/队员只认通用队伍名
+        （组队身份不用专用队伍名）。没有这一层的玩法（真蛇）照旧只用通用队伍名。"""
+        task = self.task(AwakeTask, **{"Preset Enable": True, "Group Name": " 分组 ", "Team Name": "通用队",
+                                       "Fire Team": "火队", "Wind Team": " "})
+        task.switch_team_by_page_panel = Mock(return_value=True)
+        task._shikigami_apply_souls = Mock(return_value=True)
+        for tower, name in (("火", "火队"), ("风", "通用队"), ("雷", "通用队")):
+            with self.subTest(tower=tower):
+                task.config.update(UserStatus="单人", Awake=tower)
+                self.assertTrue(task._apply_alone_page_preset())
+                self.assertEqual(task.switch_team_by_page_panel.call_args.args[:2], (name, "分组"))
+        for role in ("队长", "队员"):
+            with self.subTest(role=role):
+                task.config.update(UserStatus=role, Awake="火")
+                self.assertTrue(task._apply_preset_souls())
+                task._shikigami_apply_souls.assert_called_with("通用队", "分组")
+        snake = self.task(TrueOrochiTask, UserStatus="单人", **{"Preset Souls Enable": True, "Team Name": "通用队"})
+        snake.switch_team_by_page_panel = Mock(return_value=True)
+        self.assertIsNone(snake._dungeon_team_name())
+        self.assertTrue(snake._apply_alone_page_preset())
+        self.assertEqual(snake.switch_team_by_page_panel.call_args.args[:2], ("通用队", ""))
 
     def test_explore_raid_settings_and_switching_at_lap_boundaries(self):
         task = self.task(ExploreRaidLoopTask, **{"Tickets": 27, "Team Name": "突破队", "Preset Enable": True})

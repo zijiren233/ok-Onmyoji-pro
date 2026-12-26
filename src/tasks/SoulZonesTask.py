@@ -15,7 +15,9 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
     TEAM_ROLES = ("队长", "自动匹配", "队员", "单人")
     # 自动匹配进房可能是队员也可能是房主：首场后的默认接受与默认邀请都会遇到，只来其一
     DEFAULT_INVITE_ROLES = ("队长", "自动匹配", "队员")
-    ZONE_TEAMS = {"悲鸣": "Moans Team", "神罚": "Judgement Team", "虚无": "Nothingness Team"}
+    # 悲鸣、神罚、虚无各有专用队伍名（拾层用通用的），单人选层页换队时用
+    VARIANT_OPTION = "Soul Zones"
+    VARIANT_TEAMS = {"悲鸣": "Moans Team", "神罚": "Judgement Team", "虚无": "Nothingness Team"}
 
     README = """## 八岐大蛇
 可选拾层（第 10 层）、悲鸣（第 11 层）、神罚（第 12 层）和虚无（第 13 层）。
@@ -64,7 +66,6 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
     PREP_PRESET_SWAP = True       # 组队身份的战斗准备页左下有「预设」面板：首场在那里换出战式神
     EXIT_CONFIRM_BOX = (0.32, 0.52, 0.68, 0.67)
     LEADER_EXIT_HOME_AND_BACK = False
-    MEMBER_CONFIRM_TIMEOUT = 30   # 新房间首场后「默认接受」可能晚一点才出现，多等一会儿
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -91,32 +92,15 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
             "Nothingness Team": "虚无专用队伍预设名称，留空则使用上方通用队伍名",
         })
         self.config_type.update({
-            "Soul Zones": {
-                "type": "drop_down",
-                "options": ["拾层", "悲鸣", "神罚", "虚无"],
-                # 只显示当前所选副本的专用队伍行（配置值保留，切换副本不丢）
-                "sub_configs": {zone: [key] for zone, key in self.ZONE_TEAMS.items()},
-            },
+            "Soul Zones": {"type": "drop_down", "options": ["拾层", "悲鸣", "神罚", "虚无"]},
         })
         # 副本层数是「打什么」的核心选择：独立成行，不再缩进在身份选项下；
-        # 队员跟随房主进所选层，不选层（仅队长/自动匹配/单人可见）；单人专用队伍行
-        # 仍同时受「单人」与所选层双门控
+        # 队员跟随房主进所选层，不选层（仅队长/自动匹配/单人可见）
         show_when(self.config_type, "Soul Zones", "UserStatus",
                   condition=lambda cfg: cfg.get("UserStatus") != "队员")
-        roles = self.config_type["UserStatus"]["sub_configs"]
-        roles["单人"].extend(self.ZONE_TEAMS.values())
-        self.config_type["Preset Enable"]["sub_configs"][True].extend(self.ZONE_TEAMS.values())
-
-        def uses_zone_team(config):
-            return config.get("UserStatus") == "单人" and bool(self._zone_team_name(config))
-
-        zone_settings = ("UserStatus", "Soul Zones", *self.ZONE_TEAMS.values())
-        show_when(self.config_type, "Team Name", *zone_settings, condition=lambda config: not uses_zone_team(config))
-        for key in ("Group Name", "翻页上限"):
-            show_when(self.config_type, key, "Team Name", *zone_settings,
-                      condition=lambda config: uses_zone_team(config) or bool(str(config.get("Team Name") or "").strip()))
+        self._configure_variant_teams()
         # 显示顺序：场数/时限 → 战斗/加成参数 → 层数（专用队伍行缩进其下）→ 身份邀请
-        # （拟人缩进在「单人」下）→ 换队预设（含非单人模式的各层专用队伍行）
+        # （拟人缩进在「单人」下）→ 换队预设
         order_settings(self.default_config,
                        "AttackNumber", "Time Limit", "BattleTime", "Green Enable",
                        "Evidence Shots", "Buff Enable",
@@ -127,19 +111,6 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     # ---------- 差异钩子 ----------
-
-    @classmethod
-    def _zone_team_name(cls, config):
-        key = cls.ZONE_TEAMS.get(config.get("Soul Zones"))
-        return str(config.get(key) or "").strip() if key else ""
-
-    def _dungeon_team_name(self):
-        """单人挑战优先使用所选层的专用队伍名。"""
-        name = self._zone_team_name(self.config)
-        if name:
-            self.log_info(f"{self.config['Soul Zones']} 使用专用队伍「{name}」")
-            return name
-        return None
 
     def _enter_team_room(self):
         """八岐大蛇组队页多一步「创建队伍」确认。"""

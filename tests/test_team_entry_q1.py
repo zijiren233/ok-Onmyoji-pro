@@ -456,6 +456,15 @@ class LeaderWaitTest(unittest.TestCase):
         t._invite_one = lambda name, xy, box, findmode: t.invited.append((name, xy)) or True
         return t
 
+    @staticmethod
+    def _frozen_clock():
+        """钉住等人模块的时钟：重发邀请的耗时是按真实时钟从等待窗里扣的，机器忙时一次重发
+        就扣掉十几毫秒，片长的精确断言会漂；钉住后每片才是整的。"""
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        return patch('src.tasks.mixins.invite.time', SimpleNamespace(monotonic=lambda: 0.0))
+
     def test_full_team_is_ready_without_reinviting(self):
         t = self._leader()
         t.add_text(*self.SLOT_1, '甲')
@@ -491,7 +500,8 @@ class LeaderWaitTest(unittest.TestCase):
                 t.add_text(*self.SLOT_1, '甲')
                 seen = []
                 t.wait_until = lambda check, time_out=0, _seen=seen, **kw: _seen.append(time_out)
-                self.assertIsNone(t._wait_teammates_ready(['甲', '乙']))
+                with self._frozen_clock():
+                    self.assertIsNone(t._wait_teammates_ready(['甲', '乙']))
                 self.assertEqual(seen, slices)
                 self.assertEqual(len(t.invited), invites)
 
@@ -505,7 +515,8 @@ class LeaderWaitTest(unittest.TestCase):
                 t.add_text(*self.SLOT_1, '甲')
                 seen = []
                 t.wait_until = lambda check, time_out=0, _seen=seen, **kw: _seen.append(time_out)
-                self.assertIsNone(t._wait_teammates_ready(['甲', '乙'], returning=True))
+                with self._frozen_clock():
+                    self.assertIsNone(t._wait_teammates_ready(['甲', '乙'], returning=True))
                 self.assertEqual(seen, slices)
                 self.assertEqual(len(t.invited), invites)
 
@@ -1026,6 +1037,19 @@ class DefaultInviteTest(unittest.TestCase):
         t._default_accept_done = True
         t._rejoin_matched_room(lambda: True)                             # 重新匹配进的另一间房
         self.assertFalse(t._default_accept_done)
+
+    def test_the_long_default_accept_window_is_the_same_in_every_dungeon(self):
+        """「默认接受」挂在首场结算之后、来得比别的弹窗晚，各玩法是同一张邀请条：队员侧的长窗口
+        觉醒、真蛇与御魂一致。"""
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        for cls in (SoulZonesTask, AwakeTask, TrueOrochiTask):
+            with self.subTest(task=cls.__name__):
+                t = _make_task(cls, UserStatus='队员')
+                waits = []
+                t.sweep_prompts = lambda prompts, **kw: waits.append(kw['wait']) or []
+                self._settle(t)
+                self.assertEqual(waits, [30])
 
 
 @_requires_ok

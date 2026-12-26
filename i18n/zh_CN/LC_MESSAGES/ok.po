@@ -138,6 +138,9 @@ msgstr "寻找耳环"
 msgid "FindMode"
 msgstr "寻找队友模式"
 
+msgid "Fire Team"
+msgstr "业火轮专用队伍"
+
 msgid "First"
 msgstr "启用者先开始邀请"
 
@@ -333,6 +336,9 @@ msgstr "队伍名"
 msgid "Team Wait"
 msgstr "等好友时长"
 
+msgid "Thunder Team"
+msgstr "天雷鼓专用队伍"
+
 msgid "Tickets"
 msgstr "结界挑战票"
 
@@ -356,6 +362,12 @@ msgstr "寄养规则"
 
 msgid "UtilizeTarget"
 msgstr "结界卡类型"
+
+msgid "Water Team"
+msgstr "水灵鲤专用队伍"
+
+msgid "Wind Team"
+msgstr "风转符专用队伍"
 
 msgid "从要推的图的最左边开始"
 msgstr ""
