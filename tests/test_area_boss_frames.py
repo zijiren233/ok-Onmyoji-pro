@@ -136,6 +136,21 @@ class AreaBossListFrameTest(VisionFrameTest):
 class AreaBossDetailFrameTest(VisionFrameTest):
     """详情页的鬼王名、规则、等级与「极」难度；点卡片后的落点判据；两种提示。"""
 
+    @requires_local_frames('67', '68', '69', '70', '120', '350')
+    def test_glowing_chests_are_told_from_claimed_bowls(self):
+        """打赢回到详情页，底部三档奖励位亮着达摩（白脸、没有蓝珠链）是没领的挑战奖励；领过的是福盆。
+        「获得奖励」卷轴压在上面时三格都不亮，卷轴本身由基类的通用判据认。"""
+        task = self.task(AreaBossTask)
+        for number, glowing in (('68', [0.453, 0.588, 0.748]), ('70', []), ('120', []), ('350', []), ('69', [])):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual([round(cx, 3) for cx, _cy in task._glowing_chests()], glowing)
+        for number, scroll in (('69', True), ('68', False), ('70', False), ('67', False)):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual(bool(task.ocr(match=AreaBossTask.REWARD_SCROLL_RE,
+                                               box=task.box_of_screen(*AreaBossTask.REWARD_SCROLL_BOX))), scroll)
+
     def test_detail_page_reads_the_boss_its_rule_and_the_level(self):
         cases = {'120': ('少林寺藏经阁', '治疗效果下降80%', 60, False),
                  '71': ('秦始皇兵马俑', '我方成员数保持≥5', 60, False),

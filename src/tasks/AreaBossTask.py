@@ -16,12 +16,14 @@ class AreaBossTask(BaseBattleTask):
     README = """## 任务说明
 地域鬼王每日挑战：先点开左侧「今日挑战」数还剩几个「未选择」的槽位，一个不剩就直接收尾；否则在配置的
 筛选页签（悬赏/热门/最新/征服/收藏）里从上往下挑规则没被「排除规则」筛掉、今天还没打过的鬼王，
-进详情页调好难度，锁定阵容打一场；打完回列表换下一只，直到槽位用完、挑战次数用完，或游戏提示
-今天能挑战的鬼王已经用完（「每日最多挑战N个鬼王」）。卡片上「挑战」是金红色的才点得进去（没打过的能打，
-今天打过的也能再进）；黑灰色的是今天打不了（次数用完或声望不够），不点。每只鬼王打过一场拿到奖励就换下一只，
+进详情页调好难度，锁定阵容打一场；打赢回到详情页把底部亮着的挑战奖励领掉，再回列表换下一只，
+直到槽位用完、挑战次数用完，或游戏提示今天能挑战的鬼王已经用完（「每日最多挑战N个鬼王」）。卡片上「挑战」是金红色的才点得进去（没打过的能打，
+今天打过的也能再进）；黑灰色的是今天打不了（次数用完或声望不够），不点。每只鬼王打过一场、奖励领掉就换下一只，
 当天再跑也不再打。建议锁定阵容（打鬼王限定式神）。
 ## 要点
 - 筛选页已开时直点配置页签；没开 → 点「筛选」按钮（模板优先、OCR 兜底）再点页签。
+- 挑战奖励：打赢回到详情页，底部亮着的达摩是没领的奖励，领掉再走；挑鬼王时进到详情页就看到亮着的奖励，
+  说明这只今天打过、上次没领，领掉就算打过、不再打。领过的和没打到档位的都不亮。
 - 挑鬼王：「挑战」是黑灰字的卡片不点；卡片下方的规则行命中「排除规则」「排除关键词」的跳过；悬赏页签的卡片
   没有规则行，规则到详情页读，命中就点右上「✕」关掉详情页换下一只。金红的卡片点了却没进详情页（弹
   「声望达到N开启挑战」）的也跳过。可见的卡片都试过后往上滑动列表接着找。
@@ -47,13 +49,18 @@ class AreaBossTask(BaseBattleTask):
                                 ("dec", "进了详情页?", [
                                     ("没进（声望不够）", [("step", "跳过这张卡片")]),
                                     ("进了", [
-                                        ("dec", "悬赏奖励没领、要打极难度?", [
-                                            ("是", [("step", "点「极」入口切到「极」难度", "没解锁「极」或没切过去：关掉详情页，跳过这只")]),
-                                            ("否", [("step", "读鬼王名和规则")]),
-                                        ]),
-                                        ("dec", "规则命中排除条件?", [
-                                            ("是", [("step", "点右上「✕」关掉详情页，接着找")]),
-                                            ("否", [("step", "记为选定鬼王")]),
+                                        ("dec", "详情页底部有亮着的挑战奖励（今天打过、没领）?", [
+                                            ("有", [("step", "领掉奖励，关掉详情页换下一只", "这只今天打过，不再打")]),
+                                            ("没有", [
+                                                ("dec", "悬赏奖励没领、要打极难度?", [
+                                                    ("是", [("step", "点「极」入口切到「极」难度", "没解锁「极」或没切过去：关掉详情页，跳过这只")]),
+                                                    ("否", [("step", "读鬼王名和规则")]),
+                                                ]),
+                                                ("dec", "规则命中排除条件?", [
+                                                    ("是", [("step", "点右上「✕」关掉详情页，接着找")]),
+                                                    ("否", [("step", "记为选定鬼王")]),
+                                                ]),
+                                            ]),
                                         ]),
                                     ]),
                                 ]),
@@ -78,6 +85,7 @@ class AreaBossTask(BaseBattleTask):
                                 ("开战", [
                                     ("step", "首场检测自动战斗，后续点绿标"),
                                     ("step", "等待战斗结算", "失败或超时直接结束"),
+                                    ("step", "领取详情页底部亮着的挑战奖励", "没亮的跳过"),
                                     ("step", "关掉详情页回列表，换下一只鬼王"),
                                 ]),
                             ]),
@@ -148,6 +156,12 @@ class AreaBossTask(BaseBattleTask):
     _LEVEL_UP_BOX = (0.330, 0.244, 0.377, 0.327)       # 等级右边的加号
     _ULTRA_ENTRY_BOX = (0.206, 0.163, 0.249, 0.216)    # 「难度选择」右侧的「极 / 普」入口
     LEVEL_MAX = 60
+    # 详情页底部三档挑战奖励位（6000/12000/20000）的中心与半宽半高：打赢回来亮着的是没领的达摩。
+    # 达摩是一张白脸、几乎没有蓝色像素；领过的是福盆，左肩挂一串蓝珠链、没有白脸
+    _CHEST_SLOTS = ((0.453, 0.917), (0.588, 0.917), (0.748, 0.917))
+    _CHEST_HALF = (0.032, 0.052)
+    _CHEST_FACE_SHARE = 0.006      # 达摩白脸占这一格的比例下限（福盆为 0，达摩约 0.015）
+    _CHEST_BEAD_SHARE = 0.012      # 福盆蓝珠链占这一格的比例上限（福盆约 0.02，达摩不到 0.006）
     # 点了「挑战」却没开战：换下一只，连续这么多次就收尾（正常不该发生，防的是页面变了还在一只只点）
     MAX_STALLS = 3
     # 见过「每日最多挑战N个鬼王」提示的游戏日（进程内跨次启动共享，换日自动失效）：当天再跑直接收尾
@@ -581,6 +595,14 @@ class AreaBossTask(BaseBattleTask):
                     self._boss_tried.add(title)
                     rescan = True
                     break
+                if self._claim_chests(name):
+                    # 详情页上还亮着没领的挑战奖励：这只鬼王今天打过、上次没领。领掉就算打过，不再打
+                    self.log_info(f"「{name}」今天打过、奖励没领，领掉不再打")
+                    self._boss_tried.update((name, title))
+                    self._remember_fought(name)
+                    self._close_detail()
+                    rescan = True      # 关掉详情页后列表停在哪不确定，重新扫这一屏
+                    break
                 if self._bounty_ultra_pending() and not self._ensure_ultra(name):
                     # 悬赏奖励只认极难度，这只打不了极：换下一只
                     self._boss_tried.update((name, title))
@@ -703,6 +725,51 @@ class AreaBossTask(BaseBattleTask):
         except Exception as e:
             self.log_warning(f"写入地域鬼王已打名单失败: {e}")
 
+    def _chest_glowing(self, slot):
+        """这一格奖励位是不是亮着的达摩（这只鬼王有挑战奖励没领）。领过的和没打到档位的都是福盆：
+        福盆左肩挂一串蓝珠链、没有白脸；达摩是一张白脸、几乎没有蓝色像素。画面是 BGR。"""
+        frame = self.frame
+        if not isinstance(frame, np.ndarray):
+            return False
+        height, width = frame.shape[:2]
+        cx, cy = slot
+        hw, hh = self._CHEST_HALF
+        patch = frame[int((cy - hh) * height):int((cy + hh) * height),
+                      int((cx - hw) * width):int((cx + hw) * width)].astype(int)
+        if not patch.size:
+            return False
+        blue, green, red = (patch[..., i] for i in range(3))
+        face = (red > 225) & (green > 225) & (blue > 215)
+        beads = (blue > 170) & (green < 170) & (red < 120)
+        return float(face.mean()) >= self._CHEST_FACE_SHARE and float(beads.mean()) <= self._CHEST_BEAD_SHARE
+
+    def _glowing_chests(self):
+        return [slot for slot in self._CHEST_SLOTS if self._chest_glowing(slot)]
+
+    def _claim_chests(self, name, wait=0):
+        """详情页底部亮着的达摩是这只鬼王没领的挑战奖励：点最左边一格领取，再点掉「获得奖励」卷轴
+        （基类 dismiss_reward_scroll）。点了没弹卷轴就不再点。wait>0 先等详情页和亮着的奖励位出来。
+        返回是否领到了奖励。"""
+        if wait > 0:
+            self.wait_until(lambda: self._detail_open() and self._glowing_chests(),
+                            time_out=wait, settle_time=0, raise_if_not_found=False)
+        claimed = False
+        for _ in self._CHEST_SLOTS:
+            slots = self._glowing_chests()
+            if not slots:
+                break
+            if not claimed:
+                self.log_info(f"「{name}」的详情页有 {len(slots)} 档挑战奖励没领，领取")
+            self.click_relative(*slots[0], after_sleep=0.5)
+            if self.dismiss_reward_scroll(time_out=3, what="鬼王挑战奖励卷轴") is None:
+                if not claimed:
+                    self.log_warning(f"点了「{name}」亮着的奖励位，没弹出「获得奖励」", screenshot=True)
+                break
+            claimed = True
+        if claimed:
+            self.log_info(f"「{name}」的挑战奖励已领取")
+        return claimed
+
     def Battle(self):
         """每只鬼王打一场：列表里挑下一只可打的 → 详情页调难度 → 锁定阵容点「挑战」→ 结算 → 回列表。
         先看「今日挑战」还剩几个槽位，一场都不剩直接收尾；游戏提示今天能挑战的鬼王已用完、
@@ -807,6 +874,8 @@ class AreaBossTask(BaseBattleTask):
             self.wait_click_feature('Daily_New_Cancel', threshold=0.7,
                                     box=self.B('Daily_New_Cancel'),
                                     raise_if_not_found=False, time_out=2, after_sleep=1)
+            # 胜利回到详情页：底部亮着的达摩是这只鬼王的挑战奖励，领掉再换下一只
+            self._claim_chests(self._boss, wait=4)
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
             self.trigger_count += 1

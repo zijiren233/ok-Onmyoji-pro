@@ -47,7 +47,73 @@ class AreaBossFlowTest(unittest.TestCase):
         task.prepare_battle = Mock(return_value='battle')
         task.Find_finish = Mock(return_value=1)
         task.wait_click_feature = Mock(return_value=False)
+        # 详情页底部亮着的奖励位（桩里没有画面）与点它、等卷轴的动作
+        task._glowing_chests = Mock(return_value=[])
+        task.click_relative = Mock()
+        task.wait_until = Mock(return_value=None)
         self.task = task
+
+    # ---------- 挑战奖励 ----------
+
+    SLOTS = [(0.453, 0.917), (0.588, 0.917), (0.748, 0.917)]
+
+    def test_chests_left_glowing_after_a_win_are_claimed(self):
+        """打赢回到详情页，底部亮着的挑战奖励领掉再换下一只：等它亮出来，点最左边一格，
+        等「获得奖励」卷轴弹出并点掉，领完不亮了才罢手。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        task._detail_open = Mock(return_value=True)
+        task.wait_until = Mock(side_effect=lambda cond, **kw: cond())
+        task._glowing_chests = Mock(side_effect=[self.SLOTS, self.SLOTS, []])
+        task.dismiss_reward_scroll = Mock(return_value=True)
+        self.assertTrue(task.Battle())
+        task.click_relative.assert_called_once_with(0.453, 0.917, after_sleep=0.5)
+        # 另一次是开打前顺手清掉压在详情页上的卷轴（原有动作）
+        task.dismiss_reward_scroll.assert_any_call(time_out=3, what="鬼王挑战奖励卷轴")
+        self.assertEqual(task.dismiss_reward_scroll.call_count, 2)
+        task.log_info.assert_any_call("「甲」的挑战奖励已领取")
+        self.assertEqual(task._fought_today(), {'甲'})
+
+    def test_a_glowing_chest_that_pops_no_scroll_is_clicked_once(self):
+        """亮着的奖励位点了一下没弹「获得奖励」：告警留证、不再点；这一场照常算打过。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        task.wait_until = Mock(side_effect=lambda cond, **kw: cond())
+        task._glowing_chests = Mock(return_value=self.SLOTS[:1])
+        task.dismiss_reward_scroll = Mock(return_value=None)
+        self.assertTrue(task.Battle())
+        task.click_relative.assert_called_once_with(0.453, 0.917, after_sleep=0.5)
+        self.assertTrue(any('没弹出' in str(call) for call in task.log_warning.call_args_list))
+        self.assertEqual(task._fought_today(), {'甲'})
+
+    def test_nothing_glowing_after_a_win_clicks_nothing(self):
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        self.assertTrue(task.Battle())
+        task.click_relative.assert_not_called()
+        self.assertFalse(any(call.kwargs.get('time_out') == 3 for call in task.dismiss_reward_scroll.call_args_list))
+
+    def test_a_boss_with_unclaimed_chests_is_claimed_instead_of_fought(self):
+        """挑鬼王时进到详情页就看到亮着的挑战奖励：这只今天打过、上次没领。领掉就算打过——记进当天名单、
+        关掉详情页换下一只，不再打；领不到（没弹卷轴）的照常打。"""
+        for claimed in (True, False):
+            with self.subTest(claimed=claimed):
+                task = self.picker([[('甲', '治疗效果下降80%', 0.41)],
+                                    [('甲', '治疗效果下降80%', 0.41), ('乙', '治疗效果下降80%', 0.62)]])
+                task._open_card = Mock(side_effect=['甲', '乙'])
+                task._claim_chests = Mock(side_effect=[claimed, False])
+                task._remember_fought = Mock()
+                self.assertEqual(task._pick_boss(), '乙' if claimed else '甲')
+                self.assertEqual([call.args for call in task._open_card.call_args_list],
+                                 [('甲', 0.41), ('乙', 0.62)] if claimed else [('甲', 0.41)])
+                self.assertEqual(task._close_detail.call_count, int(claimed))
+                if claimed:
+                    # 领过的这只这一轮不再碰：记进当天名单、关掉详情页，重扫时直接跳过
+                    task._remember_fought.assert_called_once_with('甲')
+                    self.assertIn('甲', task._boss_tried)
+                else:
+                    task._remember_fought.assert_not_called()
+                    self.assertNotIn('甲', task._boss_tried)
 
     # ---------- 挑战循环 ----------
 
