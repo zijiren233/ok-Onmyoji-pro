@@ -1,4 +1,5 @@
 import re
+import time
 
 from ok import TaskDisabledException
 
@@ -62,6 +63,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     SOLO_PRESET_AT_HOME: bool = False
     # 会看到首场后「默认邀请/默认接受」询问的身份
     DEFAULT_INVITE_ROLES = ("队长", "队员")
+    # 组队身份在战斗准备页左下「预设」面板换出战式神（与妖气/秘闻同一个面板，御魂有、真蛇
+    # 准备页没有）。锁定阵容时点「挑战」直接开打、不出准备页，所以每轮任务的首场先解锁，
+    # 准备页换过一次之后每场开战前再锁定
+    PREP_PRESET_SWAP: bool = False
+    _prep_preset_done = False     # 本次运行已在准备页换过队（面板出战后阵容在本玩法内持续生效）
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -90,14 +96,21 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                               "每次询问=不勾选，之后照常询问",
             "Preset Enable": "预设换队：单人模式进副本选层页后按队伍名在「队伍预设」选队出战"
                              "（同时替换御魂和队伍），换队失败即结束任务；"
-                             "队长/队员模式在任务开始时按队伍名于式神录应用御魂"
-                             "（组队房间内没有换队入口，只套御魂不换出战式神），应用失败即结束任务",
+                             + ("队长/队员/自动匹配先在式神录按队伍名应用御魂，每轮任务的首场再在战斗准备页"
+                                "左下「预设」面板换成同一队伍的出战式神，任一步失败即结束任务"
+                                if self.PREP_PRESET_SWAP else
+                                "队长/队员模式在任务开始时按队伍名于式神录应用御魂"
+                                "（组队房间内没有换队入口，只套御魂不换出战式神），应用失败即结束任务"),
             "Team Name": "要应用的队伍预设名称（游戏内「队伍预设」里的名字）；留空跳过换队/御魂应用，"
                          "按当前阵容与配置战斗",
             "Group Name": "队伍预设分组名（可选）：先定位到该分组再找队伍，留空在当前分组里直接找",
         })
         self._configure_team_roles(list(self.TEAM_ROLES))
         configure_preset_settings(self.config_type)
+
+    def _humanize_reset(self):
+        super()._humanize_reset()
+        self._prep_preset_done = False
 
     # ── 匹配/协战房间战斗链几何（同族实测同框，
     #    原 BaseTeamDungeonTask/TrueOrochiTask/matched_room 三处重声明，单源化） ──
@@ -333,6 +346,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                 return 'disbanded'
             return None
 
+        if self._prep_swap_pending():
+            ok, wait = self._prep_preset_swap(wait, landing)
+            if not ok:
+                return None
+
         if self.AUTO_READY_FEATURE:
             state = self._battle_ready_up(wait, self.READY_BOX, self.AUTO_READY_BOX, self.AUTO_READY_FEATURE,
                                           auto_ready_check_patch=self.AUTO_READY_CHECK_PATCH, on_unknown=landing)
@@ -350,9 +368,12 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         return state
 
     def _lock_team(self, lock: bool = True):
-        """同一房间续场时沿用已确认的阵容锁。"""
+        """同一房间续场时沿用已确认的阵容锁。首场要在准备页换队时反过来先解锁：
+        锁定状态下点「挑战」直接开打，不出准备页。"""
         if not self.LOCK_BOX:
             return
+        if lock and self._prep_swap_pending():
+            lock = False
 
         def check_room():
             return self._still_in_room() and self.Lock_team(self.LOCK_BOX, lock=lock, confirm=2)
@@ -360,6 +381,37 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         if lock:
             return self.ensure_lineup_locked(self.LOCK_BOX, scope='room', check=check_room)
         return check_room()
+
+    def _prep_swap_pending(self):
+        """本场开战前要不要在准备页换队：玩法有这个面板、预设开着且填了队伍名、本次运行
+        还没换过。"""
+        name = str(self.config.get("Team Name") or "").strip()
+        return (self.PREP_PRESET_SWAP and not self._prep_preset_done
+                and bool(self.config.get(self.PRESET_ENABLE_KEY)) and bool(name))
+
+    def _prep_preset_swap(self, wait, passed):
+        """等准备页落定（右下亮鼓连两帧可见），在左下「预设」面板换一次出战式神。
+        passed(是否点过鼓) 返回真值=这场已经不用等准备页（直接开战、已结算、体力到点），
+        不换，下一场再换。返回 (是否继续, 剩余等待秒数)：换队失败按失败收尾，不拿当前
+        阵容硬打；这场没赶上准备页时窗口原样留给后面的开战等待。"""
+        team_name = self._preset_swap_team()
+        began = time.monotonic()
+        drum = self.new_ready_drum_check(self.READY_BOX)
+
+        def page():
+            if passed(False) or self.battle_entry_state():
+                return 'passed'
+            return bool(drum()) or None
+
+        if self.wait_until(page, time_out=wait, settle_time=0, raise_if_not_found=False,
+                           post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL)) is not True:
+            return True, wait
+        if not self.prep_panel_swap(team_name, str(self.config.get("Group Name") or "").strip()):
+            self.log_warning(f"{self.PRESET_PAGE_NAME}准备页「预设」面板换队失败（找不到队伍或面板未响应），结束任务")
+            self.snapshot(f'{self.PRESET_PAGE_NAME}-准备页预设换队失败')
+            return False, 0
+        self._prep_preset_done = True
+        return True, max(wait - (time.monotonic() - began), self.TEAM_START_TIMEOUT)
 
     def _wait_battle_result(self):
         """关闭本场结算，胜利画面和奖励页都消失后才计数。"""

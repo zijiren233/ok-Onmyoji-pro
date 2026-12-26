@@ -2,13 +2,15 @@
 
 
 class MatchedRoomBattleMixin:
-    MATCH_ROOM_READY_WAIT = 60  # 首场等待队友入房
+    MATCH_ROOM_READY_WAIT = 60  # 本方是房主时等队友入房；队员视角等房主开战用 MATCH_READY_WAIT
     MATCH_READY_WAIT = 120      # 等待准备页或战斗界面
+    STUCK_ROOM_ROUNDS = 3       # 连续这么多轮没能开战又退不出房间就结束任务
     _round_entered = False      # 已看到准备页或战斗界面
 
     def _matched_room_battle(self, match):
         """用 match 进入房间，开战前散房就重新匹配。结算成功才累计场次。"""
         self.count = 1
+        stuck_rooms = 0
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("匹配连战")
@@ -39,7 +41,11 @@ class MatchedRoomBattleMixin:
                     return False
                 if self._still_in_room():
                     # 房间还在却没开成战：队员等到头房主没开打，或接任房主后一直没人进队。
-                    # 退房重新匹配，不按失败收场
+                    # 退房重新匹配，不按失败收场；连着几次退了还在房间里就不再空转
+                    stuck_rooms += 1
+                    if stuck_rooms >= self.STUCK_ROOM_ROUNDS:
+                        self.log_warning(f"连续 {stuck_rooms} 轮没能开战且退不出房间，结束任务", notify=True)
+                        return False
                     self.log_warning("房间仍在但没能开战（房主未开打或无人进队），退房重新匹配")
                     self._exit_with_back_confirm(self.box_of_screen(*self.EXIT_CONFIRM_BOX))
                     self.in_home_and_back()
@@ -47,6 +53,7 @@ class MatchedRoomBattleMixin:
                 if self._recover_disbanded_room():
                     continue
                 return False
+            stuck_rooms = 0
             self._after_settle()
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
@@ -69,13 +76,19 @@ class MatchedRoomBattleMixin:
         self._round_entered = False
         if page in ('room', 'rejoin'):
             # 本方是房主时等有人进队再点「挑战」（空房键是灰的，点了只弹提示）；队员视角
-            # 没有挑战键，这里等的是房主开战（房间消失）或散房。到点都没动静交给下面的
-            # 准备页等待兜底，仍没开战由调用方退房重配
-            state = self.wait_room_start_clickable(self.MATCH_ROOM_READY_WAIT)
+            # 没有挑战键，这里等的是房主开战（房间消失）或散房
+            host = bool(self.room_challenge_button())
+            state = self.wait_room_start_clickable(
+                self.MATCH_ROOM_READY_WAIT if host else self.MATCH_READY_WAIT)
             if state == 'limit':
                 return False
             if state == 'clickable':
                 self._click_room_challenge()
+            elif state is None:
+                # 等到头房里还是没人（本方是房主）或房主一直没开战：不会再有人开战，
+                # 不必再空等一段准备页，直接交给调用方退房重配
+                self.log_info("房里一直没人进队" if host else "房主一直没开战")
+                return False
         state = page if page in ('battle', 'settled') else self._matched_ready_up(self.MATCH_READY_WAIT)
         if state in ('limit', 'disbanded'):
             return False
@@ -101,6 +114,10 @@ class MatchedRoomBattleMixin:
             if self._hub_page_visible() or self._find_home_features():
                 return 'disbanded'
 
+        if self._prep_swap_pending():
+            ok, wait = self._prep_preset_swap(wait, landing)
+            if not ok:
+                return False
         state = self._battle_ready_up(wait, self.READY_BOX, self.AUTO_READY_BOX, on_unknown=landing)
         if state == 'ready':
             state, _ = self.wait_battle_start(timeout=wait, rect=self.READY_BOX, on_unknown=landing)

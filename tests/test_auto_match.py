@@ -548,23 +548,41 @@ class NianBeastTaskTest(unittest.TestCase):
         self.assertEqual(am_calls, [])          # 匹配本体未触达（auto_match 已并入循环内）
 
     def test_matched_round_chain(self):
-        """匹配房间单场：等人到齐 → 点挑战 → 准备链 → 检测自动 → 结算。"""
-        t = self._task()
-        calls = []
-        t.wait_room_start_clickable = lambda wait: calls.append('wait') or 'clickable'
-        t._click_room_challenge = lambda: calls.append('challenge') or True
-        t.count = 1
+        """匹配房间单场：等人到齐 → 点挑战 → 准备链 → 检测自动 → 结算。本方是房主等有人
+        进队（上限 60 秒），队员视角等房主开战（上限 120 秒）。"""
+
+        def room(host, state):
+            t = self._task()
+            calls = []
+            t.room_challenge_button = (lambda: object()) if host else (lambda: None)
+            t.wait_room_start_clickable = lambda wait: calls.append(('wait', wait)) or state
+            t._click_room_challenge = lambda: calls.append('challenge') or True
+            t.count = 1
+            return t, calls
+
+        t, calls = room(True, 'clickable')
         t._matched_ready_up = lambda wait: calls.append('ready') or 'battle'
         t.change_auto = lambda: True
         t._wait_battle_result = lambda: True
         self.assertTrue(t._matched_round())
-        self.assertEqual(calls, ['wait', 'challenge', 'ready'])
-        # 等到头还是空房：不点挑战；准备页也没等到 → 本轮按失败处理，
-        # 真实 _wait_battle_result 快速失败不空等单场超时（不 stub 它，走真实守卫分支）
-        t2 = self._task()
-        t2.wait_room_start_clickable = lambda wait: None
-        t2._matched_ready_up = lambda wait: False
-        self.assertFalse(t2._matched_round())
+        self.assertEqual(calls, [('wait', t.MATCH_ROOM_READY_WAIT), 'challenge', 'ready'])
+        t, calls = room(False, 'clickable')
+        t.wait_room_start_clickable = lambda wait: calls.append(('wait', wait)) or None   # 房主一直没开战
+        t._matched_ready_up = lambda wait: self.fail('等到头没人开战，不该再空等准备页')
+        self.assertFalse(t._matched_round())
+
+    def test_empty_room_round_gives_up_without_waiting_for_a_prep_page(self):
+        """本方是房主、等到头房里还是没人：不点挑战，也不再空等一段准备页，直接按本轮
+        没开战交给调用方退房重配。"""
+        from tests.test_matched_room import _make_task
+
+        t = _make_task()
+        t.add_text(0.122, 0.057, '协战队伍')
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))
+        t.wait_room_start_clickable = lambda wait: None
+        t._matched_ready_up = lambda wait: self.fail('空房等到头不该再等准备页')
+        t._click_room_challenge = lambda: self.fail('空房不点挑战')
+        self.assertFalse(t._matched_round())
 
     def test_empty_room_waits_for_teammate_before_clicking(self):
         """空房（队友位没人）不点「挑战」，有人进队后才点。年兽房空房键是灰的，

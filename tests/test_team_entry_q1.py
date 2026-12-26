@@ -233,6 +233,100 @@ class DungeonRoundTest(unittest.TestCase):
 
 
 @_requires_ok
+class PrepPageSwapTest(unittest.TestCase):
+    """御魂组队身份的预设：首场先解锁房间阵容（锁定时点挑战直接开打，不出准备页），进战斗
+    准备页在左下「预设」面板换一次出战式神，之后每场开战前再锁定。"""
+
+    def _soul(self, **config):
+        from unittest.mock import Mock
+
+        t = _make_task(SoulZonesTask, UserStatus='队长',
+                       **{'Preset Enable': True, 'Team Name': '魂土', **config})
+        t.add_text(0.122, 0.057, '协战队伍')
+        t.Lock_team = Mock(return_value=True)
+        t._stamina_recent = lambda: False
+        t._battle_clear_time_visible = lambda: False
+        t.battle_entry_state = lambda: None
+        return t
+
+    def test_first_round_unlocks_then_locks_again_after_the_swap(self):
+        t = self._soul()
+        t._lock_team()
+        t._lock_team()                       # 首场没换到队之前一直是解锁
+        t.Lock_team.assert_called_with(t.LOCK_BOX, lock=False, confirm=2)
+        self.assertEqual(t.Lock_team.call_count, 2)
+        t._prep_preset_done = True
+        t._lock_team()                       # 换过队：下一场开战前锁定
+        t.Lock_team.assert_called_with(t.LOCK_BOX, lock=True, confirm=2)
+
+    def test_lineup_lock_stays_unless_a_prep_page_swap_is_due(self):
+        """预设关着、没填队伍名、或玩法没有这个面板（觉醒）：照旧锁定阵容，不进换队流程。"""
+        from unittest.mock import Mock
+
+        for cls, config, due in ((SoulZonesTask, {'Preset Enable': False}, False),
+                                 (SoulZonesTask, {'Team Name': ''}, False),
+                                 (AwakeTask, {}, False),
+                                 (SoulZonesTask, {}, True)):
+            with self.subTest(task=cls.__name__, config=config):
+                t = _make_task(cls, UserStatus='队长',
+                               **{'Preset Enable': True, 'Team Name': '魂土', **config})
+                t.add_text(0.122, 0.057, '协战队伍')
+                t.Lock_team = Mock(return_value=True)
+                self.assertEqual(t._prep_swap_pending(), due)
+                t._lock_team()
+                t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=not due, confirm=2)
+
+    def test_prep_page_is_swapped_once_before_the_ready_drum(self):
+        from unittest.mock import Mock
+
+        t = self._soul()
+        t.new_ready_drum_check = Mock(return_value=lambda: 'drum')     # 准备页亮鼓可见
+        t.wait_until = lambda check, **kw: check()
+        t.prep_panel_swap = Mock(return_value=True)
+        t.wait_battle_start = Mock(return_value=('battle', True))
+        self.assertEqual(t._prepare_dungeon_round(), 'battle')
+        t.prep_panel_swap.assert_called_once_with('魂土', '')
+        self.assertTrue(t._prep_preset_done)
+        self.assertLessEqual(t.wait_battle_start.call_args.kwargs['timeout'], t.TEAM_START_TIMEOUT)
+        self.assertEqual(t._prepare_dungeon_round(), 'battle')         # 续场：不再换队
+        t.prep_panel_swap.assert_called_once()
+
+    def test_direct_entry_skips_the_swap_and_leaves_it_for_the_next_round(self):
+        """锁定阵容时点挑战直接开战、没有准备页：这场不换，下一场有准备页再换。"""
+        from unittest.mock import Mock
+
+        t = self._soul()
+        t.battle_entry_state = Mock(return_value='battle')
+        t.prep_panel_swap = Mock()
+        self.assertEqual(t._prep_preset_swap(30, lambda clicked: None), (True, 30))
+        t.prep_panel_swap.assert_not_called()
+        self.assertFalse(t._prep_preset_done)
+
+    def test_failed_swap_ends_the_round(self):
+        from unittest.mock import Mock
+
+        t = self._soul()
+        t.new_ready_drum_check = Mock(return_value=lambda: 'drum')
+        t.wait_until = lambda check, **kw: check()
+        t.prep_panel_swap = Mock(return_value=False)
+        t.wait_battle_start = Mock()
+        self.assertIsNone(t._prepare_dungeon_round())
+        t.wait_battle_start.assert_not_called()      # 不拿当前阵容硬打
+        self.assertFalse(t._prep_preset_done)
+
+    def test_matched_room_swaps_on_the_prep_page_too(self):
+        from unittest.mock import Mock
+
+        t = self._soul()
+        t.config['UserStatus'] = '自动匹配'
+        t._prep_preset_swap = Mock(return_value=(True, 90))
+        t._battle_ready_up = Mock(return_value='battle')
+        self.assertEqual(t._matched_ready_up(120), 'battle')
+        t._prep_preset_swap.assert_called_once()
+        self.assertEqual(t._battle_ready_up.call_args.args[0], 90)
+
+
+@_requires_ok
 class LeaderWaitTest(unittest.TestCase):
     """队长等好友就位：等好友时长内全部进队才开战，未到的按昵称定期重发邀请，到时退房结束。"""
 

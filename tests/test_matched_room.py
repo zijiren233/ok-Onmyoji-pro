@@ -232,8 +232,9 @@ class MatchedRoomBattleTest(unittest.TestCase):
         t._exit_matched_room.assert_called_once()
 
     def test_round_member_follow_ready_only(self):
-        """挑战钮缺位=成员跟随：准备页「准备」点中即置位链路标记，切自动后交结算。"""
-        t = self._room_task(in_room=True)
+        """挑战钮缺位=成员跟随：房主开战后房间切到准备页，「准备」点中即置位链路标记，
+        切自动后交结算。"""
+        t = self._room_task(in_room=False)     # 房主已开战，不在房间里了
         t.frame = FakeFrame()
         t.features.append((0.91, 0.65, "Trueorochi_Auto_Ready"))
         drum = object()
@@ -401,6 +402,8 @@ class MatchedRoomBattleTest(unittest.TestCase):
 
         t = self._room_task()
         t.features.append((0.93, 0.83, "Challenge_Featrue"))
+        t.add_text(0.50, 0.18, "队友甲")                    # 有人进队才会点挑战
+        t._click_room_challenge = lambda: True
 
         def disband(wait):
             t.remove_text('协战队伍')
@@ -419,12 +422,22 @@ class MatchedRoomBattleTest(unittest.TestCase):
         from unittest.mock import Mock
 
         t = self._room_task()
+        t.room_challenge_button = lambda: object()          # 本方是房主，已有人进队
+        t.wait_room_start_clickable = lambda wait: 'clickable'
+        t._click_room_challenge = lambda: True
         t._matched_ready_up = lambda wait: 'battle'
         t._wait_battle_result = lambda: False
         match = Mock()
         self.assertFalse(t._matched_room_battle(match))
         match.assert_not_called()
         self.assertEqual(t.count, 1)
+
+    def test_room_that_cannot_be_left_ends_the_task_instead_of_looping(self):
+        """没能开战又退不出房间：退房重试，连着几轮还在房间里就结束任务，不空转。"""
+        t = self._room_task()
+        t.wait_room_start_clickable = lambda wait: None      # 一直没人进队
+        self.assertFalse(t._matched_room_battle(Mock()))
+        self.assertEqual(t.back_confirm_calls, t.STUCK_ROOM_ROUNDS - 1)   # 前两轮各退房一次
 
     def test_owner_not_starting_exits_and_rematches(self):
         """房主不开打（单场失败且房间仍在）：退房确认+回主页后重新匹配。"""
