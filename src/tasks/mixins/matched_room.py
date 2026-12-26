@@ -1,9 +1,12 @@
-"""石距、年兽、御魂的自动匹配与连战流程。房间内的等人与点「挑战」见 TeamRoomMixin。"""
+"""石距、年兽、御魂、妖气封印的自动匹配与连战流程。房间内的等人与点「挑战」见 TeamRoomMixin。"""
 
 
 class MatchedRoomBattleMixin:
     MATCH_ROOM_READY_WAIT = 60  # 本方是房主时等队友入房；队员视角等房主开战用 MATCH_READY_WAIT
     MATCH_READY_WAIT = 120      # 等待准备页或战斗界面
+    # 队员在房里等房主开战的上限：None=与 MATCH_READY_WAIT 相同。到点会自动开战的房间（妖气封印）
+    # 挂着不动也一定会开战，玩法可以给到一个房间寿命那么长
+    MATCH_MEMBER_ROOM_WAIT = None
     STUCK_ROOM_ROUNDS = 3       # 连续这么多轮没能开战又退不出房间就结束任务
     _round_entered = False      # 已看到准备页或战斗界面
     _round_host = None          # 上一场在房间里是不是房主视角（结算后散房时决定等不等重新邀请）
@@ -37,6 +40,10 @@ class MatchedRoomBattleMixin:
             if page in ('room', 'rejoin'):
                 self._lock_team()
             if not self._matched_round(page):
+                if self._prep_swap_failed:
+                    # 准备页换队失败：不拿当前阵容开打，也不换个房间再试
+                    self._exit_matched_room()
+                    return False
                 if self._stamina_recent():
                     self._stamina_quit("匹配连战")
                     break
@@ -86,7 +93,7 @@ class MatchedRoomBattleMixin:
             host = self.room_host_view()
             self._round_host = host
             state = self.wait_room_start_clickable(
-                self.MATCH_ROOM_READY_WAIT if host else self.MATCH_READY_WAIT)
+                self.MATCH_ROOM_READY_WAIT if host else (self.MATCH_MEMBER_ROOM_WAIT or self.MATCH_READY_WAIT))
             if state == 'limit':
                 return False
             if state == 'clickable':

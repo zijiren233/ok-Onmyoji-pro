@@ -172,6 +172,7 @@ config = {
         ["src.tasks.BondlingTask", "BondlingTask"],
         ["src.tasks.HeroTask", "HeroTask"],
         ["src.tasks.SekijiTask", "SekijiTask"],
+        ["src.tasks.YoukiSealTask", "YoukiSealTask"],
 
         # ── 周常 ──
         ["src.tasks.SecretTask", "SecretTask"],

@@ -28,13 +28,13 @@ if OK_AVAILABLE:
     _STUB = SimpleNamespace(scene=None)
 
 # 整任务多人的玩法：不看身份，闸门恒关
-TEAM_SESSION_TASKS = {'AbyssShadowsTask', 'GateTask', 'HuntTask', 'NianBeastTask', 'SekijiTask'}
+TEAM_SESSION_TASKS = {'AbyssShadowsTask', 'GateTask', 'HuntTask', 'NianBeastTask', 'SekijiTask', 'YoukiSealTask'}
 # 按身份区分的任务：只有「单人」身份放行，其余身份闸门关
 ROLE_BASED_TASKS = {'SoulZonesTask', 'AwakeTask', 'TrueOrochiTask',
                     'GoldYoukaiTask', 'ExperienceYoukaiTask', 'ExplorationTask'}
 # 名单里的多人身份数：御魂 3（队长/自动匹配/队员）、觉醒 2、真蛇 2、金币与经验妖怪各 4、探索 2、
-# 石距 3，另有 4 个整任务多人的玩法各算一个会话
-MULTIPLAYER_SESSIONS = 3 + 2 + 2 + 4 + 4 + 2 + 3 + 4
+# 石距 3，另有 5 个整任务多人的玩法各算一个会话
+MULTIPLAYER_SESSIONS = 3 + 2 + 2 + 4 + 4 + 2 + 3 + 5
 
 
 def _registered():

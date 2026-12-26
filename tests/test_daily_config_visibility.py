@@ -124,6 +124,28 @@ class DailyConfigVisibilityTest(unittest.TestCase):
         level.setValue(25)
         self.assertEqual(form.config["Difficulty"], 25)
 
+    def test_sealed_monster_picks_a_boss_then_queue_settings(self):
+        from src.tasks.YoukiSealTask import YoukiSealTask
+
+        form = self.form(YoukiSealTask)
+        keys = list(form.config_widget_by_key)
+        start = keys.index("Seal Boss")
+        self.assertEqual(keys[start:start + 3], ["Seal Boss", "Match Wait", "AttackNumber"])
+        row = form.config_widget_by_key["Seal Boss"]
+        self.assertEqual(row.options, list(YoukiSealTask.BOSSES))
+        self.select(form, "Seal Boss", "海坊主")
+        self.assertEqual(form.config["Seal Boss"], "海坊主")
+        # 这个玩法只有自动匹配：身份、好友、默认邀请和拟人设置都不出现
+        for key in ("UserStatus", "Friend 1", "Default Invite", "Humanize Enable"):
+            self.assertNotIn(key, form.config_widget_by_key)
+        wait = form.config_widget_by_key["Match Wait"].spin_box
+        wait.setValue(5)
+        self.assertEqual(form.config["Match Wait"], 30)
+        wait.setValue(900)
+        self.assertEqual(form.config["Match Wait"], 600)
+        form.config_widget_by_key["AttackNumber"].spin_box.setValue(25)
+        self.assertEqual(form.config["AttackNumber"], 25)
+
     def test_kekkai_actions_and_card_preference_are_independent(self):
         from src.tasks.UtilizeTask import UtilizeTask
 

@@ -312,6 +312,9 @@ msgstr "成绩模式"
 msgid "Script"
 msgstr "脚本"
 
+msgid "Seal Boss"
+msgstr "封印妖灵"
+
 msgid "Secret Group Name"
 msgstr "秘闻队伍分组名"
 

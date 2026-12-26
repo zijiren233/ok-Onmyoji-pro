@@ -43,6 +43,7 @@ from src.tasks.CourtyardAffairTask import CourtyardAffairTask
 from src.tasks.MailTask import MailTask
 from src.tasks.SekijiTask import SekijiTask
 from src.tasks.NianBeastTask import NianBeastTask
+from src.tasks.YoukiSealTask import YoukiSealTask
 
 TASK_MAP = {
     "日常-签到": DailyTask,
@@ -66,6 +67,7 @@ TASK_MAP = {
     "战斗-御灵": GoryouRealmTask,
     "战斗-契灵之境": BondlingTask,
     "战斗-石距": SekijiTask,
+    "战斗-妖气封印": YoukiSealTask,
     "周常-秘闻竞速": SecretTask,
     "周常-战斗-真八岐大蛇": TrueOrochiTask,
     "活动-战斗-当期爬塔": GameEventsBattleTask,

@@ -68,7 +68,8 @@ class TeamHubNavigator(TeamRoomMixin):
     # （166 标题实测 conf 0.918『御魂虛无』，全等/无变体正则必漏）；且读法在 虚无/虛无
     # 间摆动（53/158=虛无 0.75、166=虚无 0.814），补 无→[无無] 防第三种简繁混排读法
     # （各大厅项名均不含「无」，无副作用）
-    CHAR_VARIANTS = {'虚': '[虚虛]', '无': '[无無]'}
+    # 妖气封印选中「日和坊」后标题读作「妖气封印目和坊」（毛笔字 日→目，conf 1.0），二级列里仍读对
+    CHAR_VARIANTS = {'虚': '[虚虛]', '无': '[无無]', '日': '[日目]'}
 
     # ---------- 对外流程 ----------
 
@@ -400,11 +401,11 @@ class TeamHubNavigator(TeamRoomMixin):
         self.click_box(best, after_sleep=0.6)
         return True
 
-    def _column_signature(self):
-        """左列指纹：命中文字 + 归一化中心坐标元组（到底判定=滑动前后指纹不变）。"""
+    def _column_signature(self, box=None):
+        """列指纹：命中文字 + 归一化中心坐标元组（到底判定=滑动前后指纹不变）。默认左玩法列。"""
         frame = getattr(self, 'frame', None)
         h, w = frame.shape[:2] if frame is not None else (1, 1)
-        hits = self.ocr(box=self.box_of_screen(*self.LEFT_COL_BOX)) or []
+        hits = self.ocr(box=self.box_of_screen(*(box or self.LEFT_COL_BOX))) or []
         return tuple((round((b.x + b.width / 2) / w, 3), round((b.y + b.height / 2) / h, 3), b.name)
                      for b in hits)
 

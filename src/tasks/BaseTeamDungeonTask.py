@@ -75,6 +75,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     # 已经自己把锁锁回去了，这一眼通常只是确认；一间房只认一次，之后不再重检
     PREP_PRESET_SWAP: bool = False
     _prep_preset_done = False     # 本次运行已在准备页换过队（面板出战后阵容在本玩法内持续生效）
+    _prep_swap_failed = False     # 本次运行的准备页换队失败过：不拿当前阵容开打，匹配循环也不再换房间重试
     # 按副本变体分的专用队伍名（御魂按层、觉醒按属性）：VARIANT_OPTION 是变体所在的配置键，
     # VARIANT_TEAMS 是 {选项值: 专用队伍名的配置键}。单人挑战该变体时选层页优先换成专用队伍，
     # 留空回退通用的 Team Name；组队身份不用它。没有这一层的玩法两个都不声明
@@ -144,6 +145,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     def _humanize_reset(self):
         super()._humanize_reset()
         self._prep_preset_done = False
+        self._prep_swap_failed = False
         self._default_accept_done = False
 
     # ── 匹配/协战房间战斗链几何（同族实测同框，
@@ -434,8 +436,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     # 队员侧一场打完房间已经散了：等房主重新邀请的上限（秒）。跨区房主打完会散队重新邀请；
     # 等到头也没有就按散房收工或重新匹配
     MEMBER_REINVITE_WAIT = 20
-    # 邀请条「接受」绿勾右侧的文字带（x1, x2；y 贴着绿勾所在那一行）：邀请人的昵称和副本名
-    REINVITE_TEXT_X = (0.23, 0.62)
+    # 邀请条「接受」绿勾右侧的文字带（x1, x2；y 贴着绿勾所在那一行）：邀请人的昵称和副本名。
+    # 左界要盖到没有「默认接受」齿轮的邀请条：少一个齿轮位，昵称和副本名整体左移到 x≈0.18
+    REINVITE_TEXT_X = (0.165, 0.62)
     REINVITE_TEXT_HALF_HEIGHT = 0.075
 
     def _reinvite_target(self):
@@ -582,6 +585,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             self.snapshot(f'{self.PRESET_PAGE_NAME}-准备页预设换队失败')
             # 先点左上箭头退回房间：准备页是 Back_Home 的死角（穿不出去，收尾会一路等到重启游戏）
             self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
+            self._prep_swap_failed = True
             return False, 0
         self._prep_preset_done = True
         return True, left()
