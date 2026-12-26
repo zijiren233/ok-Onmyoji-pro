@@ -55,10 +55,16 @@ class ShardPageMixin:
         return hits[0] if hits else None
 
     def open_shard_tab(self):
-        """在章节页点左栏「式神碎片」页签，等到右下角出现「挑战」。"""
+        """在章节页点左栏「式神碎片」页签，等到右下角出现「挑战」。左栏读不到这个页签就按失败
+        返回（有的章节不开放式神挑战），不在这一页上空点。"""
+        tab, box = re.compile('式神碎片'), self.box_of_screen(*self.SHARD_TAB_BOX)
+        if not (self.shard_challenge_button()
+                or self.wait_ocr(match=tab, box=box, raise_if_not_found=False, time_out=2)):
+            self.log_warning("章节页左栏没有读到「式神碎片」页签", screenshot=True)
+            return False
+
         def click_tab():
-            self.wait_click_ocr(match=re.compile('式神碎片'), box=self.box_of_screen(*self.SHARD_TAB_BOX),
-                                raise_if_not_found=False, time_out=2, after_sleep=1)
+            self.wait_click_ocr(match=tab, box=box, raise_if_not_found=False, time_out=2, after_sleep=1)
 
         return self.click_entry_confirm(click_tab, lambda: bool(self.shard_challenge_button()),
                                         window=4, attempts=3)
@@ -155,6 +161,8 @@ class ShardPageMixin:
                 self.log_warning("游戏提示「未发现可挑战的妖怪」，这个式神还没发现，打不了", screenshot=True)
                 return None
             if not self.shard_challenge_button():
+                if not state:
+                    self.log_warning(f"点了{what}的「挑战」后既不在挑战页、也没进战斗或准备页", screenshot=True)
                 return state
             if attempt == 0:
                 self.log_info("「挑战」点了没反应，再点一次")

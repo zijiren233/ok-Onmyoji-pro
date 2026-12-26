@@ -41,7 +41,7 @@ class _Recorder:
 
 
 @_requires_ok
-@requires_local_frames(*SHARD_FRAMES, *MAP_FRAMES, '83', '50')
+@requires_local_frames(*SHARD_FRAMES, *MAP_FRAMES, '83', '50', '212', '213')
 class ShardPageFramesTest(VisionFrameTest):
     """式神挑战页：章节名、「挑战」、行标签、竖排名、挑战券。"""
 
@@ -110,6 +110,26 @@ class ShardPageFramesTest(VisionFrameTest):
         self.set_frame('50')
         self.assertEqual(task.shard_chapter(), 28)          # 第二十八章章节页的探索页签：有章节名、没有「挑战」
         self.assertIsNone(task.shard_challenge_button())
+
+    def test_chapter_pages_without_the_shard_tab_fail_without_clicking(self):
+        """第二十八章的章节页（探索页签、困 28 普通/困难选中）左栏没有「挑战」组：读不到「式神碎片」
+        页签就按失败返回、不点；已经停在式神碎片页签上的帧也不用点，直接算到位。"""
+        task = self.task(ShardChallengeTask)
+        task.wait_until = lambda condition, **_: condition()
+        clicks = []
+        task.wait_click_ocr = lambda **kwargs: clicks.append(kwargs['match'].pattern)
+        for number in ('50', '212', '213'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertIs(task.open_shard_tab(), False)
+                self.assertEqual(clicks, [])
+        self.assertEqual(task.log_warning.call_count, 3)
+        for number in SHARD_FRAMES:
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertIs(task.open_shard_tab(), True)
+        self.assertEqual(clicks, [])
+        self.assertEqual(task.log_warning.call_count, 3)
 
 
 @_requires_ok
@@ -180,4 +200,4 @@ class ShardChallengeFramesTest(VisionFrameTest):
         task._on_map = lambda: False
         clicked.clear()
         self.assertIsNone(task._scroll_to_chapter(18))
-        self.assertEqual(clicked, ['展开'])
+        self.assertEqual(clicked, ['^展开$'])

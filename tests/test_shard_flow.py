@@ -287,6 +287,29 @@ class ShardFlowTest(_FlowCase):
         self.assertEqual(_rel_clicks(task), [])
         self.assertIn('还没发现', _logged(task.log_warning))
 
+    def test_chapter_page_without_the_shard_tab_fails_without_clicking(self):
+        """章节页左栏没有「式神碎片」页签（不开放式神挑战的章节）：不在这一页上空点，当场按失败返回。"""
+        task = _fake_task(AttackNumber=1, **CUSTOM)
+        world = _World(task)
+        task._enter_chapter = lambda chapter: True
+        world.show([(*TITLE, '第十八章'), (*TICKETS, '746')])
+        self.assertIs(task._reach_shard_page(18, 3, None), False)
+        self.assertEqual(task.clicks, [])
+        self.assertEqual(_Clock.t, 1000.0)
+        self.assertIn('没有读到「式神碎片」页签', _logged(task.log_warning))
+        self.assertIn('没有「式神碎片」页签', _logged(task.log_warning))
+
+    def test_shard_tab_that_does_not_respond_fails_after_retries(self):
+        """页签在、点了没反应：补点两次还是没有「挑战」，写明原因按失败返回。"""
+        task = _fake_task(AttackNumber=1, **CUSTOM)
+        world = _World(task)
+        task._enter_chapter = lambda chapter: True
+        world.show(world.chapter_page())
+        task.on_click = lambda kind, key: None
+        self.assertIs(task._reach_shard_page(18, 3, None), False)
+        self.assertEqual(task.clicks.count(('ocr', '式神碎片')), 3)
+        self.assertIn('点了没反应', _logged(task.log_warning))
+
     def test_too_few_tickets_on_the_map_quits_before_entering_the_chapter(self):
         task = _fake_task()
         world = _World(task)

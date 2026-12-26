@@ -46,8 +46,9 @@ class FriendInviterMixin:
     TEAM_WAIT_TOTAL: int = 120
     TEAM_WAIT_MAX: int = 240
     REINVITE_INTERVAL: int = 20
-    # 首场结算后游戏询问是否默认邀请/默认接受这位队友：勾选默认=续场自动邀请或接受，
-    # 每次询问=不勾选。DEFAULT_INVITE_ROLES 列出会看到该询问的身份
+    # 首场结算后房主会被问是否默认邀请这位队友：勾选默认=续场自动邀请，每次询问=不勾选。
+    # 队员侧的「默认接受」是房主邀请条上的齿轮，房主开了默认邀请才有，确认一次后续场自动接受。
+    # DEFAULT_INVITE_ROLES 列出看得到该询问的身份
     DEFAULT_INVITE_OPTIONS = ("勾选默认", "每次询问")
     DEFAULT_INVITE_ROLES = ()
     DEFAULT_LABEL_BOX: tuple[float, float, float, float] = (0.43, 0.45, 0.60, 0.56)    # 弹窗「默认」勾选项文字
@@ -55,7 +56,8 @@ class FriendInviterMixin:
     # 队员侧等「默认接受」出现的上限（新房间首场结算后）。它挂得比别的弹窗晚，各玩法同一张
     # 邀请条，窗口统一给长
     MEMBER_CONFIRM_TIMEOUT: int = 30
-    # 队员侧本次运行已经确认过「默认接受」：同一位房主之后不会再问，不再为它登记弹窗、等长窗口
+    # 队员侧本次运行已经确认过「默认接受」：这位房主之后游戏自动接受、不再出齿轮，结算后不再
+    # 为它登记弹窗、等长窗口（换了房主条上再带齿轮的，接邀请时照样先确认；自动匹配进了新房复位）
     _default_accept_done = False
     # 公开房（身份「公开组队」）等任意路人入队的上限。无人入队回大厅重建，连续
     # EMPTY_ROOM_ROUNDS 轮按收工。游戏侧空房约 5 分钟自动离开/自动开始，通常先于上限结束等待
@@ -297,8 +299,8 @@ class FriendInviterMixin:
         """本身份在新房间首场结算后会遇到的默认邀请询问，登记成弹窗巡检（sweep_prompts）的
         (名称, 识别, 处理)。只有声明了「默认邀请」设置键的玩法才有。
         - 队长：默认邀请弹窗
-        - 队员：邀请条上的「默认接受」；设置为「每次询问」或这次运行里已经确认过时不登记，
-          不碰它，下一场照常询问
+        - 队员：房主邀请条上的「默认接受」齿轮，房主开了默认邀请才有；设置为「每次询问」或
+          这次运行里已经确认过时不登记、不碰它，房主的邀请每轮手动点「接受」
         - 自动匹配进房可能是队员也可能是房主：两种都登记，谁出现处理谁"""
         if "Default Invite" not in self.default_config:
             return []
@@ -311,8 +313,8 @@ class FriendInviterMixin:
         return []
 
     def _sees_default_accept(self):
-        """本身份首场后会不会被问「默认接受」：看得到这条询问的队员侧身份，没设成
-        「每次询问」，而且这次运行里还没替这位房主确认过。等它的窗口比别的弹窗长，
+        """本身份首场后会不会挂着待确认的「默认接受」齿轮：看得到它的队员侧身份，没设成
+        「每次询问」，而且这次运行里还没替房主确认过。等它的窗口比别的弹窗长，
         只在该等它的时候才用。"""
         role = self.config.get("UserStatus")
         return (role in self.DEFAULT_INVITE_ROLES and role != "队长"
@@ -331,7 +333,8 @@ class FriendInviterMixin:
 
     def _confirm_default_accept(self, hit, frame):
         """队员侧：点邀请条上的「默认接受」，再把它引出的确认弹窗（勾选框+确定）一次做完
-        ——引出来的确认是点击的结果，由本方法自己等。确认点完才记下这位房主已默认接受。"""
+        ——引出来的确认是点击的结果，由本方法自己等。确认点完才记下：之后游戏自动接受
+        这位房主的邀请，不再出邀请条。"""
         if not self._click_on_frame(frame, self.click_box, hit, after_sleep=1):
             return False
         self.log_info("已点「默认接受」")

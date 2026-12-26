@@ -33,8 +33,10 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     接任房主后房里只剩自己、房间又不公开（御魂的匹配房，路人进不来）就不再等，退房重新匹配。
     队员身份只跟随：队长中途离开、本方被提成房主时不代为开战，退队收尾。
     「自动匹配」身份由 MatchedRoomBattleMixin 接管进房、开战与重配（_rematch_room）。
-    每进一个新房间（建队、重建、重新匹配），首场结算后游戏都会问一次默认邀请/默认接受，
-    连同玩法自己的弹窗一趟同帧巡检收掉；同一房间的续场不再问，也就不再等。
+    每进一个新房间（建队、重建、重新匹配），首场结算后房主会被问一次默认邀请；队员侧的
+    「默认接受」是房主邀请条上的齿轮，房主开了默认邀请才有，确认一次之后游戏自动接受他的
+    邀请，没有齿轮的房主每轮都由任务手动点「接受」。这些询问连同玩法自己的弹窗一趟同帧
+    巡检收掉；同一房间的续场不再问，也就不再等。
     队员侧一场打完房间可能已经散了（跨区房主打完会散队、再重新邀请）：原地等房主的重新
     邀请，在邀请条上点「接受」回房续打，等不到才收工（_member_room_or_reinvite）。接到时
     房主手快、人一进房战就开了的，落位是准备页（还没点准备）、战斗或结算，同样接着打。
@@ -69,7 +71,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     TEAM_ROLES = ("队长", "队员", "单人")
     # 单人预设形态：False=进副本选层页后页面「队伍预设」换队；True=庭院先套御魂再一次进本
     SOLO_PRESET_AT_HOME: bool = False
-    # 会看到首场后「默认邀请/默认接受」询问的身份
+    # 首场后会遇到默认邀请询问的身份（队员侧是邀请条上的「默认接受」齿轮）
     DEFAULT_INVITE_ROLES = ("队长", "队员")
     # 组队身份在战斗准备页左下「预设」面板换出战式神（与妖气/秘闻同一个面板，御魂、觉醒有，
     # 真蛇准备页没有）。阵容锁人人各有一把，这里读和点的都是本方自己的：自己锁着时开战
@@ -111,8 +113,10 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             "Team Wait": "队长模式等好友进队的总时长（秒）：填了的好友全部进队才开战，期间定期重发邀请；"
                          "到时仍有人未进队就退出房间结束任务，不带空位开战。队长模式需填写好友，"
                          "不邀请好友请换用其他身份",
-            "Default Invite": "首场结束后游戏会询问是否默认邀请或默认接受这位队友：勾选默认=后续自动邀请或接受，"
-                              "每次询问=不勾选，之后照常询问",
+            "Default Invite": "首场结束后房主会被问是否默认邀请这位队友：勾选默认=之后自动邀请，"
+                              "每次询问=不勾选、每场照常邀请。队员侧的「默认接受」是房主邀请条上的齿轮，"
+                              "房主开了默认邀请才有：勾选默认=替它确认一次，之后自动接受这位房主的邀请；"
+                              "选了每次询问、或条上没有齿轮，就每轮手动点「接受」",
             "Preset Enable": "预设换队：单人模式进副本选层页后按队伍名在「队伍预设」选队出战"
                              "（同时替换御魂和队伍），换队失败即结束任务；"
                              + ("队长/队员/自动匹配先在式神录按队伍名应用御魂，每轮任务的首场再在战斗准备页"
@@ -325,9 +329,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         return [*self._extra_settle_prompts(), *self.default_invite_prompts()]
 
     def _after_settle(self):
-        """每场结算后的收尾。刚进的新房间首场之后，游戏会问一次默认邀请/默认接受，玩法
-        还可能有自己的弹窗：一趟同帧巡检收掉。同一房间的续场不再问，也就不再等；
-        单人模式只看首场。"""
+        """每场结算后的收尾。刚进的新房间首场之后，房主会被问一次默认邀请、队员侧的邀请条上
+        可能挂着「默认接受」齿轮，玩法还可能有自己的弹窗：一趟同帧巡检收掉。同一房间的续场
+        不再问，也就不再等；单人模式只看首场。"""
         solo = self.config.get('UserStatus') == '单人'
         fresh = self.count == 1 if solo else self._room_fresh
         self._room_fresh = False
@@ -511,9 +515,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         - 'battle' / 'settled' / 'prep'：队还在，下一场已经开打（战斗中 / 已结算 / 准备页还没点准备）。
           接邀请时房主手快、人一进房战就开了的也在这里：来不及锁阵容，直接落到这几页
         - None：房间散了，等到头也没等来房主的重新邀请
-        房间散了就在原地等邀请条，一出就点「接受」。设了「勾选默认」而这位房主的默认接受
-        还没确认过的，先把邀请条上的齿轮连同它引出的确认做完——之后游戏自动接受，多半
-        等不到点绿勾。"""
+        房间散了就在原地等邀请条，一出就点「接受」。设了「勾选默认」而条上带着「默认接受」齿轮的，
+        先把齿轮连同它引出的确认做完——之后游戏自动接受这位房主的邀请，多半等不到点绿勾；
+        房主没开默认邀请的条上没有齿轮，他的邀请每轮都这样手动点。"""
         if self._still_in_room():
             return 'room'
         if self._left_room_for_battle():
@@ -536,7 +540,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             else:
                 self.log_info(f"{self.MEMBER_REINVITE_WAIT} 秒内没有等到房主的重新邀请")
         elif page not in ('room', 'battle', 'settled', 'prep'):
-            if self._sees_default_accept():
+            # 设了「勾选默认」就先确认条上的齿轮。确认过一次的房主之后游戏自动接受、不会再出条；
+            # 条上还带着齿轮的是换了房主（或者上一回确认没做成），同样先替他确认
+            if self._default_invite_on():
                 gear = self.find_one('Member_Confirm', threshold=0.7, box=self.B('Member_Confirm'))
                 if gear:
                     self._confirm_default_accept(gear, self.frame)

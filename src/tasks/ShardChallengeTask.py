@@ -16,6 +16,7 @@ class ShardChallengeTask(ShardPageMixin, BuffBattleTask):
 ## 选择目标
 - 「式神名」：从表里选式神，章节和位置由任务查表（目前只有镰鼬：第十八章第 3 个）。
 - 「自定义章节」：自己填章节和这一章里排第几个。两种方式只是填法不同，打起来一样。
+  式神挑战只在第 1~18 章开放，填了没有「式神碎片」页签的章节，进章节后按失败结束。
 ## 挑战与收尾
 - 选中的式神还没发现（列表里写着「未发现」）打不了，按未完成结束：完成本章普通/困难关卡有几率发现。
 - 挑战券在探索地图和挑战页顶上都看得到，不够一场就直接退出，按已完成场次收尾。
@@ -29,7 +30,7 @@ class ShardChallengeTask(ShardPageMixin, BuffBattleTask):
             ("够", [
                 ("step", "右侧章节列表默认停在最后一章，往上翻到目标章节，点进去",
                  "目标被列表边沿截住一半时继续翻，翻过了就往回翻"),
-                ("step", "点左栏「式神碎片」页签", "进章节默认停在探索页签"),
+                ("step", "点左栏「式神碎片」页签", "进章节默认停在探索页签；这一章没有这个页签就结束任务"),
                 ("step", "点右侧列表里排第几个的那一个", "左侧竖条的序号（式神名模式还看名字）要对得上"),
                 ("dec", "这个式神发现了吗?", [
                     ("没有", [("end", "列表里写着「未发现」：写明原因，按未完成结束")]),
@@ -71,7 +72,7 @@ class ShardChallengeTask(ShardPageMixin, BuffBattleTask):
     LIST_CARD_PITCH = 0.147                       # 相邻两章卡片的间距
     LIST_DRAG = (0.34, 0.70)                      # 一次拖动手指的起止：从 0.34 往下拖看更早的章节，反过来拖看更晚的
     LIST_MAX_TRAVEL = 0.36
-    LIST_ROUNDS = 14
+    LIST_ROUNDS = 20      # 一次最多拖 0.36、一张卡 0.147：从第二十八章翻到第一章至少要十二次，留出余量
     LANDING_WAIT = 10                             # 战后等画面停到某一页的时间
 
     def __init__(self, *args, **kwargs):
@@ -232,7 +233,7 @@ class ShardChallengeTask(ShardPageMixin, BuffBattleTask):
         """章节列表一个章节名都读不到时试一下：列表收起了就点「展开」；在地图上就点「主线」
         页签（停在「玩法」时列表里不是章节名）。要点的没找到返回 False。"""
         if not self._on_map():
-            return self.wait_click_ocr(match=re.compile('展开'), box=self.box_of_screen(0.80, 0.14, 1.0, 1.0),
+            return self.wait_click_ocr(match=re.compile('^展开$'), box=self.box_of_screen(0.80, 0.14, 1.0, 1.0),
                                        raise_if_not_found=False, time_out=1, after_sleep=1)
         return self.wait_click_ocr(match=_MAP_TAB_RE, box=self.box_of_screen(*self.MAP_TAB_BOX),
                                    raise_if_not_found=False, time_out=1, after_sleep=1)
@@ -290,6 +291,8 @@ class ShardChallengeTask(ShardPageMixin, BuffBattleTask):
         """战后落在了章节页或探索地图：从落点回到挑战页并选中目标；落点不明就回主页重走一遍。"""
         if landing == 'chapter':
             reached = self.open_shard_tab() and self._select(index, name)
+            if not reached:
+                self.log_warning("战后回到的章节页上切不回「式神碎片」页签，或选不中目标式神", screenshot=True)
         elif landing == 'map':
             reached = self._reach_shard_page(chapter, index, name)
         else:

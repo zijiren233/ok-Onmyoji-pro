@@ -42,10 +42,12 @@ class TasksPageUiTest(unittest.TestCase):
         from src.tasks.CourtyardAffairTask import CourtyardAffairTask
         from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
         from src.tasks.SekijiTask import SekijiTask
+        from src.tasks.ShardChallengeTask import ShardChallengeTask
         from src.tasks.SoulZonesTask import SoulZonesTask
 
         return [task_type(SimpleNamespace(scene=None), None)
-                for task_type in (ExploreRaidLoopTask, SekijiTask, CourtyardAffairTask, SoulZonesTask)]
+                for task_type in (ExploreRaidLoopTask, SekijiTask, CourtyardAffairTask, SoulZonesTask,
+                                  ShardChallengeTask)]
 
     def _page(self, tasks):
         from ok.ui.qt.tasks.tasks_page import TasksPage
@@ -69,7 +71,8 @@ class TasksPageUiTest(unittest.TestCase):
 
         for query, expect in (('kun28', '战斗-困28突破循环'), ('shiju', '战斗-石距'),
                               ('sj', None), ('庭院', None), ('yuhun', '战斗-八岐大蛇'),
-                              ('huntu', '战斗-八岐大蛇')):
+                              ('huntu', '战斗-八岐大蛇'), ('suipian', '战斗-式神碎片'),
+                              ('sssp', '战斗-式神碎片')):
             with self.subTest(query=query):
                 _state['text'] = query
                 page._apply_filter()

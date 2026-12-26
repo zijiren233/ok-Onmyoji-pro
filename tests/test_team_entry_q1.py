@@ -1354,12 +1354,9 @@ class MemberReinviteTest(unittest.TestCase):
         self.assertEqual(t.clicks, [])
         self.assertIn(f'{t.MEMBER_REINVITE_WAIT} 秒内没有等到房主的重新邀请', logs)
 
-    def test_the_default_accept_gear_on_the_card_is_settled_before_accepting(self):
-        """默认接受还没确认过：邀请条上的齿轮连同它引出的确认先做完再点「接受」；
-        设成「每次询问」的不碰齿轮。"""
-        t = self._member()
-        self._card(t, gear=True)
-
+    @staticmethod
+    def _confirming_gear(t):
+        """点齿轮出确认弹窗、点弹窗的勾、点「确定」关掉，之后的点击（「接受」）落进房间。"""
         def click(kind, key):
             if key == 'Member_Confirm':
                 t.features = [f for f in t.features if f[2] != 'Member_Confirm'] + [(0.49, 0.5, 'Leader_Invitation')]
@@ -1373,11 +1370,35 @@ class MemberReinviteTest(unittest.TestCase):
                 t.add_text(0.122, 0.057, '协战队伍')
 
         t.on_click = click
+
+    def test_the_default_accept_gear_on_the_card_is_settled_before_accepting(self):
+        """默认接受还没确认过：邀请条上的齿轮连同它引出的确认先做完再点「接受」；
+        设成「每次询问」的不碰齿轮。"""
+        t = self._member()
+        self._card(t, gear=True)
+        self._confirming_gear(t)
         self.assertTrue(t._member_room_or_reinvite())
         self.assertEqual(t.clicks, [('box', 'Member_Confirm'), ('feature', 'Leader_Invitation'),
                                     ('ocr', '确定'), ('box', 'Invitation_Confirm')])
         self.assertTrue(t._default_accept_done)
         asking = self._member(**{'Default Invite': '每次询问'})
+        self._card(asking, gear=True)
+        self._accept_means_room(asking)
+        self.assertTrue(asking._member_room_or_reinvite())
+        self.assertEqual(asking.clicks, [('box', 'Invitation_Confirm')])
+
+    def test_a_gear_on_a_later_hosts_card_is_confirmed_too(self):
+        """上一位房主的默认接受确认过了，换了房主、条上又带着齿轮：照样先替他确认再点「接受」
+        （确认没做成也不拦着）；设了「每次询问」的还是不碰齿轮。"""
+        t = self._member()
+        t._default_accept_done = True
+        self._card(t, gear=True)
+        self._confirming_gear(t)
+        self.assertTrue(t._member_room_or_reinvite())
+        self.assertEqual(t.clicks, [('box', 'Member_Confirm'), ('feature', 'Leader_Invitation'),
+                                    ('ocr', '确定'), ('box', 'Invitation_Confirm')])
+        asking = self._member(**{'Default Invite': '每次询问'})
+        asking._default_accept_done = True
         self._card(asking, gear=True)
         self._accept_means_room(asking)
         self.assertTrue(asking._member_room_or_reinvite())
