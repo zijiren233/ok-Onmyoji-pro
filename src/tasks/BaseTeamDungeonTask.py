@@ -340,13 +340,40 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         # 结算前走了更是一个弹窗都没有，也不陪长窗口
         wait = (self.MEMBER_CONFIRM_TIMEOUT
                 if self._sees_default_accept() and not self.room_host_view() else self.SETTLE_PROMPT_WAIT)
-        # 队员还在收弹窗时房主可能已经开战：准备页或战斗一出现就不等了，赶紧去点准备
-        handled = self.sweep_prompts(prompts, wait=wait, gone=None if solo else self._left_room_for_battle)
+        # 队员还在收弹窗时房主可能已经开战：准备页或战斗一出现就不等了，赶紧去点准备；
+        # 房主的重新邀请条已经弹出等着点「接受」、又不必先替它确认「默认接受」的，同样不等——
+        # 齿轮要有房主开了默认邀请才会挂在邀请条上，条来了却没有齿轮，这位房主的邀请每轮都得
+        # 手动点「接受」，等多久都不会再有，而邀请条等不了那么久
+        handled = self.sweep_prompts(prompts, wait=wait, gone=None if solo else self._settle_page_left)
         if prompts and not handled:
             if not solo and self._left_room_for_battle():
                 self.log_info("已经被带离房间（房主开战或到点自动开战），首场后的弹窗不再等")
+            elif not solo and self._reinvite_waiting():
+                self.log_info("房主已经重新邀请，首场后的弹窗不再等，先去接邀请")
             else:
                 self.log_info("结算后没有出现待处理的弹窗")
+
+    def _settle_page_left(self):
+        """首场结算后这一页是不是已经翻过去了：被房主带离房间去打下一场，或者房主已经重新邀请
+        （邀请条上没有要替它确认的「默认接受」齿轮）。"""
+        return self._left_room_for_battle() or self._reinvite_waiting()
+
+    def _follows_the_host(self):
+        """这一场是跟着房主打的身份（队员，或自动匹配进了别人的房）：打完房主可能重新邀请。"""
+        role = self.config.get('UserStatus')
+        return role == '队员' or (role == '自动匹配' and getattr(self, '_round_host', None) is False)
+
+    def _reinvite_waiting(self):
+        """房主的重新邀请条已经弹出来等着点「接受」，而且接它之前不必经「默认接受」那一道：
+        设成了「每次询问」、这次运行里已经替这位房主确认过，或者条上没有齿轮（房主没开默认
+        邀请的就不挂齿轮，他的邀请每轮都要手动接受；确认过一次齿轮之后游戏才自动接受）。
+        房主侧身份不认：别人随手发来的邀请条不该打断房主自己的「默认邀请」弹窗。"""
+        if not self._follows_the_host():
+            return False
+        if not self._reinvite_card(self._reinvite_target()):
+            return False
+        return (not self._sees_default_accept()
+                or not self.find_one('Member_Confirm', threshold=0.7, box=self.B('Member_Confirm')))
 
     def _left_room_for_battle(self):
         """别人开的战已经把本方带离房间的判据：房间标题不在了，并且准备页的亮「准备」鼓

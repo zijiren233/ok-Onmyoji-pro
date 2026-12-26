@@ -143,7 +143,7 @@ class YoukiSealRoomFrameTest(VisionFrameTest):
         self.assertIsNone(task.battle_entry_state())
 
 
-@requires_local_frames('360', '346', '354', '357', '358', '359')
+@requires_local_frames('360', '346', '383', '354', '357', '358', '359')
 class YoukiSealInviteFrameTest(VisionFrameTest):
     """打完后房主的重新邀请：邀请条上写的是妖灵名，没有「默认接受」齿轮。"""
 
@@ -189,3 +189,37 @@ class YoukiSealInviteFrameTest(VisionFrameTest):
         self.assertEqual(task._member_room_or_reinvite(), 'room')
         self.assertEqual(task.click_box.call_count, 1)
         self.assertEqual(task.click_box.call_args.args[0].name, 'Invitation_Confirm')
+
+    def test_a_reinvite_without_the_default_accept_gear_ends_the_settle_sweep(self):
+        """御魂自动匹配成了队员：首场打完房主重新邀请，条上没有「默认接受」齿轮（上面叠着好友申请那一行）。
+        这样的条不必先经默认接受，首场后的弹窗巡检一见到它就收工去接；条上带着齿轮的仍先做
+        默认接受、不提前收工；自动匹配成了房主的不认别人的邀请条；别的层的邀请也不算。"""
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        task = self.task(SoulZonesTask)
+        task.config.update({"UserStatus": "自动匹配", "Soul Zones": "悲鸣", "Default Invite": "勾选默认"})
+        task._round_host = False
+        self.set_frame('383')
+        self.assertTrue(task._sees_default_accept())
+        self.assertTrue(task._reinvite_card('悲鸣'))
+        self.assertIsNone(task.find_one('Member_Confirm', threshold=0.7, box=task.B('Member_Confirm')))
+        self.assertTrue(task._reinvite_waiting())
+        self.set_frame('346')                                   # 带齿轮的条：先确认默认接受
+        self.assertFalse(task._reinvite_waiting())
+        task._default_accept_done = True                        # 这位房主确认过了：条上有齿轮也不必再等
+        self.assertTrue(task._reinvite_waiting())
+        task._default_accept_done = False
+        task._round_host = True                                 # 自动匹配成了房主：不认别人的邀请条
+        self.set_frame('383')
+        self.assertFalse(task._reinvite_waiting())
+        task._round_host = False
+        task.config["Soul Zones"] = "神罚"                      # 自动匹配：别的层的邀请不算
+        self.assertFalse(task._reinvite_waiting())
+        task.config.update({"UserStatus": "队员"})
+        self.assertTrue(task._reinvite_waiting())              # 队员层随房主：是御魂就接
+        self.set_frame('360')                                   # 妖灵的邀请不是御魂，队员也不接
+        self.assertFalse(task._reinvite_waiting())
+        for number in ('354', '357', '358', '359'):             # 房间、准备页、战斗、结算：都不是在等邀请
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertFalse(task._reinvite_waiting())

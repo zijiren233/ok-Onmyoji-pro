@@ -1005,6 +1005,105 @@ class DefaultInviteTest(unittest.TestCase):
         self.assertEqual(t.clicks, [('box', 'Member_Confirm'), ('feature', 'Leader_Invitation'), ('ocr', '确定')])
         self.assertFalse(t._room_fresh)
 
+    def test_a_member_stops_waiting_for_prompts_once_the_host_reinvites(self):
+        """房主打完就散队、随即重新邀请，邀请条上却没有「默认接受」齿轮（房主没有开启默认邀请）：
+        齿轮要有房主开了默认邀请才会挂在邀请条上，没开的每轮都得手动点「接受」。原先陪它等满
+        30 秒的长窗口，邀请条早就过期了，根本走不到点「接受」那一步；现在条一出来就不等了，
+        赶紧去接。队员和自动匹配成了队员的都一样。条上带着齿轮的照旧先把「默认接受」做完，
+        确认过一次之后游戏自动接受；房主侧身份不认别人的邀请条。"""
+        import src.tasks.mixins.navigation as navigation
+
+        for role, config in (('队员', {}), ('自动匹配', {'Soul Zones': '悲鸣'})):
+            with self.subTest(role=role):
+                t = _make_task(SoulZonesTask, UserStatus=role, **config)
+                t._round_host = False
+                t.features.append((0.11, 0.505, 'Invitation_Confirm'))   # 好友申请那一行叠在上面：绿勾在第二行
+                t.add_text(0.33, 0.55, '御魂悲鸣')
+                logs = []
+                t.log_info = lambda msg, **kw: logs.append(msg)
+                t.ready_drum_button = lambda rect=None: None      # 还在房间里：没有准备鼓
+                t._room_fresh = True
+                with self._drive(t):
+                    t._after_settle()
+                    spent = navigation.time.monotonic()
+                self.assertLess(spent, 2)
+                self.assertEqual(t.clicks, [])                      # 点「接受」是下一步（_member_room_or_reinvite）的事
+                self.assertTrue(any('房主已经重新邀请' in msg for msg in logs), logs)
+                self.assertTrue(t._sees_default_accept())            # 齿轮没做成确认，下一间房首场后照旧去认
+
+        # 条上带着齿轮：巡检照旧先把「默认接受」连同它引出的确认做完，不当成单纯的邀请放过去
+        t = _make_task(SoulZonesTask, UserStatus='队员')
+        t.features += [(0.11, 0.505, 'Invitation_Confirm'), (0.186, 0.505, 'Member_Confirm'),
+                       (0.49, 0.5, 'Leader_Invitation')]
+        t.add_text(0.33, 0.55, '御魂悲鸣')
+        t.add_text(0.55, 0.55, '确定')
+        logs = []
+        t.log_info = lambda msg, **kw: logs.append(msg)
+        t.ready_drum_button = lambda rect=None: None
+        t._room_fresh = True
+        with self._drive(t):
+            t._after_settle()
+        self.assertEqual(t.clicks, [('box', 'Member_Confirm'), ('feature', 'Leader_Invitation'), ('ocr', '确定')])
+        self.assertTrue(t._default_accept_done)
+        self.assertFalse(any('房主已经重新邀请' in msg for msg in logs), logs)
+
+        # 自动匹配成了房主：别人发来的邀请条不打断房主自己的「默认邀请」弹窗
+        host = _make_task(SoulZonesTask, UserStatus='自动匹配')
+        host._round_host = True
+        host.features.append((0.11, 0.505, 'Invitation_Confirm'))
+        host.add_text(0.33, 0.55, '御魂悲鸣')
+        logs = []
+        host.log_info = lambda msg, **kw: logs.append(msg)
+        host.ready_drum_button = lambda rect=None: None
+        host._room_fresh = True
+        with self._drive(host):
+            host._after_settle()
+            spent = navigation.time.monotonic()
+        self.assertGreaterEqual(spent, host.SETTLE_PROMPT_WAIT)
+        self.assertFalse(any('房主已经重新邀请' in msg for msg in logs), logs)
+
+    def test_a_matched_member_accepts_the_reinvite_right_after_the_first_fight(self):
+        """御魂自动匹配成了队员、设了「勾选默认」：首场打完房主就重新邀请（条上没有齿轮）。整条链
+        走一遍——结算后的弹窗巡检一见到邀请条就收工，紧接着点「接受」回房接着打第二场，中间
+        不再陪齿轮等满 30 秒。"""
+        import src.tasks.mixins.navigation as navigation
+        from unittest.mock import Mock
+
+        t = _make_task(SoulZonesTask, UserStatus='自动匹配', AttackNumber=2, **{'Soul Zones': '悲鸣'})
+        t._lock_team = Mock()
+        t._round_host = False
+        t.ready_drum_button = lambda rect=None: None
+        t.battle_controls_visible = lambda: False
+        rounds, began, accepted = [], [], []
+
+        def fake_round(page):
+            rounds.append(page)
+            t.remove_text('协战队伍')                        # 打完即散，人回庭院
+            t.features = [(0.5, 0.4, 'Home_Town')]
+            if len(rounds) == 1:                             # 房主的重新邀请：条上没有齿轮
+                t.features.append((0.11, 0.505, 'Invitation_Confirm'))
+                t.add_text(0.33, 0.55, '御魂悲鸣')
+            began.append(navigation.time.monotonic())
+            return True
+
+        def accept(kind, key):
+            accepted.append(navigation.time.monotonic())
+            t.features.clear()
+            t.add_text(0.122, 0.057, '协战队伍')
+
+        t._matched_round = fake_round
+        t.on_click = accept
+        t.add_text(0.122, 0.057, '协战队伍')
+        t._mark_room_entered()                                # 刚匹配进的新房间：首场结算后要巡检默认接受
+        match = Mock(return_value=False)
+        t.in_home_and_back = Mock()
+        with self._drive(t):
+            self.assertTrue(t._matched_room_battle(match))
+        self.assertEqual(rounds, ['room', 'room'])
+        self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
+        match.assert_not_called()                            # 接到了邀请，没有重新匹配
+        self.assertLess(accepted[0] - began[0], t.MEMBER_CONFIRM_TIMEOUT)
+
     def test_the_long_member_window_is_waited_only_for_the_default_accept_prompt(self):
         """长窗口是给晚一点才出现的「默认接受」留的：自动匹配设成「每次询问」时不登记它，
         成了队员就一个都不会被问，只按普通的短窗口等。"""
