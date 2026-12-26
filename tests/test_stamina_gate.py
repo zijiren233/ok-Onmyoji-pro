@@ -20,6 +20,7 @@ from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 
 if OK_AVAILABLE:
     from src.tasks.GameEventsBattleTask import GameEventsBattleTask
+    from src.tasks.mixins.humanize import HumanizeMixin
     from src.tasks.mixins.navigation import HomeNavMixin
     from tests.test_team_hub import FakePrimitives, _make_fake
 
@@ -150,10 +151,12 @@ class _FakeGlobalConfig:
 
 @_requires_ok
 class CoopActionFallbackTest(unittest.TestCase):
-    """协作邀请处理方式的读取链：全局组命中 / 异常回退 / 非法值兜底（默认接受）。"""
+    """协作邀请处理方式的读取链：全局组命中 / 异常回退 / 非法值兜底（默认接受）；
+    多人会话里不看设置，一律拒绝。"""
 
     def _task(self, global_table=None, with_executor=True, task_config=None):
-        task = _make_fake(HomeNavMixin)
+        # 协作邀请的处理方式要看是不是多人会话（HumanizeMixin.humanize_allowed），桩把两个 Mixin 都混上
+        task = _make_fake(HumanizeMixin, HomeNavMixin)
         if with_executor:
             task.executor = type('StubExecutor', (),
                                  {'global_config': _FakeGlobalConfig(global_table)})()
@@ -181,6 +184,29 @@ class CoopActionFallbackTest(unittest.TestCase):
     def test_invalid_value_defaults_to_accept(self):
         task = self._task(global_table={'Coop Invite': '随便填'})
         self.assertEqual(task._coop_action(), '接受')
+
+    def test_team_session_declines_even_when_the_setting_says_accept(self):
+        """组队、匹配进行中一律拒绝：接受会跳去悬赏页，把同队的人晾在房间里。单人时照设置走。"""
+        for role in ('队长', '队员', '自动匹配', '公开组队'):
+            with self.subTest(role=role):
+                task = self._task(global_table={'Coop Invite': '接受'}, task_config={'UserStatus': role})
+                self.assertEqual(task._coop_action(), '拒绝')
+        task = self._task(global_table={'Coop Invite': '接受'})
+        task.TEAM_SESSION = True                      # 整任务多人的玩法不看身份
+        self.assertEqual(task._coop_action(), '拒绝')
+        task = self._task(global_table={'Coop Invite': '接受'}, task_config={'UserStatus': '单人'})
+        self.assertEqual(task._coop_action(), '接受')
+        task = self._task(global_table={'Coop Invite': '拒绝'}, task_config={'UserStatus': '单人'})
+        self.assertEqual(task._coop_action(), '拒绝')
+
+    def test_team_session_invite_popup_only_gets_the_decline_button(self):
+        task = self._task(global_table={'Coop Invite': '接受'}, task_config={'UserStatus': '自动匹配'})
+        task.texts = [(0.5, 0.08, '协助悬赏封印'), (0.7, 0.65, '接受'), (0.7, 0.85, '拒绝')]
+        logs = []
+        task.log_info = lambda msg, **kw: logs.append((msg, kw))
+        self.assertTrue(task.handle_coop_invite())
+        self.assertEqual([c for c in task.clicks if c[0] == 'ocr'], [('ocr', '拒绝')])
+        self.assertTrue(any('组队/匹配进行中' in msg and kw.get('notify') for msg, kw in logs), logs)
 
 
 @_requires_ok

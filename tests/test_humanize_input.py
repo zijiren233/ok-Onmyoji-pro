@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests._support import requires_ok
@@ -40,7 +41,7 @@ def _stub_class():
 
 @requires_ok
 class SleepJitterTest(unittest.TestCase):
-    """等待抖动：下限、幅度边界、多人减半、走神停顿。"""
+    """等待抖动：下限、幅度边界、多人减半、走神停顿只在没有同队的人时做。"""
 
     def setUp(self):
         self.stub_cls = _stub_class()
@@ -70,7 +71,7 @@ class SleepJitterTest(unittest.TestCase):
     def test_team_session_half_amplitude(self):
         values = self._sample(1.0, team=True)
         self.assertGreaterEqual(min(values), 0.75)
-        self.assertLessEqual(max(values), 1.75)  # σ=0.08 高斯 + 7% 走神 0.6s
+        self.assertLessEqual(max(values), 1.3)   # 只剩 σ=0.08 的节拍抖动，没有走神停顿
         mean = sum(values) / len(values)
         self.assertGreater(mean, 0.9)
         self.assertLess(mean, 1.15)
@@ -83,7 +84,27 @@ class SleepJitterTest(unittest.TestCase):
     def test_user_status_team_gets_half(self):
         values = self._sample(1.0, config={'UserStatus': '队长'})
         self.assertGreaterEqual(min(values), 0.75)
-        self.assertLessEqual(max(values), 1.75)
+        self.assertLessEqual(max(values), 1.3)
+
+    def _pinned_sleep(self, timeout, config=None, team=False):
+        """钉死随机源：节拍抖动取中位（高斯 0），走神判定恒成立、停顿取上限 0.6 秒。"""
+        import src.tasks.mixins.humanize as hm
+        fixed = SimpleNamespace(gauss=lambda mu, sigma: 0.0, random=lambda: 0.0, uniform=lambda a, b: b)
+        task = self.stub_cls(config, team=team)
+        with patch.object(hm, 'random', fixed):
+            task.sleep(timeout)
+        return task.slept[0]
+
+    def test_mind_wandering_pause_only_without_teammates(self):
+        """走神停顿只在没有同队的人时做：多人玩法任务、或身份不是「单人」时，等待就是节拍抖动本身。"""
+        self.assertAlmostEqual(self._pinned_sleep(1.0), 1.6)                               # 单人：1.0 + 走神 0.6
+        self.assertAlmostEqual(self._pinned_sleep(1.0, config={'UserStatus': '单人'}), 1.6)
+        for role in ('队长', '队员', '自动匹配', '公开组队'):
+            with self.subTest(role=role):
+                self.assertAlmostEqual(self._pinned_sleep(1.0, config={'UserStatus': role}), 1.0)
+        self.assertAlmostEqual(self._pinned_sleep(1.0, team=True), 1.0)
+        self.assertAlmostEqual(self._pinned_sleep(1.0, team=True, config={'UserStatus': '单人'}), 1.0)
+        self.assertAlmostEqual(self._pinned_sleep(0.7), 0.7)        # 不到 0.8 秒的等待本来就不走神
 
 
 @requires_ok

@@ -412,10 +412,17 @@ class HomeNavMixin:
             return
         self.sleep(0.5)
 
+    def _in_team_session(self):
+        """组队、匹配等多人会话进行中：与摸鱼闸门同一口径（humanize_allowed 取反）。"""
+        return not self.humanize_allowed()
+
     def _coop_action(self):
-        """协作邀请处理方式：全局配置（src/config.py「协作邀请」组）优先，
-        全局组缺失（异常装配/测试桩）时回退任务配置，再回退默认接受；
-        非法值一律兜底为接受（单源校验，调用方不再重复判）。"""
+        """协作邀请处理方式：多人会话里一律拒绝——接受会跳去悬赏页，把同队的人晾在
+        房间里。其余按全局配置（src/config.py「协作邀请」组）优先，全局组缺失（异常
+        装配/测试桩）时回退任务配置，再回退默认接受；非法值一律兜底为接受
+        （单源校验，调用方不再重复判）。"""
+        if self._in_team_session():
+            return "拒绝"
         action = None
         try:
             action = (self.get_global_config('Coop Invite') or {}).get('Coop Invite')
@@ -425,20 +432,25 @@ class HomeNavMixin:
         return action if action in ("接受", "拒绝") else "接受"
 
     def handle_coop_invite(self):
-        """检测「协助悬赏封印」协作邀请弹窗，按全局配置自动接受（默认）或拒绝，命中返回 True。"""
+        """检测「协助悬赏封印」协作邀请弹窗，按全局配置自动接受（默认）或拒绝，命中返回 True。
+        多人会话里一律拒绝，不离开队伍。"""
         if not self.wait_ocr(match=re.compile('协助悬赏封印'),
                              box=self.box_of_screen(0.40, 0.03, 0.65, 0.15),
                              raise_if_not_found=False, time_out=0.4):
             return False
         action = self._coop_action()
-        self.log_info(f"检测到协助悬赏封印邀请，自动{action}")
+        team = self._in_team_session()
+        if team:
+            self.log_info("检测到协助悬赏封印邀请：组队/匹配进行中，拒绝（接受会离开队伍）", notify=True)
+        else:
+            self.log_info(f"检测到协助悬赏封印邀请，自动{action}")
         if self.wait_click_ocr(match=re.compile(action),
                                box=self.box_of_screen(0.60, 0.58, 0.88, 0.92),
                                raise_if_not_found=False, time_out=3, after_sleep=1.2):
             if action == "接受":
                 # 接受协作邀请可能打断当前任务流程，推送通知提醒
                 self.log_info("已接受协作邀请", notify=True)
-            else:
+            elif not team:
                 self.log_info("已拒绝协作邀请")
         else:
             self.log_warning(f"协作邀请{action}点击失败")

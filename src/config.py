@@ -43,11 +43,13 @@ _instance_id = _get_instance_id()
 _instance_name = load_instance_name(_instance_id)
 
 # 协助悬赏封印邀请弹窗（好友邀请协战）的处理方式：探索图/突破页等任意挂机页面都可能
-# 弹出，按任务各自声明会出现配置多真源与漏配，收为全局设置一次，所有任务共用
+# 弹出，按任务各自声明会出现配置多真源与漏配，收为全局设置一次，所有任务共用。
+# 组队、匹配等多人会话进行中一律拒绝（接受会跳去悬赏页，把同队的人晾在房间里），不看这里
 coop_invite_config = ConfigOption('协作邀请', {
     'Coop Invite': '接受',
 }, config_description={
-    'Coop Invite': '协助悬赏封印邀请弹窗：自动接受或拒绝（每次点击/滑动前自动检测）',
+    'Coop Invite': '协助悬赏封印邀请弹窗：自动接受或拒绝（每次点击/滑动前自动检测）；'
+                   '组队、匹配等多人玩法进行中一律拒绝，不离开队伍',
 }, config_type={
     'Coop Invite': {'type': 'drop_down', 'options': ['接受', '拒绝']},
 }, description='好友协助悬赏封印的邀请弹窗如何处理，全局设置一次，所有任务共用')
