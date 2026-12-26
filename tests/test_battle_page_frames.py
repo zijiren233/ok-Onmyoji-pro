@@ -236,17 +236,27 @@ class BattlePageFrameTest(VisionFrameTest):
                 self.assertTrue(task.battle_page())
 
     def test_already_completed_hunt_and_area_boss_limit(self):
-        from src.tasks.HuntTask import HuntTask
+        import os
+        from tempfile import TemporaryDirectory
+
         from src.tasks.AreaBossTask import AreaBossTask
+        from src.tasks.HuntTask import HuntTask
 
         hunt = self.task(HuntTask)
         self.replay_wait_ocr(hunt)
         hunt.sleep = Mock()
         hunt.click_rect_random = Mock(side_effect=AssertionError("次数用尽时不应开战"))
-        self.set_frame("78")
+        self.set_frame('78')
         self.assertTrue(hunt.battle())
         boss = self.task(AreaBossTask)
         self.replay_wait_ocr(boss)
+        # 当天已打名单写到临时目录，不碰真实的配置目录；按天缓存的「打过的」「今日用完」也不带进带出
+        state_dir = self.enterContext(TemporaryDirectory())
+        boss.day_state_path = lambda name: os.path.join(state_dir, name)
+        self.assertEqual(os.path.dirname(boss.day_state_path(boss.FOUGHT_STATE_FILE)), state_dir)
+        for name, value in (('_capped_day', None), ('_fought', None)):
+            self.addCleanup(setattr, AreaBossTask, name, getattr(AreaBossTask, name))
+            setattr(AreaBossTask, name, value)
         for frame, expected in (("71", True), ("01", False)):
             self.set_frame(frame)
             self.assertEqual(boss._boss_daily_cap_toast(), expected)

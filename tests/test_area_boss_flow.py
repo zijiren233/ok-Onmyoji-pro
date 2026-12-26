@@ -47,19 +47,20 @@ class AreaBossFlowTest(unittest.TestCase):
         task.prepare_battle = Mock(return_value='battle')
         task.Find_finish = Mock(return_value=1)
         task.wait_click_feature = Mock(return_value=False)
-        # 详情页底部亮着的奖励位（桩里没有画面）与点它、等卷轴的动作
+        # 详情页底部亮着的奖励位（桩里没有画面）与点它、等卷轴的动作；详情页上自己的评分读不到
         task._glowing_chests = Mock(return_value=[])
+        task._detail_score = Mock(return_value=None)
         task.click_relative = Mock()
         task.wait_until = Mock(return_value=None)
         self.task = task
 
     # ---------- 挑战奖励 ----------
 
-    SLOTS = [(0.453, 0.917), (0.588, 0.917), (0.748, 0.917)]
+    SLOTS = [(0.467, 0.917), (0.586, 0.917), (0.744, 0.917)]
 
     def test_chests_left_glowing_after_a_win_are_claimed(self):
         """打赢回到详情页，底部亮着的挑战奖励领掉再换下一只：等它亮出来，点最左边一格，
-        等「获得奖励」卷轴弹出并点掉，领完不亮了才罢手。"""
+        等「获得奖励」卷轴弹出并点掉，领完不亮了才罢手。关卷轴点右侧插画上的空白，不碰左上的难度加减号。"""
         task = self.task
         task._pick_boss = Mock(side_effect=['甲', None])
         task._detail_open = Mock(return_value=True)
@@ -67,9 +68,10 @@ class AreaBossFlowTest(unittest.TestCase):
         task._glowing_chests = Mock(side_effect=[self.SLOTS, self.SLOTS, []])
         task.dismiss_reward_scroll = Mock(return_value=True)
         self.assertTrue(task.Battle())
-        task.click_relative.assert_called_once_with(0.453, 0.917, after_sleep=0.5)
+        task.click_relative.assert_called_once_with(0.467, 0.917, after_sleep=0.5)
         # 另一次是开打前顺手清掉压在详情页上的卷轴（原有动作）
-        task.dismiss_reward_scroll.assert_any_call(time_out=3, what="鬼王挑战奖励卷轴")
+        task.dismiss_reward_scroll.assert_any_call(time_out=3, tap_rect=(0.76, 0.45, 0.86, 0.55),
+                                                   what="鬼王挑战奖励卷轴")
         self.assertEqual(task.dismiss_reward_scroll.call_count, 2)
         task.log_info.assert_any_call("「甲」的挑战奖励已领取")
         self.assertEqual(task._fought_today(), {'甲'})
@@ -78,13 +80,33 @@ class AreaBossFlowTest(unittest.TestCase):
         """亮着的奖励位点了一下没弹「获得奖励」：告警留证、不再点；这一场照常算打过。"""
         task = self.task
         task._pick_boss = Mock(side_effect=['甲', None])
+        task._detail_open = Mock(return_value=True)
         task.wait_until = Mock(side_effect=lambda cond, **kw: cond())
         task._glowing_chests = Mock(return_value=self.SLOTS[:1])
         task.dismiss_reward_scroll = Mock(return_value=None)
         self.assertTrue(task.Battle())
-        task.click_relative.assert_called_once_with(0.453, 0.917, after_sleep=0.5)
+        task.click_relative.assert_called_once_with(0.467, 0.917, after_sleep=0.5)
         self.assertTrue(any('没弹出' in str(call) for call in task.log_warning.call_args_list))
         self.assertEqual(task._fought_today(), {'甲'})
+
+    def test_claiming_stops_once_the_detail_page_is_gone_or_the_scroll_will_not_close(self):
+        """领奖途中详情页没了（弹了别的）就不再往奖励位上点；「获得奖励」卷轴点了没关掉，不算领到。"""
+        task = self.task
+        task._detail_open = Mock(side_effect=[True, False])
+        task._glowing_chests = Mock(return_value=self.SLOTS)
+        task.dismiss_reward_scroll = Mock(return_value=True)
+        self.assertTrue(task._claim_chests('甲'))             # 领到一格，第二格之前详情页没了就停手
+        task.click_relative.assert_called_once_with(0.467, 0.917, after_sleep=0.5)
+
+        task = self.task
+        task._detail_open = Mock(return_value=True)
+        task._glowing_chests = Mock(return_value=self.SLOTS)
+        task.dismiss_reward_scroll = Mock(return_value=False)
+        task.click_relative.reset_mock()
+        task.log_info.reset_mock()
+        self.assertFalse(task._claim_chests('甲'))
+        task.click_relative.assert_called_once_with(0.467, 0.917, after_sleep=0.5)
+        task.log_info.assert_called_once_with("「甲」的详情页有 3 档挑战奖励没领，领取")
 
     def test_nothing_glowing_after_a_win_clicks_nothing(self):
         task = self.task
@@ -94,8 +116,8 @@ class AreaBossFlowTest(unittest.TestCase):
         self.assertFalse(any(call.kwargs.get('time_out') == 3 for call in task.dismiss_reward_scroll.call_args_list))
 
     def test_a_boss_with_unclaimed_chests_is_claimed_instead_of_fought(self):
-        """挑鬼王时进到详情页就看到亮着的挑战奖励：这只今天打过、上次没领。领掉就算打过——记进当天名单、
-        关掉详情页换下一只，不再打；领不到（没弹卷轴）的照常打。"""
+        """挑鬼王时进到详情页，评分读不到、却看到亮着的挑战奖励：亮着的只属于今天打过的鬼王——领掉就算打过，
+        记进当天名单、关掉详情页换下一只，不再打；领不到（没弹卷轴）的照常打。"""
         for claimed in (True, False):
             with self.subTest(claimed=claimed):
                 task = self.picker([[('甲', '治疗效果下降80%', 0.41)],
@@ -111,9 +133,47 @@ class AreaBossFlowTest(unittest.TestCase):
                     # 领过的这只这一轮不再碰：记进当天名单、关掉详情页，重扫时直接跳过
                     task._remember_fought.assert_called_once_with('甲')
                     self.assertIn('甲', task._boss_tried)
+                    task.log_info.assert_any_call("「甲」今天打过、奖励没领，领掉不再打")
                 else:
                     task._remember_fought.assert_not_called()
                     self.assertNotIn('甲', task._boss_tried)
+
+    def test_a_boss_fought_today_is_told_by_its_score_and_left_alone(self):
+        """详情页上自己的评分大于 0 就是今天打过（上次运行没记下名字、或是手动打的也一样）：
+            等一下看有没有亮着的挑战奖励，有就领掉；记进当天名单、关掉详情页换下一只，不再打。
+            评分是 0 才打，不去碰奖励位。"""
+        for glowing, note in ((False, '，不再打'), (True, '，没领的挑战奖励已领掉，不再打')):
+            with self.subTest(glowing=glowing):
+                task = self.picker([[('甲', '治疗效果下降80%', 0.41)],
+                                    [('甲', '治疗效果下降80%', 0.41), ('乙', '治疗效果下降80%', 0.62)]])
+                task._open_card = Mock(side_effect=['甲', '乙'])
+                task._detail_score = Mock(side_effect=[35700, 0])
+                task._claim_chests = Mock(return_value=glowing)
+                self.assertEqual(task._pick_boss(), '乙')
+                task._claim_chests.assert_called_once_with('甲', wait=self.cls._CHEST_WAIT)
+                self.assertEqual(task._fought_today(), {'甲'})
+                task._close_detail.assert_called_once()
+                task.log_info.assert_any_call(f"「甲」今天打过（评分 35700）{note}")
+        task = self.picker([('甲', '治疗效果下降80%', 0.41)])
+        task._open_card = Mock(return_value='甲')
+        task._detail_score = Mock(return_value=0)
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        task._claim_chests.reset_mock()
+        self.assertEqual(task._pick_boss(), '甲')
+        task._claim_chests.assert_not_called()
+        task._close_detail.assert_not_called()
+        self.assertEqual(task._boss_tried, set())
+
+    def test_a_boss_whose_name_cannot_be_read_is_not_remembered_under_its_card_statistics(self):
+        """热门、征服页签读不出详情页上的鬼王名时拿卡片标题（击杀N次）顶替：那不是名字，不进当天名单，
+        这只打没打过靠评分认。"""
+        task = self.task
+        for name in ('击杀263472次', '历史排名:3388'):
+            task._remember_fought(name)
+        self.assertEqual(task._fought_today(), set())
+        self.assertIsNone(self.saved_names())
+        task._remember_fought('鸟巢')
+        self.assertEqual(self.saved_names(), ['鸟巢'])
 
     # ---------- 挑战循环 ----------
 
@@ -341,6 +401,69 @@ class AreaBossFlowTest(unittest.TestCase):
         task._open_list = Mock(return_value=True)
         self.assertEqual(task._pick_boss(), '莱茵河')
         task._open_list.assert_called_once()
+
+    def test_a_list_that_cannot_be_reopened_fails_the_run(self):
+        """点卡片把列表点没了、重新打不开：不是「没有可打的鬼王」，按失败收尾。"""
+        task = self.picker([('甲', '治疗效果下降80%', 0.41)])
+        task._open_card = Mock(return_value=None)
+        task._list_open = Mock(return_value=False)
+        task._open_list = Mock(return_value=False)
+        task._pick_boss = self.cls._pick_boss.__get__(task)
+        self.assertIsNone(task._pick_boss())
+        task.log_warning.assert_called_with("关掉详情页后列表面板打不开了", screenshot=True)
+
+        task = self.picker([('甲', '治疗效果下降80%', 0.41)])
+        task._open_card = Mock(return_value=None)
+        task._list_open = Mock(return_value=False)
+        task._open_list = Mock(side_effect=[True, False])
+        self.assertFalse(task.Battle())
+        task.log_warning.assert_any_call("关掉详情页后列表面板打不开了", screenshot=True)
+        task.prepare_battle.assert_not_called()
+
+    def test_a_card_whose_challenge_is_under_the_tab_bar_is_uncovered_before_it_is_judged(self):
+        """卡片滚到页签栏底下、「挑战」被压住一截：不判颜色（金红只剩字脚，会被当成黑灰字），
+        这一屏其它卡片都看过之后把列表往下挪一点，再从头看；挪过一次还压着才按看得见的部分判。
+        同一屏有别的卡片可打时不用挪。"""
+        task = self.picker([[('甲', '治疗效果下降80%', 0.34)], [('甲', '治疗效果下降80%', 0.41)]])
+        task._open_card = Mock(return_value='甲')
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertEqual(task._pick_boss(), '甲')
+        # 往下挪：从第三张卡片的位置往下拖，拖过的距离刚好让「挑战」露出扫描区再加一点余量
+        task._swipe.assert_called_once()
+        drag = task._swipe.call_args.args
+        self.assertEqual((drag[0], drag[1], drag[2], drag[4]), (0.76, 0.56, 0.76, 0.8))
+        self.assertAlmostEqual(drag[3], 0.658, delta=1e-6)
+        self.assertEqual([call.args for call in task._card_ready.call_args_list], [(0.41,)])
+
+        task = self.picker([('甲', '治疗效果下降80%', 0.34), ('乙', '治疗效果下降80%', 0.41)])
+        task._open_card = Mock(return_value='乙')
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertEqual(task._pick_boss(), '乙')
+        task._swipe.assert_not_called()
+        self.assertEqual([call.args for call in task._card_ready.call_args_list], [(0.41,)])
+
+        task = self.picker([('甲', '治疗效果下降80%', 0.34)])
+        task._card_ready = Mock(return_value=False)
+        self.assertIsNone(task._pick_boss())
+        self.assertEqual(task._swipe.call_count, 3)          # 挪一次，上滑到底两次
+        self.assertIn('甲', task._boss_tried)
+
+    def test_a_fought_boss_under_another_list_title_is_logged_as_fought_today(self):
+        """列表标题和详情页上的名字对不上（热门的统计文字）：按详情页的名字查当天名单，日志写今天打过。"""
+        task = self.picker([('击杀512003次', '治疗效果下降80%', 0.41), ('少林寺藏经阁', '治疗效果下降80%', 0.62)])
+        task._boss_tried = {'独山湖'}
+        task._open_card = Mock(side_effect=['独山湖', '少林寺藏经阁'])
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertEqual(task._pick_boss(), '少林寺藏经阁')
+        self.assertEqual(task._boss_tried, {'独山湖', '击杀512003次'})
+        task.log_info.assert_any_call("「独山湖」这一轮打过了，跳过")
+        task._remember_fought('独山湖')
+        task = self.picker([('击杀512003次', '治疗效果下降80%', 0.41)])
+        task._boss_tried = {'独山湖'}
+        task._open_card = Mock(return_value='独山湖')
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertIsNone(task._pick_boss())
+        task.log_info.assert_any_call("「独山湖」今天打过了，跳过")
 
     def test_a_boss_fought_under_another_list_title_is_not_opened_twice(self):
         task = self.picker([('击杀512003次', '治疗效果下降80%', 0.41), ('少林寺藏经阁', '治疗效果下降80%', 0.62)])

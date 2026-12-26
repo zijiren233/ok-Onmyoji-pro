@@ -22,11 +22,14 @@ class AreaBossTask(BaseBattleTask):
 当天再跑也不再打。建议锁定阵容（打鬼王限定式神）。
 ## 要点
 - 筛选页已开时直点配置页签；没开 → 点「筛选」按钮（模板优先、OCR 兜底）再点页签。
-- 挑战奖励：打赢回到详情页，底部亮着的达摩是没领的奖励，领掉再走；挑鬼王时进到详情页就看到亮着的奖励，
-  说明这只今天打过、上次没领，领掉就算打过、不再打。领过的和没打到档位的都不亮。
+- 挑战奖励：档位（6000/12000/20000）看的是全服通关人数，自己打赢了也不一定有得领。打赢回到详情页，底部亮着的达摩
+  （外圈一圈青色光晕）是没领的奖励，领掉再走；不亮的（没到档位、已领）不动。
+- 今天打没打过：挑鬼王时读详情页上自己的评分，大于 0 就是今天打过——不再打，亮着的挑战奖励顺手领掉；
+  评分是 0 才打。评分读不到时（被提示条盖住）以亮着的奖励位为准。进程里另记当天的已打名单，名单里的卡片不再点。
 - 挑鬼王：「挑战」是黑灰字的卡片不点；卡片下方的规则行命中「排除规则」「排除关键词」的跳过；悬赏页签的卡片
   没有规则行，规则到详情页读，命中就点右上「✕」关掉详情页换下一只。金红的卡片点了却没进详情页（弹
-  「声望达到N开启挑战」）的也跳过。可见的卡片都试过后往上滑动列表接着找。
+  「声望达到N开启挑战」）的也跳过。「挑战」被页签栏压住一截的卡片，先把列表往下挪一点再判，不当成黑灰字。
+  可见的卡片都试过后往上滑动列表接着找。
 - 难度：详情页「难度选择」的等级不是配置值时，点减号/加号调过去（60 为最高）。
 - 悬赏页签：顶部「每日悬赏奖励」还没领时，进详情页先点「极」入口切到「极」难度再挑战——悬赏奖励只认
   极难度，星级和词条按页面现状不动，没解锁「极」的鬼王跳过；奖励已领（或关掉「悬赏打极难度」）后按普通难度打。
@@ -42,23 +45,29 @@ class AreaBossTask(BaseBattleTask):
                 ("loop", "挑战循环（挑战次数 / 剩余槽位 / 挑战时限）", [
                     ("step", "筛选页已开 → 直点配置的页签", "没开 → 点「筛选」按钮（模板/OCR）再点页签"),
                     ("loop", "自上而下找鬼王，这一屏都试过后上滑列表", [
-                        ("dec", "卡片「挑战」是黑灰字（今天打不了），或规则行命中「排除规则 / 排除关键词」?", [
+                        ("note", "「挑战」被页签栏压住一截的卡片，先把列表往下挪一点再判"),
+                        ("dec", "卡片「挑战」是黑灰字（今天打不了），规则行命中「排除规则 / 排除关键词」，或今天打过（当天名单里有）?", [
                             ("是", [("step", "跳过这张卡片，不点")]),
                             ("否", [
                                 ("step", "点卡片的「挑战」"),
                                 ("dec", "进了详情页?", [
                                     ("没进（声望不够）", [("step", "跳过这张卡片")]),
                                     ("进了", [
-                                        ("dec", "详情页底部有亮着的挑战奖励（今天打过、没领）?", [
-                                            ("有", [("step", "领掉奖励，关掉详情页换下一只", "这只今天打过，不再打")]),
-                                            ("没有", [
-                                                ("dec", "悬赏奖励没领、要打极难度?", [
-                                                    ("是", [("step", "点「极」入口切到「极」难度", "没解锁「极」或没切过去：关掉详情页，跳过这只")]),
-                                                    ("否", [("step", "读鬼王名和规则")]),
-                                                ]),
-                                                ("dec", "规则命中排除条件?", [
-                                                    ("是", [("step", "点右上「✕」关掉详情页，接着找")]),
-                                                    ("否", [("step", "记为选定鬼王")]),
+                                        ("dec", "详情页上自己的评分大于 0（今天打过）?", [
+                                            ("是", [("step", "领掉亮着的挑战奖励，关掉详情页换下一只", "这只今天打过，不再打")]),
+                                            ("否", [
+                                                ("dec", "评分读不到时，底部有亮着的挑战奖励?", [
+                                                    ("有", [("step", "领掉奖励，关掉详情页换下一只", "这只今天打过，不再打")]),
+                                                    ("没有", [
+                                                        ("dec", "悬赏奖励没领、要打极难度?", [
+                                                            ("是", [("step", "点「极」入口切到「极」难度", "没解锁「极」或没切过去：关掉详情页，跳过这只")]),
+                                                            ("否", [("step", "读鬼王名和规则")]),
+                                                        ]),
+                                                        ("dec", "规则命中排除条件?", [
+                                                            ("是", [("step", "点右上「✕」关掉详情页，接着找")]),
+                                                            ("否", [("step", "记为选定鬼王")]),
+                                                        ]),
+                                                    ]),
                                                 ]),
                                             ]),
                                         ]),
@@ -126,7 +135,10 @@ class AreaBossTask(BaseBattleTask):
     _TOAST_BOX = (0.26, 0.29, 0.86, 0.70)
     _LOCKED_TOAST_RE = re.compile('声望')
     _LIST_SWIPE = (0.76, 0.86, 0.76, 0.56)         # 列表上滑：从第三张卡片拖到第一张
+    _NUDGE_MARGIN = 0.05                            # 给被页签栏压住的卡片让位时多往下挪的一点（滑动起终点各带随机偏差）
     _TITLE_RE = re.compile(r'^[\u4e00-\u9fff]{2,}')
+    # 热门、征服页签的卡片标题是统计文字，不是鬼王名
+    _STAT_TITLE_RE = re.compile(r'^(?:击杀|历史排名)')
     _TAB_RE = re.compile(r'^(?:悬赏|热门|最新|征服|收藏)$')
     _LIST_TEXT_CONF = 0.8
     # 详情页的鬼王名是毛笔字，识别置信度偏低（只用来记日志和去重），门槛放低
@@ -156,12 +168,21 @@ class AreaBossTask(BaseBattleTask):
     _LEVEL_UP_BOX = (0.330, 0.244, 0.377, 0.327)       # 等级右边的加号
     _ULTRA_ENTRY_BOX = (0.206, 0.163, 0.249, 0.216)    # 「难度选择」右侧的「极 / 普」入口
     LEVEL_MAX = 60
-    # 详情页底部三档挑战奖励位（6000/12000/20000）的中心与半宽半高：打赢回来亮着的是没领的达摩。
-    # 达摩是一张白脸、几乎没有蓝色像素；领过的是福盆，左肩挂一串蓝珠链、没有白脸
-    _CHEST_SLOTS = ((0.453, 0.917), (0.588, 0.917), (0.748, 0.917))
+    # 详情页底部三档挑战奖励位（6000/12000/20000）的中心与半宽半高。档位看的是全服通关人数，自己打赢了也不一定有得领：
+    # 亮着的达摩（有奖励没领）外圈有一圈青色光晕；没到档位的达摩和今天没打过时一样是白脸、没有光晕，点了没有反应；
+    # 领过的是福盆，左肩挂一串蓝珠链、没有白脸
+    _CHEST_SLOTS = ((0.467, 0.917), (0.586, 0.917), (0.744, 0.917))
     _CHEST_HALF = (0.032, 0.052)
     _CHEST_FACE_SHARE = 0.006      # 达摩白脸占这一格的比例下限（福盆为 0，达摩约 0.015）
     _CHEST_BEAD_SHARE = 0.012      # 福盆蓝珠链占这一格的比例上限（福盆约 0.02，达摩不到 0.006）
+    _CHEST_HALO_SHARE = 0.006      # 青色光晕占这一格的比例下限（亮着约 0.02，不亮为 0，福盆不到 0.004）
+    # 领奖弹出的「获得奖励」卷轴压着左上的难度加减号，关卷轴点右侧插画上的空白
+    _REWARD_TAP_RECT = (0.76, 0.45, 0.86, 0.55)
+    # 详情页中部「世界 … 小组 … 评分 N」那一条里自己的评分：今天打过才有分，没打过是 0，换一天清零。
+    # 下面一行「关主 … 评分 N」是别人的，不在框里
+    _SCORE_BOX = (0.755, 0.585, 0.90, 0.665)
+    _SCORE_RE = re.compile(r'评分\s*([0-9][0-9,]*)')
+    _CHEST_WAIT = 2                # 评分说今天打过：等这么久看有没有亮着的奖励位
     # 点了「挑战」却没开战：换下一只，连续这么多次就收尾（正常不该发生，防的是页面变了还在一只只点）
     MAX_STALLS = 3
     # 见过「每日最多挑战N个鬼王」提示的游戏日（进程内跨次启动共享，换日自动失效）：当天再跑直接收尾
@@ -197,6 +218,7 @@ class AreaBossTask(BaseBattleTask):
         self._boss_tried = set()     # 这一轮里不再碰的卡片和鬼王：规则被排除的、打过或被拒的、点了没反应的
         self._bounty_unclaimed = None    # 悬赏页签顶部「每日悬赏奖励」：True 没领，False 已领，None 不知道
         self._ultra_skipped = False     # 这一轮里有没有因为切不到「极」而跳过的悬赏鬼王
+        self._list_lost = False         # 挑鬼王时列表面板打不开了：没有鬼王可打不算，按失败收尾
 
         self.default_config.update({
             "Area Boss": "悬赏",
@@ -413,11 +435,15 @@ class AreaBossTask(BaseBattleTask):
                       f"还能挑战 {left} 只")
         return left
 
+    def _list_top(self):
+        """列表扫描区的上沿：它上面是页签栏，卡片的「挑战」滚到那里就被压住一截。"""
+        return self._BOUNTY_TITLE_TOP if self.config["Area Boss"] == "悬赏" else self._LIST_TITLE_BOX[1]
+
     def _list_cards(self):
         """当前这一屏列表里的卡片，自上而下 [(标题, 规则或 None, 标题行中心 y)]。
         标题是鬼王名或页签自己的统计文字；悬赏页签的卡片没有规则行，规则恒为 None。"""
         bounty = self.config["Area Boss"] == "悬赏"
-        top = self._BOUNTY_TITLE_TOP if bounty else self._LIST_TITLE_BOX[1]
+        top = self._list_top()
         x0, _, x1, y1 = self._LIST_TITLE_BOX
         height = self.frame.shape[0]
         rows = self.ocr(box=self.box_of_screen(x0, top, x1, y1), threshold=self._LIST_TEXT_CONF) or []
@@ -438,22 +464,34 @@ class AreaBossTask(BaseBattleTask):
                                  threshold=self._LIST_TEXT_CONF) or []
                 text = ''.join(part.name.strip() for part in strip if len(part.name.strip()) >= 2)
                 rule = text.replace(' ', '') or None
-                # 列表滚动后，上一张卡片只剩规则行露在上沿附近：它下面读不到规则，不是一张完整的卡片
+                # 列表滚动后，上一张卡片只剩规则行露在上沿附近：它下面读不到规则，不是一张完整的卡片。
+                # 悬赏页签的卡片没有规则行，露在上沿的标题就是卡片的，不能这么筛
                 if rule is None and cy < top + self._LIST_EDGE:
                     continue
             cards.append((title, rule, cy))
         return cards
 
     def _card_patch(self, cy):
-        """卡片「挑战」两个字所在的像素块（BGR）；没有画面或这一格落在画面外返回 None。"""
+        """卡片「挑战」两个字所在的像素块（BGR），只取列表扫描区以内的部分；没有画面返回 None。"""
         frame = self.frame
         if not isinstance(frame, np.ndarray):
             return None
         height, width = frame.shape[:2]
         x0, up, x1, down = self._CARD_BUTTON
-        patch = frame[int((cy - up) * height):int((cy - down) * height),
+        patch = frame[int(max(cy - up, self._list_top()) * height):int((cy - down) * height),
                       int(x0 * width):int(x1 * width)].astype(int)
         return patch if patch.size else None
+
+    def _card_clipped(self, cy):
+        """卡片的「挑战」是不是被列表上沿压住了一截。金红只在字的上半截，压住四成红墨就不够判，
+        这样的卡片要先让列表往下挪一点再判，不能当成黑灰字。"""
+        return cy - self._CARD_BUTTON[1] < self._list_top()
+
+    def _uncover_card(self, cy):
+        """列表往下挪一点，让被页签栏压住「挑战」的卡片整个露出来。"""
+        x, _, _, y = self._LIST_SWIPE
+        self._swipe(x, y, x, y + self._CARD_BUTTON[1] + self._NUDGE_MARGIN - (cy - self._list_top()), 0.8)
+        self.sleep(0.9)
 
     def _card_ready(self, cy):
         """卡片的「挑战」是不是金红色：是才点得进去。黑灰字今天打不了，调用方不点。
@@ -542,7 +580,7 @@ class AreaBossTask(BaseBattleTask):
         声望不够的鬼王不进详情页、弹「声望达到N开启挑战」：返回 LOCKED；
         既没进详情页也没有提示（点了没反应）返回 None。"""
         x0, up, x1, down = self._CARD_BUTTON
-        self.click_rect_random((x0, cy - up, x1, cy - down), after_sleep=1)
+        self.click_rect_random((x0, max(cy - up, self._list_top()), x1, cy - down), after_sleep=1)
 
         def landing():
             if self._detail_open():
@@ -571,22 +609,28 @@ class AreaBossTask(BaseBattleTask):
 
     def _pick_boss(self):
         """在打开的列表里自上而下找下一只可打的鬼王，停在它的详情页，返回鬼王名；没有可打的返回 None。
-        「挑战」是黑灰字的卡片不点（今天打不了），规则命中排除条件的跳过；今天打过、拿到奖励的鬼王
-        记在 _boss_tried 里，同样不再碰。悬赏页签的卡片没有规则行，进了详情页再读规则，命中就关掉换下一只。
-        这一屏的卡片都试过后上滑列表接着找，滑到底为止。"""
+        「挑战」是黑灰字的卡片不点（今天打不了），规则命中排除条件的跳过；详情页上评分大于 0 的是今天打过
+        （名单里记着的同样不再碰）：亮着的挑战奖励领掉就换下一只。悬赏页签的卡片没有规则行，进了详情页再读规则，
+        命中就关掉换下一只。这一屏的卡片都试过后上滑列表接着找，滑到底为止。"""
         stale = rounds = 0
+        nudged = False
         while True:
             cards = self._list_cards()
             rescan = False
+            clipped = None
             for title, rule, cy in cards:
                 if title in self._boss_tried:
                     continue
-                if not self._card_ready(cy):
-                    self.log_info(f"跳过「{title}」：「挑战」是黑灰字，今天打不了")
-                    self._boss_tried.add(title)
-                    continue
                 if rule and (why := self._rule_excluded(rule)):
                     self.log_info(f"跳过「{title}」：规则「{rule}」命中{why}")
+                    self._boss_tried.add(title)
+                    continue
+                if self._card_clipped(cy) and not nudged:
+                    # 「挑战」被页签栏压住、看不出颜色：这一屏其它卡片都看过之后，再让列表往下挪一点
+                    clipped = cy
+                    continue
+                if not self._card_ready(cy):
+                    self.log_info(f"跳过「{title}」：「挑战」是黑灰字，今天打不了")
                     self._boss_tried.add(title)
                     continue
                 name = self._open_card(title, cy)
@@ -595,9 +639,19 @@ class AreaBossTask(BaseBattleTask):
                     self._boss_tried.add(title)
                     rescan = True
                     break
-                if self._claim_chests(name):
-                    # 详情页上还亮着没领的挑战奖励：这只鬼王今天打过、上次没领。领掉就算打过，不再打
-                    self.log_info(f"「{name}」今天打过、奖励没领，领掉不再打")
+                score = self._detail_score()
+                if score is None:
+                    # 评分读不到（提示条压着那一行等）：亮着的挑战奖励只属于今天打过的鬼王，领到了就算打过
+                    claimed = self._claim_chests(name)
+                    fought = claimed
+                else:
+                    fought = score > 0
+                    claimed = fought and self._claim_chests(name, wait=self._CHEST_WAIT)
+                if fought:
+                    # 这只鬼王今天打过：上次没领的挑战奖励领掉，换下一只
+                    self.log_info(f"「{name}」今天打过、奖励没领，领掉不再打" if score is None else
+                                  f"「{name}」今天打过（评分 {score}）"
+                                  + ("，没领的挑战奖励已领掉" if claimed else "") + "，不再打")
                     self._boss_tried.update((name, title))
                     self._remember_fought(name)
                     self._close_detail()
@@ -613,8 +667,12 @@ class AreaBossTask(BaseBattleTask):
                 rule = self._settled(self._detail_rule)
                 why = self._rule_excluded(rule) if rule else None
                 if name in self._boss_tried or why:
-                    self.log_info(f"跳过「{name}」：规则「{rule or '未读到'}」命中{why}"
-                                  if why else f"「{name}」这一轮打过了，跳过")
+                    if why:
+                        self.log_info(f"跳过「{name}」：规则「{rule or '未读到'}」命中{why}")
+                    elif name in self._fought_today():
+                        self.log_info(f"「{name}」今天打过了，跳过")
+                    else:
+                        self.log_info(f"「{name}」这一轮打过了，跳过")
                     self._boss_tried.update((name, title))
                     self._close_detail()
                     rescan = True      # 关掉详情页后列表停在哪不确定，重新扫这一屏
@@ -623,12 +681,18 @@ class AreaBossTask(BaseBattleTask):
                 return name
             if rescan:
                 if not self._list_open() and not self._open_list():
-                    self.log_warning("关掉详情页后列表面板打不开了")
+                    self.log_warning("关掉详情页后列表面板打不开了", screenshot=True)
+                    self._list_lost = True
                     return None
                 continue
             if not cards and not self._list_open() and not self._open_list():
-                self.log_warning("列表面板打不开")
+                self.log_warning("列表面板打不开", screenshot=True)
+                self._list_lost = True
                 return None
+            if clipped is not None and not nudged:
+                self._uncover_card(clipped)
+                nudged = True
+                continue
             if stale >= 2 or rounds >= self._scan_rounds():
                 self.log_warning("列表里没有能挑战的鬼王（「挑战」都是黑灰字，或规则被排除）")
                 return None
@@ -636,6 +700,7 @@ class AreaBossTask(BaseBattleTask):
             self._swipe(*self._LIST_SWIPE, 0.8)
             self.sleep(0.9)
             rounds += 1
+            nudged = False
             stale = stale + 1 if tuple(card[0] for card in self._list_cards()) == titles else 0
 
     # ---------- 难度 ----------
@@ -714,8 +779,10 @@ class AreaBossTask(BaseBattleTask):
         return AreaBossTask._fought[1]
 
     def _remember_fought(self, name):
-        """打完一只记进今天的名单并落盘（名字为空就不记）。写不进去也留在进程里，这次运行照样不重复打。"""
-        if not name:
+        """打完一只记进今天的名单并落盘（名字为空就不记）。写不进去也留在进程里，这次运行照样不重复打。
+        热门、征服页签读不出详情页上的名字时拿卡片上的统计文字顶替，那不是鬼王名，不记：
+        这只打没打过靠详情页上的评分认，不靠名单。"""
+        if not name or self._STAT_TITLE_RE.match(name):
             return
         names = self._fought_today()
         names.add(name)
@@ -726,8 +793,8 @@ class AreaBossTask(BaseBattleTask):
             self.log_warning(f"写入地域鬼王已打名单失败: {e}")
 
     def _chest_glowing(self, slot):
-        """这一格奖励位是不是亮着的达摩（这只鬼王有挑战奖励没领）。领过的和没打到档位的都是福盆：
-        福盆左肩挂一串蓝珠链、没有白脸；达摩是一张白脸、几乎没有蓝色像素。画面是 BGR。"""
+        """这一格奖励位是不是亮着的达摩（这只鬼王有挑战奖励没领）：白脸，外圈一圈青色光晕。
+        没到档位的达摩是同样的白脸、没有光晕；领过的是福盆，左肩挂一串蓝珠链、没有白脸。画面是 BGR。"""
         frame = self.frame
         if not isinstance(frame, np.ndarray):
             return False
@@ -741,10 +808,23 @@ class AreaBossTask(BaseBattleTask):
         blue, green, red = (patch[..., i] for i in range(3))
         face = (red > 225) & (green > 225) & (blue > 215)
         beads = (blue > 170) & (green < 170) & (red < 120)
-        return float(face.mean()) >= self._CHEST_FACE_SHARE and float(beads.mean()) <= self._CHEST_BEAD_SHARE
+        halo = (blue > 160) & (green > 160) & (np.abs(blue - green) <= 30) & (blue - red >= 35)
+        return (float(face.mean()) >= self._CHEST_FACE_SHARE and float(beads.mean()) <= self._CHEST_BEAD_SHARE
+                and float(halo.mean()) >= self._CHEST_HALO_SHARE)
 
     def _glowing_chests(self):
         return [slot for slot in self._CHEST_SLOTS if self._chest_glowing(slot)]
+
+    def _detail_score(self):
+        """详情页上自己今天的评分：今天打过才有分，没打过是 0；读不到（被提示条盖住等）返回 None。
+        页面刚打开那一行可能还没画全：读不到就稍等再读，最多三次。"""
+        for _ in range(3):
+            hits = self.ocr(box=self.box_of_screen(*self._SCORE_BOX), threshold=self._LIST_TEXT_CONF) or []
+            found = self._SCORE_RE.search(''.join(hit.name for hit in hits))
+            if found:
+                return int(found.group(1).replace(',', ''))
+            self.sleep(0.3)
+        return None
 
     def _claim_chests(self, name, wait=0):
         """详情页底部亮着的达摩是这只鬼王没领的挑战奖励：点最左边一格领取，再点掉「获得奖励」卷轴
@@ -755,16 +835,21 @@ class AreaBossTask(BaseBattleTask):
                             time_out=wait, settle_time=0, raise_if_not_found=False)
         claimed = False
         for _ in self._CHEST_SLOTS:
+            if not self._detail_open():
+                break
             slots = self._glowing_chests()
             if not slots:
                 break
             if not claimed:
                 self.log_info(f"「{name}」的详情页有 {len(slots)} 档挑战奖励没领，领取")
             self.click_relative(*slots[0], after_sleep=0.5)
-            if self.dismiss_reward_scroll(time_out=3, what="鬼王挑战奖励卷轴") is None:
+            scroll = self.dismiss_reward_scroll(time_out=3, tap_rect=self._REWARD_TAP_RECT, what="鬼王挑战奖励卷轴")
+            if scroll is None:
                 if not claimed:
                     self.log_warning(f"点了「{name}」亮着的奖励位，没弹出「获得奖励」", screenshot=True)
                 break
+            if not scroll:
+                break               # 卷轴点了没关掉（基类已告警留证），还压在页面上，不再往下点
             claimed = True
         if claimed:
             self.log_info(f"「{name}」的挑战奖励已领取")
@@ -781,6 +866,7 @@ class AreaBossTask(BaseBattleTask):
         self._boss_tried = set(self._fought_today())     # 今天之前几次启动打过的不再打
         self._bounty_unclaimed = None
         self._ultra_skipped = False
+        self._list_lost = False
         if AreaBossTask._capped_day == self._game_day():
             self.log_info("今天能挑战的鬼王已经用完，地域鬼王完成")
             return True
@@ -804,6 +890,8 @@ class AreaBossTask(BaseBattleTask):
             self.sleep(1)
             self._boss = self._pick_boss()
             if self._boss is None:
+                if self._list_lost:
+                    return False
                 if self.count == 1 and left:
                     self.log_info(f"「今日挑战」还有 {left} 个槽位，列表里却没有能挑战的鬼王")
                 break
@@ -833,7 +921,7 @@ class AreaBossTask(BaseBattleTask):
             else:
                 # 打完偶尔压在详情页上的「获得奖励」卷轴先关掉，否则「挑战」点不到；
                 # 自动确认成功后沿用已锁阵容，不再逐只重检
-                self.dismiss_reward_scroll()
+                self.dismiss_reward_scroll(tap_rect=self._REWARD_TAP_RECT)
                 self.lock_lineup_while_auto_pending(self._LOCK_BOX)
                 clicked = self.ocr_and_click(['挑战'], 0.5, box=self.box_of_screen(*self._CHALLENGE_BOX))
                 if clicked:

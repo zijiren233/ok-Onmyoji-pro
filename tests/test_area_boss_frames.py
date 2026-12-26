@@ -131,17 +131,61 @@ class AreaBossListFrameTest(VisionFrameTest):
         # 「挑战」的金红色跟着卡片走
         self.assertEqual({title for title, _rule, cy in after if task._card_ready(cy)}, {'少林寺藏经阁'})
 
+    @requires_local_frames('123')
+    def test_a_card_partly_under_the_tab_bar_is_uncovered_before_it_is_judged(self):
+        """卡片滚到页签栏底下、「挑战」被压住一截：金红只剩字脚，直接判会当成黑灰字。先把列表往下挪一点，
+        卡片整个露出来再判，才是金红、才点得进去；挪了还压着（列表已在最上）才按看得见的部分判。"""
+        task, _ = self.cards('收藏', '123')
+        whole = task.frame.copy()
+        clear = {title: cy for title, _rule, cy in task._list_cards()}
+        x0, y0, x1, y1 = int(0.655 * 1920), int(0.27 * 1080), int(0.915 * 1920), int(0.96 * 1080)
+        shift = 100
+        buried = whole.copy()
+        buried[y0:y1 - shift, x0:x1] = whole[y0 + shift:y1, x0:x1]
+        buried[y1 - shift:y1, x0:x1] = whole[int(0.505 * 1080), int(0.69 * 1920)]
+        self.set_image(buried)
+        rows = {title: cy for title, _rule, cy in task._list_cards()}
+        self.assertIn('少林寺藏经阁', rows)
+        top = rows['少林寺藏经阁']
+        self.assertTrue(task._card_clipped(top))
+        self.assertFalse(task._card_ready(top))             # 只剩字脚：直接判就成了黑灰字
+        self.assertFalse(any(task._card_clipped(cy) for cy in rows.values() if cy != top))
 
-@requires_local_frames('120', '71', '02', '350', '补1', '348', '349', '66', '67')
+        def uncover(x_from, y_from, _x_to, y_to, _duration):
+            self.assertGreater(y_to, y_from)                 # 往下挪：卡片往下走
+            self.assertAlmostEqual(y_to - y_from, 0.088 + task._NUDGE_MARGIN - (top - 0.27), delta=0.005)
+            self.set_image(whole)
+
+        task._swipe = Mock(side_effect=uncover)
+        task._open_card = Mock(return_value='少林寺藏经阁')
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertEqual(task._pick_boss(), '少林寺藏经阁')
+        task._open_card.assert_called_once_with('少林寺藏经阁', clear['少林寺藏经阁'])
+        self.assertEqual(task._swipe.call_count, 1)
+        task.log_info.assert_any_call("跳过「蝴蝶谷」：「挑战」是黑灰字，今天打不了")
+
+        # 列表挪不动：按看得见的部分判，这张卡片记下不再看，不卡在原地
+        task = self.task(AreaBossTask)
+        task.config["Area Boss"] = "收藏"
+        task._swipe = Mock()
+        self.set_image(buried)
+        self.assertIsNone(task._pick_boss())
+        self.assertEqual(task._swipe.call_count, 3)          # 挪一次，上滑到底两次
+        task.log_info.assert_any_call("跳过「少林寺藏经阁」：「挑战」是黑灰字，今天打不了")
+
+
+@requires_local_frames('120', '71', '02', '350', '补1', '348', '349', '66', '67', '376')
 class AreaBossDetailFrameTest(VisionFrameTest):
     """详情页的鬼王名、规则、等级与「极」难度；点卡片后的落点判据；两种提示。"""
 
     @requires_local_frames('67', '68', '69', '70', '120', '350')
     def test_glowing_chests_are_told_from_claimed_bowls(self):
-        """打赢回到详情页，底部三档奖励位亮着达摩（白脸、没有蓝珠链）是没领的挑战奖励；领过的是福盆。
+        """打赢回到详情页，底部三档奖励位亮着的达摩（白脸、外圈一圈青色光晕）是没领的挑战奖励；
+        领过的是福盆。档位看的是全服通关人数：没到档位的达摩和今天没打过、档位已到的不亮，都是没有光晕的白脸。
         「获得奖励」卷轴压在上面时三格都不亮，卷轴本身由基类的通用判据认。"""
         task = self.task(AreaBossTask)
-        for number, glowing in (('68', [0.453, 0.588, 0.748]), ('70', []), ('120', []), ('350', []), ('69', [])):
+        for number, glowing in (('68', [0.467, 0.586, 0.744]), ('71', []), ('376', []), ('70', []), ('120', []),
+                                ('350', []), ('69', [])):
             with self.subTest(frame=number):
                 self.set_frame(number)
                 self.assertEqual([round(cx, 3) for cx, _cy in task._glowing_chests()], glowing)
@@ -150,6 +194,17 @@ class AreaBossDetailFrameTest(VisionFrameTest):
                 self.set_frame(number)
                 self.assertEqual(bool(task.ocr(match=AreaBossTask.REWARD_SCROLL_RE,
                                                box=task.box_of_screen(*AreaBossTask.REWARD_SCROLL_BOX))), scroll)
+
+    def test_todays_score_tells_whether_the_boss_was_fought(self):
+        """详情页「世界 / 小组 / 评分」那一条里自己的评分：今天打过有分，没打过是 0；提示条压着那一行、
+        或不在详情页时读不到。下面一行关主的评分不会被当成本方的。"""
+        task = self.task(AreaBossTask)
+        for number, score in (('376', 0), ('68', 35700), ('70', 35700), ('02', 35700), ('120', 35700),
+                              ('350', 35645), ('71', None), ('补1', None), ('348', None), ('349', None),
+                              ('66', None), ('67', None)):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual(task._detail_score(), score)
 
     def test_detail_page_reads_the_boss_its_rule_and_the_level(self):
         cases = {'120': ('少林寺藏经阁', '治疗效果下降80%', 60, False),
