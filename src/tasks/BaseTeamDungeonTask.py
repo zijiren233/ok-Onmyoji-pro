@@ -40,7 +40,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     （_apply_alone_page_preset，面板几何见 PANEL_* 类属性）；队长/队员模式在
     组队房间内没有换队入口（房间换队已确认为伪需求），预设=任务开始时在式神录
     应用御魂（_apply_preset_souls，与斗技/妖气/秘闻同口径），失败即结束任务。
-    开了 PREP_PRESET_SWAP 的玩法（御魂）另在首场的战斗准备页左下「预设」面板换一次
+    开了 PREP_PRESET_SWAP 的玩法（御魂、觉醒）另在首场的战斗准备页左下「预设」面板换一次
     出战式神；锁定阵容时点「挑战」不出准备页，所以首场前先解锁房间阵容（_lock_team）。
     """
 
@@ -67,8 +67,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     SOLO_PRESET_AT_HOME: bool = False
     # 会看到首场后「默认邀请/默认接受」询问的身份
     DEFAULT_INVITE_ROLES = ("队长", "队员")
-    # 组队身份在战斗准备页左下「预设」面板换出战式神（与妖气/秘闻同一个面板，御魂有、真蛇
-    # 准备页没有）。锁定阵容时点「挑战」直接开打、不出准备页，所以每轮任务的首场先解锁，
+    # 组队身份在战斗准备页左下「预设」面板换出战式神（与妖气/秘闻同一个面板，御魂、觉醒有，
+    # 真蛇准备页没有）。锁定阵容时点「挑战」直接开打、不出准备页，所以每轮任务的首场先解锁，
     # 准备页换过一次之后下一场开战前再看一眼锁态、没锁才锁：实测打完一场回到房间，游戏
     # 已经自己把锁锁回去了，这一眼通常只是确认；一间房只认一次，之后不再重检
     PREP_PRESET_SWAP: bool = False
@@ -535,7 +535,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                 return False
             # 房主视角何时开战自己说了算：点完锁等图标真翻过去，没翻到补点。队员视角房主
             # 随时可能开战：点了就走，不等翻转——没点上也只是后面多走一次准备页
-            confirm = 2 if not lock or self.room_host_view() else 0
+            confirm = 2 if self.room_host_view() else 0
             return self.Lock_team(self.LOCK_BOX, lock=lock, confirm=confirm)
 
         if lock:

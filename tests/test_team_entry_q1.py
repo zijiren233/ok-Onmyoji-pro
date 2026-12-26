@@ -35,6 +35,7 @@ if OK_AVAILABLE:
     from src.tasks.BaseYoukaiTask import BaseYoukaiTask
     from src.tasks.ExperienceYoukaiTask import ExperienceYoukaiTask
     from src.tasks.GoldYoukaiTask import GoldYoukaiTask
+    from src.tasks.NianBeastTask import NianBeastTask
     from src.tasks.SoulZonesTask import SoulZonesTask
     from src.tasks.mixins.home_buff import HomeBuffMixin
     from src.tasks.mixins.team_hub import TeamHubNavigator
@@ -240,14 +241,24 @@ class PrepPageSwapTest(unittest.TestCase):
     """御魂组队身份的预设：首场先解锁房间阵容（锁定时点挑战直接开打，不出准备页），进战斗
     准备页在左下「预设」面板换一次出战式神，之后下一场开战前锁定一次，同一房间不再重检。"""
     ROOM = [(0.03, 0.92, 'Soul_Not_Lock'), (0.95, 0.89, 'Challenge_Featrue')]   # 未锁的房间、房主视角
+    SWAPPERS = (SoulZonesTask, AwakeTask)        # 组队身份在战斗准备页换队的玩法
 
     def _soul(self, **config):
-        from unittest.mock import Mock
-
         t = _make_task(SoulZonesTask, UserStatus='队长',
                        **{'Preset Enable': True, 'Team Name': '魂土', **config})
+        return self._in_an_unlocked_room(t)
+
+    def _awake(self, **config):
+        t = _make_task(AwakeTask, UserStatus='队长',
+                       **{'Preset Enable': True, 'Team Name': '火队', **config})
+        return self._in_an_unlocked_room(t)
+
+    @staticmethod
+    def _in_an_unlocked_room(t):
+        from unittest.mock import Mock
+
         t.add_text(0.122, 0.057, '协战队伍')
-        t.features += self.ROOM
+        t.features += PrepPageSwapTest.ROOM
         t.Lock_team = Mock(return_value=True)
         t._stamina_recent = lambda: False
         t._battle_clear_time_visible = lambda: False
@@ -268,13 +279,15 @@ class PrepPageSwapTest(unittest.TestCase):
         self.assertEqual(t.Lock_team.call_count, 3)
 
     def test_lineup_lock_stays_unless_a_prep_page_swap_is_due(self):
-        """预设关着、没填队伍名、或玩法没有这个面板（觉醒）：照旧锁定阵容，不进换队流程。"""
+        """预设关着、没填队伍名、或玩法没有这个面板（年兽）：照旧锁定阵容，不进换队流程；
+        觉醒与御魂同一条链，组队身份开了预设就要在首场的准备页换队。"""
         from unittest.mock import Mock
 
         for cls, config, due in ((SoulZonesTask, {'Preset Enable': False}, False),
                                  (SoulZonesTask, {'Team Name': ''}, False),
-                                 (AwakeTask, {}, False),
-                                 (SoulZonesTask, {}, True)):
+                                 (NianBeastTask, {}, False),
+                                 (SoulZonesTask, {}, True),
+                                 (AwakeTask, {}, True)):
             with self.subTest(task=cls.__name__, config=config):
                 t = _make_task(cls, UserStatus='队长',
                                **{'Preset Enable': True, 'Team Name': '魂土', **config})
@@ -284,6 +297,48 @@ class PrepPageSwapTest(unittest.TestCase):
                 self.assertEqual(t._prep_swap_pending(), due)
                 t._lock_team()
                 t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=not due, confirm=2)
+
+    def test_awake_team_roles_swap_on_the_prep_page_like_soul_zones(self):
+        """觉醒的组队身份与御魂同一条链：首场先解锁，准备页亮鼓出来后换一次队，之后不再换；
+        队员解锁点了就走；换队失败同样不拿当前阵容开打，先点左上箭头退回房间。"""
+        from unittest.mock import Mock
+
+        t = self._awake()
+        t._lock_team()
+        t.Lock_team.assert_called_with(t.LOCK_BOX, lock=False, confirm=2)
+        t.new_ready_drum_check = Mock(return_value=lambda: 'drum')
+        t.wait_until = lambda check, **kw: check()
+        t.prep_panel_swap = Mock(return_value=True)
+        t.wait_battle_start = Mock(return_value=('battle', True))
+        self.assertEqual(t._prepare_dungeon_round(), 'battle')
+        t.prep_panel_swap.assert_called_once_with('火队', '')
+        self.assertEqual(t._prepare_dungeon_round(), 'battle')
+        t.prep_panel_swap.assert_called_once()
+
+        member = self._awake()
+        member.config['UserStatus'] = '队员'
+        member.features = [member.features[-2]]                 # 队员视角：右下没有「挑战」
+        member._lock_team()
+        member.Lock_team.assert_called_once_with(member.LOCK_BOX, lock=False, confirm=0)
+        member.new_ready_drum_check = Mock(return_value=lambda: 'drum')
+        member.wait_until = lambda check, **kw: check()
+        member.prep_panel_swap = Mock(return_value=False)
+        member.wait_battle_start = Mock()
+        self.assertIsNone(member._prepare_dungeon_round())
+        member.wait_battle_start.assert_not_called()
+        self.assertEqual(member.rect_clicks, [member.box_of_screen(*member.PREP_BACK_RECT)])
+
+    def test_the_prep_page_swap_is_shared_by_soul_zones_and_awake_only(self):
+        """在战斗准备页换队的是御魂和觉醒（同一个准备页）；其余组队玩法不开这条链，预设说明里
+        也不提准备页。"""
+        from src.tasks.SekijiTask import SekijiTask
+        from src.tasks.TrueOrochiTask import TrueOrochiTask
+
+        for cls in (SoulZonesTask, AwakeTask, TrueOrochiTask, SekijiTask, NianBeastTask):
+            with self.subTest(task=cls.__name__):
+                self.assertEqual(cls.PREP_PRESET_SWAP, cls in self.SWAPPERS)
+                t = _make_task(cls)
+                self.assertEqual("战斗准备页" in t.config_description.get("Preset Enable", ""), cls in self.SWAPPERS)
 
     def test_a_member_locks_without_waiting_for_the_icon_to_flip(self):
         """队员视角回锁点了就走：房主随时可能开战，等图标翻转的这两三秒里页面一换，补点会
@@ -350,7 +405,7 @@ class PrepPageSwapTest(unittest.TestCase):
         t._prepare_dungeon_round = Mock(return_value=None)
         self.assertFalse(t.Member_battle())
         self.assertEqual(polls, [t.MEMBER_LANDING_WAIT] * 3)
-        t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=False, confirm=2)
+        t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=False, confirm=0)
 
         gone = self._soul()
         gone.config['UserStatus'] = '队员'

@@ -185,10 +185,10 @@ class GameplayFrameTest(VisionFrameTest):
         task = self.task(SekijiTask)
         task.Back_Home = Mock()
         for number in ('55', '161', '162', '193', '224', '114', '155', '166', '187',
-                       '175', '171', '173', '190', '211', '76', '234', '65', '66'):
+                       '175', '171', '173', '190', '211', '76', '234', '65', '66', '347'):
             with self.subTest(frame=number):
                 self.set_frame(number)
-                room = number in ('55', '161', '162', '193', '224', '114')
+                room = number in ('55', '161', '162', '193', '224', '114', '347')
                 hub = number in ('155', '166', '187')
                 home = number in ('175', '171', '173', '190')
                 self.assertEqual(bool(task._still_in_room()), room)
@@ -447,3 +447,18 @@ class InviteCardFrameTest(VisionFrameTest):
                 self.set_frame(number)
                 self.assertEqual([task.find_one(name, threshold=0.7, box=task.B(name)) for name in self.STACKED],
                                  [None, None])
+
+
+@requires_local_frames('347')
+class AwakeRoomFrameTest(VisionFrameTest):
+    """觉醒的协战房间（空房、阵容上锁、仅邀请）：和御魂房间是同一个页面，共用的房间判据照常读得出。"""
+
+    def test_the_awake_room_reads_like_every_other_team_room(self):
+        task = self.task(AwakeTask)
+        self.set_frame('347')
+        self.assertTrue(task._room_title_on())
+        self.assertTrue(task.room_host_view())                 # 右下有「挑战」键，空房时是灰的
+        self.assertIsNone(task.room_challenge_button())        # 灰键点不得
+        self.assertIsNone(task.room_challenge_ready())
+        self.assertEqual(task.room_teammate_count(), 0)
+        self.assertEqual(task.lineup_lock_state(task.LOCK_BOX), 'locked')
