@@ -21,6 +21,20 @@ class WantedQuestsTask(BaseBattleTask):
         3: (0.52, 0.30, 0.70, 0.50),
         4: (0.73, 0.30, 0.91, 0.50),
     }
+    # 列表翻页：横着拖约一页（三张卡位，末屏只补进一两张），从右往左拖看后面的卡，
+    # 反方向拖回去。列表边缘的箭头点了已经没反应，只留着判断这个方向还有没有页。
+    # 起止点落在卡片插画上半部，避开底部的追踪按钮、邀请加号与两侧箭头
+    LIST_SWIPE = ((0.80, 0.45), (0.18, 0.45))
+    # 卡片左右边框的竖边（1920 宽帧上的像素位置，卡位间距 402）：拖动停稳后按这些竖边
+    # 量出卡片网格相对固定卡位横移了多少，卡位几何跟着平移
+    CARD_EDGE_L = (179, 581, 983, 1385)
+    CARD_EDGE_R = (550, 952, 1354, 1756)
+    CARD_PITCH_PX = 402
+    # 网格偏移不超过这么多像素算停稳对齐：末屏到头的落位本身就比首屏偏右约 8 像素
+    LIST_ALIGN_PX = 14
+    _list_shift = 0.0       # 当前卡片网格相对固定卡位的横移（归一化，右移为正）
+    _list_swipe_ok = False  # 本次运行里列表拖动成功过（之后拖不动就按到头处理，不算手势失效）
+    _list_visited = False   # 本次运行里进过列表（之后没翻过页就不必再左拖确认首页）
     # 碎片副本底部的「阴阳术」「队伍预设」「式神录」可能被 OCR 合成一行。
     _PRESET_ENTRY_BOX = (0.60, 0.92, 0.88, 1.0)     # 底部图标行整排文字
     _PRESET_ENTRY_POINT = (0.742, 0.90)             # 入口图标中心（OCR 框偏低，点图标不点文字框）
@@ -581,11 +595,12 @@ class WantedQuestsTask(BaseBattleTask):
         """重新从庭院打开列表，并回到正在处理的那一屏。"""
         return self.Back_Home() and self.wanted_page() and self._restore_list_page() and (not claim or self._claim_ready())
 
-    @staticmethod
-    def _list_cards(frame):
+    def _list_cards(self, frame, shift=0.0):
+        """四个卡位的缩略图（shift=卡片网格相对固定卡位的横移，见 _list_grid_shift）。"""
         height, width = frame.shape[:2]
         cards = []
         for center in (0.190, 0.399, 0.608, 0.817):
+            center += shift
             card = frame[int(height * .26):int(height * .72),
                          int(width * (center - .087)):int(width * (center + .087))]
             cards.append(cv2.resize(cv2.cvtColor(card, cv2.COLOR_BGR2GRAY), (80, 90),
@@ -598,54 +613,127 @@ class WantedQuestsTask(BaseBattleTask):
         scores = cv2.matchTemplate(before, after[4:-4, 7:-7], cv2.TM_CCOEFF_NORMED)
         return cv2.minMaxLoc(scores)[1] >= 0.93
 
+    def _list_grid_shift(self, frame):
+        """卡片网格相对固定卡位横移了多少（归一化，右移为正）。
+
+        每张卡左右边框各有一条竖向边缘，封没封印都有，不受卡面内容影响：对卡片主体
+        横带求 x 方向梯度的列均值，在 ±半格内找让「左边框处梯度为正、右边框处为负」
+        之和最大的偏移。整格的错位等同于不错位（卡位按屏上序号取），所以只找半格。"""
+        height, width = frame.shape[:2]
+        scale = width / 1920
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        edges = cv2.Sobel(gray[int(height * .22):int(height * .8)], cv2.CV_32F, 1, 0, ksize=3).mean(axis=0)
+        edges = np.convolve(edges, np.ones(5) / 5, mode='same')
+        pitch = round(self.CARD_PITCH_PX * scale)
+        best = (-1.0, 0)
+        for shift in range(-pitch // 2, pitch // 2 + 1):
+            score = 0.0
+            for positions, sign in ((self.CARD_EDGE_L, 1), (self.CARD_EDGE_R, -1)):
+                for x in positions:
+                    index = int(x * scale) + shift
+                    if 0 <= index < width:
+                        score += sign * edges[index]
+            if score > best[0]:
+                best = (score, shift)
+        return best[1] / width
+
+    def _card_row(self, index):
+        """屏上第 index 张卡的点击范围：固定卡位横移到当前卡片网格上。"""
+        x1, y1, x2, y2 = self.CARD_ROWS[index]
+        return (x1 + self._list_shift, y1, x2 + self._list_shift, y2)
+
+    def _page_arrow_on(self, frame, right):
+        """列表边缘的翻页箭头在不在。左右箭头互为镜像，用同一张模板匹配。"""
+        return bool(self.find_one('Wanted_Page_Next', threshold=0.7,
+                                  box=self.box_of_screen(0.88, 0.44, 0.99, 0.62),
+                                  frame=frame if right else cv2.flip(frame, 1)))
+
+    def _swipe_list(self, right, duration):
+        """横拖列表一页。手势收尾减速、抬手前停顿，不靠惯性接着滑。"""
+        (x1, y1), (x2, y2) = self.LIST_SWIPE
+        self._swipe(*((x1, y1, x2, y2) if right else (x2, y2, x1, y1)), duration)
+
+    def _settled_cards(self, before):
+        """拖动后等列表停稳：卡面离开拖动前的样子，并且回到卡片网格上；列表不吸附、
+        停在网格外时退而求其次，等卡面不再变化。返回 (网格偏移, 卡面)，等到头都没动
+        返回 None。"""
+        last = []
+
+        def settled():
+            frame = self.frame
+            if frame is None:
+                return None
+            shift = self._list_grid_shift(frame)
+            faces = self._list_cards(frame, shift)
+            still = bool(last) and all(self._same_card(a, b) for a, b in zip(last[0], faces, strict=True))
+            last[:] = [faces]
+            # 一张卡刷新进度或出现领取按钮，也会改变局部画面。
+            moved = sum(not self._same_card(a, b) for a, b in zip(before, faces, strict=True)) >= 2
+            aligned = abs(shift) * frame.shape[1] <= self.LIST_ALIGN_PX
+            return (shift, faces) if moved and (aligned or still) else None
+
+        hit = self.wait_until(settled, time_out=1.0, settle_time=0.2, raise_if_not_found=False)
+        if hit:
+            return hit
+        # 等满了还没停稳（回弹动画比预期长）：卡面只要已经离开原样，就按当前帧处理
+        frame = self.frame
+        if frame is not None:
+            shift = self._list_grid_shift(frame)
+            faces = self._list_cards(frame, shift)
+            if sum(not self._same_card(a, b) for a, b in zip(before, faces, strict=True)) >= 2:
+                return shift, faces
+        return None
+
     def _turn_list_page(self, right):
-        """返回翻页后首个待查卡位。该方向已到头返回 None，点击无效返回 False。"""
+        """拖着列表翻一页。返回翻页后首个待查卡位；该方向已到头返回 None，
+        拖了没反应返回 False。"""
         frame = self.frame
         if frame is None:
             return False
-        # 左右箭头互为镜像，用同一张模板匹配。
-        match = self.find_one('Wanted_Page_Next', threshold=0.7,
-                              box=self.box_of_screen(0.88, 0.44, 0.99, 0.62),
-                              frame=frame if right else cv2.flip(frame, 1))
-        if not match:
-            return None
-        before = self._list_cards(frame)
-        x = (match.x + match.width / 2) / frame.shape[1]
-        y = (match.y + match.height / 2) / frame.shape[0]
-        self.click_relative(x if right else 1 - x, y, after_sleep=1)
-
-        after = []
-
-        def changed():
-            nonlocal after
-            current = self.frame
-            if current is not None:
-                after = self._list_cards(current)
-                # 一张卡刷新进度或出现领取按钮，也会改变局部画面。
-                return sum(not self._same_card(a, b) for a, b in zip(before, after, strict=True)) >= 2
-            return False
-
-        if not self.wait_until(changed, time_out=2, settle_time=0.2, raise_if_not_found=False):
-            self.log_warning("点翻页箭头后卡面未变化")
-            return False
+        more = self._page_arrow_on(frame, right)
+        before = self._list_cards(frame, self._list_shift)
+        settled = None
+        # 边缘箭头说这个方向还有页时多试一次（拖慢一点），两次都没动才认失败
+        for duration in ((0.8, 1.2) if more else (0.8,)):
+            self._swipe_list(right, duration)
+            settled = self._settled_cards(before)
+            if settled:
+                break
+        if not settled:
+            if not more:
+                return None
+            self.log_warning("拖动列表翻页后卡面未变化（边缘箭头仍在）", screenshot=True)
+            # 向后翻从没拖动成功过：手势本身可疑，按失败处理；其余情况按这个方向到头处理
+            return False if right and not self._list_swipe_ok else None
+        self._list_swipe_ok = True
+        self._list_shift, faces = settled
+        offset = self._list_shift * frame.shape[1]
+        self.log_info(f"{'向后' if right else '向前'}拖动翻页，卡片网格偏移 {offset:+.0f} 像素")
         if right:
             # 末屏可能只补入一两张卡。多张连续插画都能对应时，跳过已处理的重叠部分。
             overlaps = [n for n in (2, 3)
-                        if all(self._same_card(a, b) for a, b in zip(before[-n:], after[:n], strict=True))]
+                        if all(self._same_card(a, b) for a, b in zip(before[-n:], faces[:n], strict=True))]
             if len(overlaps) == 1:
                 return 1 + overlaps[0]
         return 1
 
     def _restore_list_page(self):
-        # 有的入口重开后回到首页，有的保留上次位置。先用左箭头找到首页。
-        for _ in range(9):
-            turned = self._turn_list_page(right=False)
-            if turned is None:
-                break
-            if not turned:
+        """回到正在处理的那一屏：有的入口重开后回到首页，有的保留上次位置。"""
+        frame = self.frame
+        if frame is not None and getattr(frame, 'ndim', 0) == 3:
+            self._list_shift = self._list_grid_shift(frame)   # 重开后网格以当前帧为准
+        # 第一回进列表要确认是不是首页（上次可能停在别的页）；之后没翻过页就不必再左拖
+        probe = self._wanted_page_index > 0 or not self._list_visited
+        self._list_visited = True
+        if probe:
+            for _ in range(9):
+                turned = self._turn_list_page(right=False)
+                if turned is None:
+                    break
+                if not turned:
+                    return False
+            else:
                 return False
-        else:
-            return False
         for _ in range(self._wanted_page_index):
             if not self._turn_list_page(right=True):
                 self.log_warning("未能回到正在处理的悬赏页")
@@ -691,6 +779,9 @@ class WantedQuestsTask(BaseBattleTask):
         self.count = 1          # 打到第几张卡
         self.trigger_count = 1  # 战斗了几次
         self._wanted_page_index = 0
+        self._list_shift = 0.0
+        self._list_swipe_ok = False
+        self._list_visited = False
         if not self._restore_list_page() or not self._claim_ready():
             return False
 
@@ -706,7 +797,7 @@ class WantedQuestsTask(BaseBattleTask):
                 if not self._claim_ready():
                     return False
 
-            slot = self.CARD_ROWS[self.count]
+            slot = self._card_row(self.count)
             if self._card_is_sealed(slot):
                 self.log_info(f"第 {self.count} 张已封印，跳过")
                 self.count += 1

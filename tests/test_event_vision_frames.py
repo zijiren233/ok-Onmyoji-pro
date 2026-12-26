@@ -226,6 +226,8 @@ class EventVisionFrameTest(VisionFrameTest):
 
         task = self.task(WantedQuestsTask)
         self.replay_wait_ocr(task)
+        task._swipe = Mock()                                   # 进列表先左拖确认首页：拖不动
+        task.wait_until = lambda condition, **_: condition()
         self.set_frame('297')
         labels = {b.name: b for b in task.ocr(box=task.box_of_screen(0.07, 0.54, 0.285, 0.74))}
         self.assertTrue({'邀请好友', '自己击败河童', '0/12', '好友击败鲤鱼精', '0/8'} <= labels.keys())
@@ -252,30 +254,99 @@ class EventVisionFrameTest(VisionFrameTest):
         self.assertEqual((rows[0]['type'], rows[0]['name'], rows[0]['qty']), ('式神碎片', '第七章(数量:14)', 14))
 
     def test_wanted_last_page_and_reentry(self):
+        """翻页靠横拖列表：从右往左拖到下一屏，末屏再拖没反应即到头；重开列表后先左拖
+        回首页再拖回正在处理的那一屏。箭头只在、拖不动时按失败处理。"""
         task = self.task(WantedQuestsTask)
         task.wait_until = lambda condition, **_: condition()
         self.set_frame('147')
 
-        def turn(x, y, **_):
-            self.assertAlmostEqual(y, .517, delta=.01)
-            self.assertAlmostEqual(x, .925 if x > .5 else .071, delta=.01)
-            self.set_frame('148' if x > .5 else '147')
+        def swipe(x1, y1, x2, y2, duration):
+            self.assertAlmostEqual(y1, .45, delta=.01)
+            self.assertAlmostEqual(y2, .45, delta=.01)
+            right = x1 > x2                                   # 从右往左拖=看后面的卡
+            self.assertAlmostEqual(x1, .80 if right else .18, delta=.01)
+            self.assertAlmostEqual(x2, .18 if right else .80, delta=.01)
+            self.set_frame('148' if right else '147')
 
-        task.click_relative = Mock(side_effect=turn)
-        self.assertEqual(task._turn_list_page(right=True), 4)
-        self.assertIsNone(task._turn_list_page(right=True))
+        task._swipe = Mock(side_effect=swipe)
+        self.assertEqual(task._turn_list_page(right=True), 4)      # 末屏只补进第 4 张
+        self.assertIsNone(task._turn_list_page(right=True))        # 再拖没反应：到头
         task._wanted_page_index = 1
         task.Back_Home = Mock(return_value=True)
-        for reopened, turns in (('147', 1), ('148', 2)):
+        for reopened, swipes in (('147', 2), ('148', 3)):
             with self.subTest(reopened=reopened):
-                task.click_relative.reset_mock()
+                task._swipe.reset_mock()
                 task.wanted_page = lambda: self.set_frame(reopened) or True
                 self.assertTrue(task._back_to_wanted())
-                self.assertEqual(task.click_relative.call_count, turns)
+                # 已在首页也要左拖一次确认（不单凭箭头判断），再右拖回第 2 屏；
+                # 重开落在第 2 屏时多一次左拖
+                self.assertEqual(task._swipe.call_count, swipes)
                 self.assertIsNone(task._turn_list_page(right=True))
         self.set_frame('147')
-        task.click_relative = Mock()
+        task._swipe = Mock()                                       # 箭头还在，拖了却没反应
+        task._list_swipe_ok = False                                 # 本次运行还从没拖动成功过：手势可疑
         self.assertIs(task._turn_list_page(right=True), False)
+        self.assertEqual(task._swipe.call_count, 2)                 # 多试一次才认失败
+        task._list_swipe_ok = True                                  # 拖动成功过：拖不动按到头处理
+        self.assertIsNone(task._turn_list_page(right=True))
+        task.log_warning.assert_called()
+
+    def test_wanted_list_grid_shift_follows_the_cards(self):
+        """按卡片边框的竖向边缘量网格偏移：首屏 0、末屏天然偏右约 8 像素；整帧平移多少
+        就量出多少，卡位几何跟着平移。"""
+        import numpy as np
+
+        task = self.task(WantedQuestsTask)
+        for number, expected in (('147', 0), ('148', 8), ('80', 0), ('297', 0), ('146', 0), ('87', 0)):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertAlmostEqual(task._list_grid_shift(self.executor.frame) * 1920, expected, delta=2)
+        self.assertEqual(task._card_row(2), task.CARD_ROWS[2])
+        self.set_frame('147')
+        base = self.executor.frame.copy()
+        for dx in (-120, -60, 25, 95, 180):
+            with self.subTest(dx=dx):
+                self.set_image(np.roll(base, dx, axis=1))
+                shift = task._list_grid_shift(self.executor.frame)
+                self.assertAlmostEqual(shift * 1920, dx, delta=2)
+                task._list_shift = shift
+                self.assertAlmostEqual(task._card_row(3)[0], task.CARD_ROWS[3][0] + dx / 1920)
+        # 拖完停在网格外的落位：首拍不收（网格没对上、也还没看到停稳），要等卡面确认不再
+        # 变化才认（见下一个用例）；等满超时仍没停稳时，卡面已离开原样就按当前帧处理
+        self.set_image(base)
+        before = task._list_cards(self.executor.frame)
+        self.set_frame('148')
+        self.set_image(np.roll(self.executor.frame, 120, axis=1))
+        polls = []
+
+        def never_settles(condition, **_):
+            polls.append(condition())
+            return None
+
+        task.wait_until = never_settles
+        hit = task._settled_cards(before)
+        self.assertIsNone(polls[0])
+        self.assertAlmostEqual(hit[0] * 1920, 128, delta=3)       # 120 + 末屏自带的 8
+
+    def test_wanted_turn_accepts_an_unsnapped_landing_at_its_measured_offset(self):
+        """列表拖完没吸附回卡位（停在网格外）：等卡面不再变化后按实测偏移处理，
+        重叠的卡照样认得出，之后的卡位几何跟着偏移。"""
+        import numpy as np
+
+        task = self.task(WantedQuestsTask)
+        self.set_frame('148')
+        landing = np.roll(self.executor.frame, 120, axis=1)     # 第 2 屏停在偏右 120 像素处
+        self.set_frame('147')
+        task._swipe = Mock(side_effect=lambda *a, **k: self.set_image(landing))
+
+        def two_polls(condition, **_):                            # 第一拍记下卡面，第二拍确认不再变化
+            condition()
+            return condition()
+
+        task.wait_until = two_polls
+        self.assertEqual(task._turn_list_page(right=True), 4)
+        self.assertAlmostEqual(task._list_shift * 1920, 128, delta=3)   # 120 + 末屏自带的 8
+        self.assertAlmostEqual(task._card_row(4)[0], task.CARD_ROWS[4][0] + 128 / 1920, delta=.002)
 
     def test_wanted_claim_requires_reward_to_close(self):
         task = self.task(WantedQuestsTask)
@@ -304,6 +375,8 @@ class EventVisionFrameTest(VisionFrameTest):
 
         task = self.task(WantedQuestsTask)
         self.replay_wait_ocr(task)
+        task._swipe = Mock()                                   # 进列表先左拖确认首页：拖不动
+        task.wait_until = lambda condition, **_: condition()
         self.set_frame('297')
         task.click_rect_random = Mock(side_effect=lambda *_: self.set_frame('298'))
         task._wanted_remaining = Mock(return_value=0)
