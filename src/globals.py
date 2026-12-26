@@ -44,6 +44,7 @@ from src.tasks.MailTask import MailTask
 from src.tasks.SekijiTask import SekijiTask
 from src.tasks.NianBeastTask import NianBeastTask
 from src.tasks.YoukiSealTask import YoukiSealTask
+from src.tasks.BanquetTask import BanquetTask
 
 TASK_MAP = {
     "日常-签到": DailyTask,
@@ -60,6 +61,7 @@ TASK_MAP = {
     "日常-寮内-狩猎战": HuntTask,
     "日常-寮内-阴界之门": GateTask,
     "日常-寮内-狭间暗域": AbyssShadowsTask,
+    "日常-寮内-宴会": BanquetTask,
     "战斗-八岐大蛇": SoulZonesTask,
     "战斗-业原火": SougenbiTask,
     "战斗-困难二十八": ExplorationTask,

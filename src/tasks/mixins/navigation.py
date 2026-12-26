@@ -383,13 +383,15 @@ class HomeNavMixin:
             return False
         return True
 
-    def enter_lodge_schedule_card(self, title_re, card_box, entered, scroll_board=False):
+    def enter_lodge_schedule_card(self, title_re, card_box, entered, scroll_board=False, enter_lodge=True):
         """寮神社排期卡玩法的入口编排（阴界之门/狭间暗域共用）：寮首页入口横幅 → 兜底底栏
         「寮神社」→ 排期卡；两路点到后都交 entered() 复核目标页，返回其结果。
 
         落位可能是寮首页或神社页，两态都兼容：神社没点到也照原口径继续试卡 OCR。
-        scroll_board=True：排期卡可能排在板底部、首屏露不出，找不到就上滑一屏再找。"""
-        self.enter_lodge()
+        scroll_board=True：排期卡可能排在板底部、首屏露不出，找不到就上滑一屏再找。
+        enter_lodge=False：已经在寮首页了，不再回庭院点「阴阳寮」入口。"""
+        if enter_lodge:
+            self.enter_lodge()
         self.info_set("步骤", "进入阴阳寮")
         if self.wait_click_ocr(match=title_re, box=self.box_of_screen(0.0, 0.10, 0.60, 0.75),
                                raise_if_not_found=False, time_out=3, after_sleep=1):

@@ -81,6 +81,12 @@ class BaseOmjTask(HomeNavMixin, StatsMixin, DailyCapMixin, DailyStateMixin, Huma
     REWARD_SCROLL_RE = re.compile('获得奖励')
     REWARD_SCROLL_BOX = (0.30, 0.17, 0.72, 0.42)
     REWARD_SCROLL_TAP_RECT = (0.15, 0.18, 0.25, 0.28)  # 面板外左上空白
+    # 点「开启」被别的寮集体活动挡住时弹的系统提示（画面中部横条）：狭间、宴会等代开共用。
+    # 提示压在确认弹窗的首行上，弹窗留着不关，读到它就该点「取消」收场。
+    # 「开」后面的「启」「一个」时有时无（实帧读作「同一时间只能开启个阴阳寮集体活动」），
+    # 所以从「开」到「阴阳寮」之间放开头三个字
+    GUILD_BUSY_RE = re.compile('同一时间只能开.{0,3}阴阳寮集体活动')
+    GUILD_BUSY_BOX = (0.25, 0.28, 0.75, 0.39)
 
     # ---------- 全局对象属性代理 ----------
     @property
@@ -258,3 +264,7 @@ class BaseOmjTask(HomeNavMixin, StatsMixin, DailyCapMixin, DailyStateMixin, Huma
             self.log_warning(f"{what}点了 {attempts} 次仍未关闭", screenshot=True)
             self.snapshot(f"{what}-未关")
         return closed
+
+    def guild_activity_busy(self):
+        """「同一时间只能开启一个阴阳寮集体活动」提示此刻是否在画面上。"""
+        return bool(self.ocr(match=self.GUILD_BUSY_RE, box=self.box_of_screen(*self.GUILD_BUSY_BOX)))

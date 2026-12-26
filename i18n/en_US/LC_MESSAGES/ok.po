@@ -731,3 +731,15 @@ msgstr "Which tab of the invite panel lists this friend. Picking the right tab s
 
 msgid "邀请好友时先搜哪一页签，没找到再依次搜其余页签（最近/好友/跨区/寮友）；邀请面板无「最近」页签，选「最近」时直接按列表顺序搜。给队友单独指定了页签的，以单独指定的为先"
 msgstr "Which tab is searched first when inviting friends, then the remaining tabs in turn (Recent/Friends/Cross-server/Guild friends). The invite panel has no Recent tab, so Recent simply follows the list order. A tab chosen for a specific teammate takes precedence."
+
+msgid "日常-寮内-宴会"
+msgstr "Daily - Guild - Banquet"
+
+msgid "进寮赴宴：设好式神轮换后挂机到宴会进度满；可选择由本任务开启宴会"
+msgstr "Attend the guild banquet: set up the shikigami rotation, then idle until the banquet progress is full. Optionally starts the banquet."
+
+msgid "Open Banquet"
+msgstr "Open Banquet"
+
+msgid "开启宴会：勾选后寮里没有宴会时，由本任务到寮神社的「阴阳寮宴会」里点「开启」并确认（需要会长或副会长身份、料理已筹备完成、本周次数没用完）；不勾选只进寮看宴会在不在进行"
+msgstr "Open Banquet: when no banquet is running, the task opens the Guild Banquet card in the guild shrine, taps Start and confirms (requires guild leader or officer, fully prepared dishes and a start left this week). Unticked, the task only enters the guild to see whether a banquet is running."

@@ -161,6 +161,7 @@ config = {
         ["src.tasks.HuntTask", "HuntTask"],
         ["src.tasks.GateTask", "GateTask"],
         ["src.tasks.AbyssShadowsTask", "AbyssShadowsTask"],
+        ["src.tasks.BanquetTask", "BanquetTask"],
 
         # ── 战斗 ──
         ["src.tasks.SoulZonesTask", "SoulZonesTask"],
