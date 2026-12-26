@@ -8,8 +8,8 @@ from unittest import mock
 from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE, requires_ok
-from tests.test_abyss_shadows import (CHALLENGE_BTN, CONTINUE_CENTER, SCORE_LABEL, SETTLE_TXT, TAG,
-                                      TIP, _fake_task)
+from tests.test_abyss_shadows import (BATTLE_HP, CHALLENGE_BTN, CONTINUE_CENTER, SCORE_LABEL, SETTLE_TXT,
+                                      TAG, TIP, _fake_task)
 
 if OK_AVAILABLE:
     from src.tasks.AbyssShadowsTask import AbyssShadowsTask
@@ -140,6 +140,60 @@ class FightRecoveryTest(unittest.TestCase):
                 entry = task._start_challenge(SimpleNamespace(name='挑战'), 'elite', False)
             self.assertEqual(entry, 'battle')
             self.assertEqual(clicks, ['挑战', '挑战'])
+
+    def test_challenge_is_not_reclicked_once_the_button_is_gone(self):
+        """首点已经开战而战斗锚点迟迟没出来：按钮已不在原位（那里是战斗页的技能区），不盲点补点。"""
+        with tempfile.TemporaryDirectory() as folder:
+            task = self.task(folder)
+            del task._start_challenge
+            task._check_finish = lambda: None
+            task._ending = lambda: False
+            task._wait_challenge_reply = lambda *a, **kw: None
+            task._challenge_reply = Mock(return_value=None)
+            task.on_click = lambda kind, key: task.texts.clear() if key == '挑战' else None
+            ticks = iter(range(100, 500))
+            clicks = []
+
+            def click(hit, **_):
+                clicks.append(hit.name)
+                task.on_click('box', hit.name)
+
+            task.click_box = click
+            with mock.patch('src.tasks.mixins.navigation.time.time',
+                            side_effect=lambda: next(ticks)):
+                entry = task._start_challenge(SimpleNamespace(name='挑战'), 'elite', False)
+            self.assertEqual(entry, 'failed')
+            self.assertEqual(clicks, ['挑战'])
+
+    def test_first_challenge_waits_until_the_assembly_countdown_has_run_out(self):
+        """集结剩几秒先进场的那一次：「挑战」等到记下的结束时刻再加余量才点，期间一下都不点；
+        只挡第一场，之后的挑战直接点；等待中停用任务照常抛出停止。"""
+        from ok import TaskDisabledException
+
+        with tempfile.TemporaryDirectory() as folder:
+            task = self.task(folder)
+            del task._start_challenge
+            task._check_finish = lambda: None
+            clock, tapped = [1000.0], []
+
+            def click(hit, **_):
+                tapped.append(clock[0])
+                task.texts = [BATTLE_HP]
+
+            task.click_box = click
+            task.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+            button = SimpleNamespace(name='挑战')
+            with mock.patch('src.tasks.AbyssShadowsTask.time.time', side_effect=lambda: clock[0]):
+                task._assembly_ends = clock[0] + 5
+                self.assertEqual(task._start_challenge(button, 'elite', False), 'battle')
+                self.assertEqual(tapped, [1008.0])            # 剩 5 秒 + 3 秒余量
+                task.texts = [TAG, CHALLENGE_BTN]
+                self.assertEqual(task._start_challenge(button, 'elite', False), 'battle')
+                self.assertEqual(tapped, [1008.0, 1008.0])    # 第二场不再等
+                task._assembly_ends = clock[0] + 5
+                task._enabled = False
+                with self.assertRaises(TaskDisabledException):
+                    task._start_challenge(button, 'elite', False)
 
     def test_silent_challenge_gives_up_after_grace_window(self):
         """补点后观察窗与 12 秒宽限窗全静默：按进场未响应收尾。"""

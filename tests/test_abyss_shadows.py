@@ -134,6 +134,7 @@ def _fake_task():
     task._finish = False
     task._deadline = None
     task._timer_seen = False
+    task._assembly_ends = None
     task._regions = list(task.BOOK_POINTS)
     task._order_cache = {}
     task._report_region_selected = lambda region: True
@@ -1386,6 +1387,66 @@ class FightFlowTest(unittest.TestCase):
                 self.assertEqual(len(taps), expected_clicks)
                 self.assertTrue(button)
 
+    def test_walk_into_a_running_battle_takes_it_over(self):
+        """点「前往」后战斗已经开打（到站时补点误中「挑战」的现场）：没等到「挑战」按钮也认得出
+        战斗/结算，先记本场身份再接着打完——不判失败，更不回庭院把这场收掉。"""
+        for state, shown, damage in (('battle', [SCORE_LABEL, SCORE_NUM, BATTLE_HP], 150),
+                                     ('settlement', [SETTLE_TXT, DAMAGE_NUM, TIP], 64_363_257)):
+            with self.subTest(state=state):
+                task = self._battle_task(mode='限时打满')
+                watched = []
+
+                def on_click(kind, key):
+                    if kind == 'box' and key == '前往':
+                        task.texts = list(shown)      # 到站时「挑战」已被点下：直接是战斗/结算
+                    elif kind == 'rel' and key == CONTINUE_CENTER:
+                        task.texts.clear()
+
+                def watch(card, key, target=None):
+                    pending = task._ledger.data.get('pending')
+                    watched.append((key, pending and pending['key']))
+                    return True, damage
+
+                task.on_click, task._battle_watch = on_click, watch
+                task._close_monster_page = lambda: self.fail('战斗进行中不能关怪物页')
+                with _window_clock(task):
+                    self.assertEqual(task._fight_from_page(task.CARDS[0], '神龙暗域#1'), ('ok', damage))
+                self.assertNotIn(('box', '挑战'), task.clicks)
+                self.assertEqual(task.snapshots, [])
+                # 本场身份先记下：账本里有这只怪、挂着的 pending 指向它，结算和崩溃恢复才认得出
+                self.assertEqual(task._ledger.monsters['神龙暗域#1']['type'], 'elite')
+                self.assertEqual(task._ledger.data['pending']['key'], '神龙暗域#1')
+                self.assertEqual(watched, [('神龙暗域#1', '神龙暗域#1')] if state == 'battle' else [])
+
+    def test_go_reclick_only_targets_a_visible_go_button(self):
+        """「前往」首点 3 秒内没见到弹窗或「挑战」要补点：只点还看得见的「前往」。到站时按钮已变成
+        「挑战」就不点（开战交给开战流程，它还要先记本场身份），详情页收起、原位置是场景时也不盲点。"""
+        for at_recick, expected, entry in ((CHALLENGE_BTN, ['前往'], 'ready'), (None, ['前往'], 'failed'),
+                                           (GO_BTN, ['前往', '前往'], 'failed')):
+            with self.subTest(at_recick=at_recick and at_recick[2]):
+                task = self._battle_task(mode='限时打满')
+                go, = task.ocr(match=re.compile('^前往$'), box=task.box_of_screen(*task.GO_BOX))
+
+                def on_click(kind, key):
+                    # 首点：落空（页面不变）或详情页收起、角色走图
+                    if kind == 'box' and key == '前往' and task.clicks.count(('box', '前往')) == 1:
+                        task.texts = [TAG, GO_BTN] if at_recick is GO_BTN else []
+
+                with _window_clock(task) as Clock:
+                    began = Clock.t
+                    tick = task.sleep
+
+                    def sleep(seconds):
+                        tick(seconds)
+                        if Clock.t - began >= 3 and at_recick is CHALLENGE_BTN:
+                            task.texts = [TAG, CHALLENGE_BTN]     # 到站：详情页重开，按钮已是「挑战」
+
+                    task.on_click, task.sleep = on_click, sleep
+                    result = task._await_challenge(task.CARDS[0], '神龙暗域#1', go_button=go)
+                self.assertEqual([key for kind, key in task.clicks if kind == 'box'], expected)
+                self.assertEqual(result[0], entry)
+                self.assertEqual(getattr(result[1], 'name', None), '挑战' if entry == 'ready' else None)
+
     def test_time_mode_waits_settlement(self):
         """限时打满：不提前退（零退出点击），等到结算自然出现再点继续。"""
         task = self._battle_task(mode="限时打满")
@@ -2135,6 +2196,52 @@ class LoopAndResumeTest(unittest.TestCase):
         loop._alive_cards = lambda region: self.fail('仍在集结时不能排卡')
         self.assertFalse(loop._hunt_loop())
 
+    def test_wait_assembly_enters_a_few_seconds_before_the_countdown_ends(self):
+        """倒计时剩 8 秒就放行进场（开战报、换队、走图都要时间），并记下集结结束的时刻；
+        还早、或集结提示在而倒计时读不出时，照旧等到「集结中」消失，不记结束时刻。"""
+        from unittest.mock import patch
+
+        for text, left in (('集结中 00:08', 8), ('集结中00:07', 7), ('集结中 0:05', 5), ('集结中 00:09', None),
+                           ('集结中 02:25', None), ('集结中 02:2S', None), ('集结中', None)):
+            with self.subTest(text=text):
+                task = _fake_task()
+                clock = [1000.0]
+                task.ASSEMBLY_WAIT = 2
+                task.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+                task.texts = [(0.51, 0.104, text)]
+                with patch('src.tasks.AbyssShadowsTask.time.time', side_effect=lambda: clock[0]):
+                    self.assertEqual(task.wait_assembly(), 'ready' if left else 'failed')
+                self.assertEqual(task._assembly_ends, 1000.0 + left if left else None)
+
+    def test_lead_entry_holds_the_first_challenge_until_the_assembly_ends(self):
+        """倒计时剩 8 秒进场：主循环照常挑怪进场，第一场的「挑战」等集结结束（含余量）才点下去。"""
+        from unittest.mock import patch
+
+        task = self._loop_task(alive=lambda region: [task.CARDS[0]] if region == task._regions[0] else [])
+        task.wait_assembly = lambda: AbyssShadowsTask.wait_assembly(task)
+        task.texts = [*task.texts, (0.51, 0.104, '集结中 00:08')]
+        clock, tapped = [1000.0], []
+        select = task.on_click
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        def on_click(kind, key):
+            select(kind, key)
+            if kind == 'box' and key == '挑战':
+                tapped.append(clock[0])
+                task.texts = [BATTLE_HP]
+
+        def fight(card, key, **_):
+            task.texts.append(CHALLENGE_BTN)
+            entry = AbyssShadowsTask._start_challenge(task, SimpleNamespace(name='挑战'), card['type'], False)
+            return ('ok', 100) if entry == 'battle' else (entry, None)
+
+        task.sleep, task.on_click, task.fight_card = sleep, on_click, fight
+        with patch('src.tasks.AbyssShadowsTask.time.time', side_effect=lambda: clock[0]):
+            self.assertTrue(task._hunt_loop())
+        self.assertEqual(tapped, [1011.0])          # 剩 8 秒 + 3 秒余量
+
     def test_wait_assembly_ignores_single_frame_miss(self):
         """「集结中」单帧漏读：下一拍又读到 → 继续等；连续两拍不见才放行
         （单帧漏读就放行会提前开打、把活动截止算早）。"""
@@ -2746,12 +2853,17 @@ class RegionStateFrameTest(unittest.TestCase):
 
 
 def _ocr_replay_task():
+    from ok.feature.FeatureSet import FeatureSet
     from tools.ocr_audit import _create_engine
 
     engine = _create_engine(None)
+    assets = Path(REPO_ROOT) / 'assets'
     task = _vision_task(
         config={'ocr': {'default': {'lib': 'onnxocr'}}}, ocr_po_translation=None, text_fix={},
         debug=False, blocked_by_pause=lambda: False, ocr_lib=lambda lib: engine,
+        # 准备鼓等模板识别在生产里走 feature_set，回放任务同样带上
+        feature_set=FeatureSet(False, str(assets / 'coco_annotations.json'), 0.002, 0.002,
+                               default_threshold=0.8, template_folder=str(assets / 'templates')),
     )
 
     def sleep(_seconds):
@@ -3019,18 +3131,141 @@ class AbyssOcrFrameTest(unittest.TestCase):
             self.assertEqual(clicks, [task.SIDE_POINTS[region], card['click'], task.SIDE_POINTS[region]])
 
     def test_walk_only_accepts_unobscured_challenge(self):
+        """走图等待只认没被遮挡的「挑战」；已是战斗（含悬着退出确认的）或结算就报对应状态；
+        场景、怪物页（含被契灵弹窗盖住的）都不认。"""
         from unittest.mock import patch
 
         task = self.task
         with (patch.object(task, 'wait_until', side_effect=lambda cond, **kw: cond()),
               patch.object(task, 'log_warning'), patch.object(task, 'snapshot'),
               patch.object(task, '_enabled', True), patch.object(task, 'wait_click_ocr') as confirm):
-            for frame in ('269', '270', '271', '273', '276', '277', '289'):
+            for frame, expected in (('269', None), ('270', None), ('271', 'ready'), ('273', None),
+                                    ('276', 'battle'), ('277', 'settlement'), ('289', 'ready')):
                 with self.subTest(frame=frame):
                     _set_vision_frame(task, frame)
-                    _, hit = task._await_challenge(task.CARDS[0], '神龙暗域#1')
-                    self.assertEqual(getattr(hit, 'name', None), '挑战' if frame in ('271', '289') else None)
+                    entry, hit = task._await_challenge(task.CARDS[0], '神龙暗域#1')
+                    if expected in ('battle', 'settlement'):
+                        self.assertEqual((entry, hit), (expected, None))
+                    else:
+                        self.assertEqual(getattr(hit, 'name', None), '挑战' if expected else None)
             confirm.assert_not_called()
+
+    def test_fight_underway_states_on_real_frames(self):
+        """「挑战」已被点下后的画面认得出准备页、战斗（含左上悬着退出确认的）和结算；
+        场景（集结中、走图到站而详情页没重开）和怪物页（含弹窗压着的）都不算。"""
+        task = self.task
+        for frame, expected in (('359', 'prepare'), ('362', 'battle'), ('274', 'battle'), ('275', 'battle'),
+                                ('276', 'battle'), ('277', 'settlement'), ('363', None), ('268', None),
+                                ('269', None), ('270', None), ('271', None), ('289', None), ('364', None)):
+            with self.subTest(frame=frame):
+                _set_vision_frame(task, frame)
+                self.assertEqual(task._fight_underway(), expected)
+
+    def test_go_reclick_leaves_the_arrived_challenge_button_alone(self):
+        """实机取证回放：点「前往」后详情页收起走图，3 秒窗口将满时到站、按钮已是「挑战」。
+        补点只能点还看得见的「前往」，这一下留给开战流程（它先记本场身份、再认应答）。"""
+        from unittest.mock import patch
+
+        task = self.task
+        _set_vision_frame(task, '270')
+        go, = task.ocr(match=re.compile('^前往$'), box=task.box_of_screen(*task.GO_BOX))
+        clicks = []
+
+        def click(hit, **_):
+            clicks.append(hit.name)
+            if hit.name == '前往':
+                _set_vision_frame(task, '363')      # 详情页收起，角色走图
+
+        with (patch.object(task, '_enabled', True), patch.object(task, 'click_box', side_effect=click),
+              patch.object(task, 'wait_until', side_effect=lambda cond, **kw: cond()),
+              _window_clock(task) as Clock):
+            began, tick = Clock.t, task.sleep
+
+            def sleep(seconds):
+                tick(seconds)
+                if Clock.t - began >= 3:
+                    _set_vision_frame(task, '271')  # 到站：详情页重开，按钮变成「挑战」
+
+            task.sleep = sleep
+            entry, button = task._await_challenge(task.CARDS[0], '神龙暗域#1', go_button=go)
+        self.assertEqual(clicks, ['前往'])
+        self.assertEqual((entry, button.name), ('ready', '挑战'))
+
+    def test_walk_into_a_running_battle_continues_the_fight(self):
+        """取证帧回放：走图途中战斗已经开打（当前成绩已在跳）。等「挑战」的流程要认出来，
+        记下本场身份后接着看护到结算，而不是 12 秒后判失败、回庭院把这场收掉。"""
+        from unittest.mock import patch
+
+        task = self.task
+        card = next(c for c in task.CARDS if c['type'] == 'elite' and c['idx'] == 2)
+        _set_vision_frame(task, '270')
+        clicks = []
+
+        def click(hit, **_):
+            clicks.append(hit.name)
+            if hit.name == '前往':
+                _set_vision_frame(task, '362')
+
+        def read(match, box, **_):
+            return task.ocr(match=match, box=box)
+
+        with (patch.object(task, 'wait_until', side_effect=lambda cond, **kw: cond()),
+              patch.object(task, 'wait_ocr', side_effect=read),
+              patch.object(task, 'click_box', side_effect=click),
+              patch.object(task, '_ledger', AbyssLedger()), patch.object(task, '_ledger_save'),
+              patch.object(task, 'change_auto'), patch.object(task, '_fight_target', return_value=None),
+              patch.object(task, '_battle_watch', return_value=(True, 48_679)) as watch,
+              patch.object(task, '_enabled', True)):
+            self.assertEqual(task._fight_from_page(card, '黑豹暗域#3'), ('ok', 48_679))
+            self.assertEqual(task._ledger.monsters['黑豹暗域#3']['type'], 'elite')
+        self.assertEqual(clicks, ['前往'])
+        watch.assert_called_once_with({}, '黑豹暗域#3', target=None)
+
+    def test_cross_region_prompt_over_the_go_button_is_handled_as_a_prompt(self):
+        """实机取证：跨区弹窗压在怪物页上，底下的「前往」仍读得到。这时只认弹窗——目的地读得出、
+        确定只点一次，弹窗底下的按钮不算就位，也不会被再点。"""
+        from unittest.mock import patch
+
+        from src.tasks.AbyssShadowsTask import _GOTO_RE
+
+        task = self.task
+        card = next(c for c in task.CARDS if c['type'] == 'general')
+        _set_vision_frame(task, '364')
+        self.assertEqual(_GOTO_RE.search(task._popup_text()).group(1), '白藏主暗域')
+        self.assertTrue(task.ocr(match=re.compile('^前往$'), box=task.box_of_screen(*task.GO_BOX)))
+        clicks = []
+
+        def click(hit, **_):
+            clicks.append(hit.name)
+            _set_vision_frame(task, '289')
+
+        with (patch.object(task, '_enabled', True), patch.object(task, 'log_warning'),
+              patch.object(task, 'snapshot'), patch.object(task, 'click_box', side_effect=click),
+              patch.object(task, 'wait_until', side_effect=lambda cond, **kw: cond())):
+            task._await_challenge(card, '白藏主暗域#1')
+        self.assertEqual(clicks, ['确定'])
+
+    def test_assembly_countdown_is_read_only_from_the_scene_banner(self):
+        """顶栏「集结中 MM:SS」读出剩余秒数；进攻中的场景、怪物页（顶栏被系统广播盖住）和战斗页读不出。"""
+        from src.tasks.AbyssShadowsTask import _assembly_seconds_left
+
+        task = self.task
+        for frame, left in (('268', 145), ('269', 132), ('363', None), ('270', None), ('271', None),
+                            ('362', None)):
+            with self.subTest(frame=frame):
+                _set_vision_frame(task, frame)
+                self.assertEqual(_assembly_seconds_left(task._read_event_status()), left)
+
+    def test_wait_assembly_enters_during_the_last_seconds_of_the_countdown(self):
+        """真实倒计时文本驱动放行：剩余不超过提前量就返回 ready，并记下集结结束的时刻。"""
+        import time
+        from unittest.mock import patch
+
+        task = self.task
+        _set_vision_frame(task, '268')
+        with (patch.object(task, '_enabled', True), patch.object(task, 'ASSEMBLY_LEAD', 145)):
+            self.assertEqual(task.wait_assembly(), 'ready')
+            self.assertAlmostEqual(task._assembly_ends - time.time(), 145, delta=5)
 
     def test_cross_region_prompt_must_match_requested_region(self):
         from unittest.mock import patch
