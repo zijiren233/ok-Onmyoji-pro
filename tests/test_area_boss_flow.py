@@ -1,8 +1,10 @@
 """地域鬼王的挑鬼王与挑战循环：每只打一场逐只往后换、被拒与没开战的收尾口径、排除规则、难度调节。"""
+import os
 import unittest
 from itertools import chain, repeat
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tests._support import requires_ok
 
@@ -19,6 +21,9 @@ class AreaBossFlowTest(unittest.TestCase):
         AreaBossTask._fought = None
         task = AreaBossTask(SimpleNamespace(scene=None), None)
         task.config = task.default_config.copy()
+        # 当天已打名单写到临时目录，不碰真实的配置目录
+        self.state_dir = self.enterContext(TemporaryDirectory())
+        task.day_state_path = lambda name: os.path.join(self.state_dir, name)
         task.sleep = Mock()
         task.log_info = Mock()
         task.log_warning = Mock()
@@ -173,11 +178,24 @@ class AreaBossFlowTest(unittest.TestCase):
         # 选定之后就返回，排在后面的卡片不再看
         self.assertEqual(task._boss_tried, {'少林寺藏经阁'})
 
+    def saved_names(self):
+        """落盘的当天已打名单（没写过就是 None）。"""
+        from src.tasks.mixins.daily_state import DailyStateMixin
+
+        data = DailyStateMixin.load_day_state(
+            self.task.day_state_path(self.cls.FOUGHT_STATE_FILE), self.task._game_day())
+        return data.get('names') if data else None
+
     def test_a_boss_fought_today_is_not_fought_again_by_a_later_run(self):
-        """今天打过的鬼王在列表上和没打过的一个样：进程里记下来，同一天再跑不重复打，换一天清空。"""
+        """今天打过的鬼王在列表上和没打过的一个样：记下来，同一天再跑（重启过应用也一样）不重复打，
+        换一天清空。"""
         task = self.task
         task._pick_boss = Mock(side_effect=['甲', None])
         self.assertTrue(task.Battle())
+        self.assertEqual(task._fought_today(), {'甲'})
+        self.assertEqual(self.saved_names(), ['甲'])
+        # 重启应用：进程里的记录没了，从当天的名单文件里读回来
+        self.cls._fought = None
         self.assertEqual(task._fought_today(), {'甲'})
         # 同一天再跑：列表上「甲」还是金红的，但不再点，直接打下一只
         task.config['AttackNumber'] = 1
@@ -188,9 +206,28 @@ class AreaBossFlowTest(unittest.TestCase):
         task._detail_rule = Mock(return_value='治疗效果下降80%')
         self.assertTrue(task.Battle())
         task._open_card.assert_called_once_with('乙', 0.62)
-        # 换一天清空
-        self.cls._fought = ('2000-01-01', {'甲'})
+        self.assertEqual(self.saved_names(), ['乙', '甲'])
+        # 换一天清空：名单文件还是别的日子的，读回来是空集
+        from src.tasks.mixins.daily_state import DailyStateMixin
+        self.cls._fought = None
+        DailyStateMixin.save_day_state(task.day_state_path(task.FOUGHT_STATE_FILE), {'names': ['甲']}, '2000-01-01')
         self.assertEqual(task._fought_today(), set())
+
+    def test_a_fought_list_that_cannot_be_read_or_written_still_works_for_this_run(self):
+        """名单文件坏了、读不了：当空集照打；写不进去：这一次运行里照样记得，只是重启后会忘。"""
+        task = self.task
+        with open(task.day_state_path(task.FOUGHT_STATE_FILE), 'w', encoding='utf-8') as f:
+            f.write('{坏了')
+        self.assertEqual(task._fought_today(), set())
+        task._remember_fought('甲')
+        task._remember_fought('')
+        self.assertEqual(task._fought_today(), {'甲'})
+        self.assertEqual(self.saved_names(), ['甲'])
+        with patch('src.tasks.mixins.daily_state.write_json_atomic', side_effect=OSError('文件被占用')):
+            task._remember_fought('乙')
+        self.assertEqual(task._fought_today(), {'甲', '乙'})         # 这一次运行里照样记得
+        self.assertEqual(self.saved_names(), ['甲'])                 # 盘上还是上一次写进去的
+        task.log_warning.assert_called_once()
 
     def test_bounty_rules_are_read_on_the_detail_page_and_excluded_bosses_are_closed(self):
         task = self.picker(self.BOUNTY, **{'Area Boss': '悬赏', 'Exclude Rules': ['阵容限制', '回合限制']})

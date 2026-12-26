@@ -494,7 +494,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
 
         t = self._room_task()
         t.room_challenge_button = lambda: object()          # 本方是房主，已有人进队
-        t.wait_room_start_clickable = lambda wait: 'clickable'
+        t.wait_room_start_clickable = lambda wait, **kw: 'clickable'
         t._click_room_challenge = lambda: True
         t._matched_ready_up = lambda wait: 'battle'
         t._wait_battle_result = lambda: False
@@ -506,7 +506,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
     def test_room_that_cannot_be_left_ends_the_task_instead_of_looping(self):
         """没能开战又退不出房间：退房重试，连着几轮还在房间里就结束任务，不空转。"""
         t = self._room_task()
-        t.wait_room_start_clickable = lambda wait: None      # 一直没人进队
+        t.wait_room_start_clickable = lambda wait, **kw: None      # 一直没人进队
         self.assertFalse(t._matched_room_battle(Mock()))
         self.assertEqual(t.back_confirm_calls, t.STUCK_ROOM_ROUNDS - 1)   # 前两轮各退房一次
 

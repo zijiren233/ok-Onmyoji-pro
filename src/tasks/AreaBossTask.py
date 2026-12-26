@@ -7,6 +7,7 @@ from ok import TaskDisabledException
 
 from src.task_settings import configure_preset_settings, order_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.mixins.daily_state import DailyStateMixin
 from src.tasks.stop_navigation import default_return_action, queue_return_home
 
 
@@ -152,8 +153,10 @@ class AreaBossTask(BaseBattleTask):
     # 见过「每日最多挑战N个鬼王」提示的游戏日（进程内跨次启动共享，换日自动失效）：当天再跑直接收尾
     _capped_day = None
     # 今天打过、拿到奖励的鬼王名 (游戏日, {名字})，进程内跨次启动共享：列表上今天打过的和没打过的一个样，
-    # 只能自己记，同一天再跑不重复打
+    # 只能自己记，同一天再跑不重复打。名单记进按日状态文件，重启应用也还在；换一天自然作废
     _fought = None
+    FOUGHT_STATE_FILE = 'area_boss_fought.json'
+    day_state_path = staticmethod(DailyStateMixin.day_state_path)   # 当天已打名单落在配置目录里
 
     # 「排除规则」的选项值即界面文字；命中任一类别就跳过这只鬼王
     RULE_PATTERNS = {
@@ -675,10 +678,30 @@ class AreaBossTask(BaseBattleTask):
         self._close_detail()
 
     def _fought_today(self):
-        """今天这个进程里打过、拿到奖励的鬼王名；换一天清空。"""
-        if AreaBossTask._fought is None or AreaBossTask._fought[0] != self._game_day():
-            AreaBossTask._fought = (self._game_day(), set())
+        """今天打过、拿到奖励的鬼王名；换一天清空。名单从按日状态文件里读（文件缺失、是别的日子的、
+        损坏、读不了都当空集），读过一次留在进程里。"""
+        day = self._game_day()
+        if AreaBossTask._fought is None or AreaBossTask._fought[0] != day:
+            try:
+                data = DailyStateMixin.load_day_state(
+                    self.day_state_path(self.FOUGHT_STATE_FILE), day)
+            except Exception as e:
+                self.log_warning(f"读取地域鬼王已打名单失败: {e}")
+                data = None
+            AreaBossTask._fought = (day, {str(name) for name in (data or {}).get('names') or []})
         return AreaBossTask._fought[1]
+
+    def _remember_fought(self, name):
+        """打完一只记进今天的名单并落盘（名字为空就不记）。写不进去也留在进程里，这次运行照样不重复打。"""
+        if not name:
+            return
+        names = self._fought_today()
+        names.add(name)
+        try:
+            DailyStateMixin.save_day_state(self.day_state_path(self.FOUGHT_STATE_FILE),
+                                           {'names': sorted(names)}, self._game_day())
+        except Exception as e:
+            self.log_warning(f"写入地域鬼王已打名单失败: {e}")
 
     def Battle(self):
         """每只鬼王打一场：列表里挑下一只可打的 → 详情页调难度 → 锁定阵容点「挑战」→ 结算 → 回列表。
@@ -788,7 +811,7 @@ class AreaBossTask(BaseBattleTask):
             self.count += 1
             self.trigger_count += 1
             self._boss_tried.add(self._boss)
-            self._fought_today().add(self._boss)
+            self._remember_fought(self._boss)
             self._boss = None
         # 一场没打成、全是点了不开战：按失败收尾；悬赏奖励没领却一只极难度都没打成，同样算失败；
         # 其余情况（打过，或被上限提示拒了，或没有可打的）都算完成

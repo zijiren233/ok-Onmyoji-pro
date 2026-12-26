@@ -14,6 +14,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
     妖气房与御魂/觉醒/石距房相反：空房的「挑战」是金键，点了就单人开战，顶部横幅也是
     「自动开始」而非「自动离开」。所以单人身份建队后直接点；队长（填了好友）和公开房
     等人进队再点；等人等到一半房间没了，先分辨是游戏到点自动开战还是真的散房。
+    接任房主：匹配进的房有队友就替全场开战，空房不点、等匹配进人或到点自动开始。
+    队员身份只跟随，队长走了、本方被提成房主时退队。
     邀请好友、等人进队见 FriendInviterMixin，房间判据与点「挑战」见 TeamRoomMixin，
     大厅建队/匹配见 TeamHubNavigator。
     """
@@ -138,7 +140,10 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
         才按散房。"""
         return self._wait_youkai_entry(self.ROOM_DEPART_WAIT, matched=True) or 'disbanded'
 
-    def _wait_youkai_entry(self, timeout, *, matched=False, following=False):
+    def _wait_youkai_entry(self, timeout, *, matched=False, following=False, member=False):
+        """在房间里等开战。matched=匹配进的房（原房主退出后本方可能接任房主）；member=队员身份
+        （只跟随，被提成房主就报 'promoted' 让调用方退队）。返回准备/战斗/结算之一、'limit'、
+        'disbanded'、'promoted' 或 None（等到头）。"""
         host_took_over = False
         began = time.monotonic()
 
@@ -147,6 +152,8 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
             if self._stamina_recent() or self._time_up():
                 return 'limit'
             if self._still_in_room():
+                if member and self.promoted_to_host():
+                    return 'promoted'
                 # 匹配房原房主退出后本方可能接任房主：右下出现可点的「挑战」且上一场的队友
                 # 都回了房间就替全场开战。空房不点——妖气空房的「挑战」点了就单人开战，宁可
                 # 等匹配进人，到点游戏也会自动开始。点击带消失确认与补点，只发起一次
@@ -378,12 +385,18 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                     return False
                 self.log_info("进入队伍")
 
-            state = self._wait_youkai_entry(120, following=self.count > 1)
+            state = self._wait_youkai_entry(120, following=self.count > 1, member=True)
             if state == 'limit':
                 break
             if state == 'disbanded':
                 self.log_info("队伍已散，队员收工")
                 break
+            if state == 'promoted':
+                # 队长走了、本方被提成房主：队员只跟随不代为开战，退队。打过按已完成场次收工
+                self.log_info("队长离开了房间，本方接任房主；队员只跟随不代为开战，退队"
+                              + ("，按已完成的场次收工" if self.count > 1 else ""))
+                self.Back_Home()
+                return self.count > 1
             if not self._start_youkai_battle(state):
                 return False
 

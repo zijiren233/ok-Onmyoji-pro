@@ -29,7 +29,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     配置问题收尾。等不到人的房间被游戏收走（空房约 5 分钟自动离开）时回大厅重建，连续
     两轮按收工。队员原地等邀请，不进探索页面。
     匹配接任房主与公开房由 TeamRoomMixin 等人：空房不点；同一房间续场时每场回到房间
-    要等上一场一起打的队友都回来才开下一场，有人一直不回则等满宽限期按到场的人开战。
+    要等上一场一起打的队友都回来才开下一场，有人一直不回则等满宽限期按到场的人开战；
+    接任房主后房里只剩自己、房间又不公开（御魂的匹配房，路人进不来）就不再等，退房重新匹配。
+    队员身份只跟随：队长中途离开、本方被提成房主时不代为开战，退队收尾。
     「自动匹配」身份由 MatchedRoomBattleMixin 接管进房、开战与重配（_rematch_room）。
     每进一个新房间（建队、重建、重新匹配），首场结算后游戏都会问一次默认邀请/默认接受，
     连同玩法自己的弹窗一趟同帧巡检收掉；同一房间的续场不再问，也就不再等。
@@ -397,6 +399,9 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         def landing(_clicked):
             if self._stamina_recent():
                 return 'stamina'
+            if member and self.promoted_to_host():
+                # 队长走了，本方被提成房主：队员只跟随不开战，交给 Member_battle 退队收尾
+                return 'promoted'
             if following and self._still_in_room():
                 return None
             if self._battle_clear_time_visible():
@@ -758,12 +763,14 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         return self._alone_exit()
 
     def Member_battle(self):
-        """队员模式循环：跟随队长进战与结算，直至次数/时限用完。"""
+        """队员模式循环：跟随队长进战与结算，直至次数/时限用完。队长中途离开、本方被提成
+        房主时不代为开战，退队：打过就按已完成场次收工，一场没打按失败收尾。"""
         self.count = 1
         # 刚接受邀请时房间可能还在加载：等它画出来再碰阵容锁，首场的解锁才来得及
         # （自己锁着阵容时房主一点「挑战」就直接进战斗，不出准备页，预设换队就要拖到下一场）
         if not self._room_title_visible(time_out=self.MEMBER_LANDING_WAIT):
             self.log_info("接受邀请后没见到协战房间，直接等房主开战")
+        promoted = False
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("队员跟随")
@@ -774,6 +781,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                 break
             self._lock_team()
             state = self._prepare_dungeon_round()
+            if state == 'promoted':
+                promoted = True
+                self.log_info("队长离开了房间，本方接任房主；队员只跟随不代为开战，退队"
+                              + ("，按已完成的场次收工" if self.count > 1 else ""))
+                break
             if state == 'disbanded':
                 self.log_info("队伍已散，队员收工")
                 break
@@ -789,5 +801,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             self.count += 1
             self.trigger_count += 1
 
+        if promoted:
+            self._exit_with_back_confirm(self.box_of_screen(*self.EXIT_CONFIRM_BOX))
         self.Back_Home()
-        return True
+        return not promoted or self.count > 1

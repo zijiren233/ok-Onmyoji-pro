@@ -329,10 +329,10 @@ class SekijiTaskTest(unittest.TestCase):
         # 开战前等人：公开房用长等待等任意路人入队，等到可点即就位，散房原样上报
         t.config['UserStatus'] = '公开组队'
         seen = []
-        t.wait_room_start_clickable = lambda wait: seen.append(wait) or 'clickable'
+        t.wait_room_start_clickable = lambda wait, **kw: seen.append(wait) or 'clickable'
         self.assertEqual(t._gather_team(), 'ready')
         self.assertEqual(seen, [t.PUBLIC_JOIN_WAIT])
-        t.wait_room_start_clickable = lambda wait: 'disbanded'
+        t.wait_room_start_clickable = lambda wait, **kw: 'disbanded'
         self.assertEqual(t._gather_team(), 'disbanded')
 
         # 队长私房没填好友：不会有队友进队，不空等也不点，直接提示配置问题
@@ -556,7 +556,7 @@ class NianBeastTaskTest(unittest.TestCase):
             t = self._task()
             calls = []
             t.room_host_view = (lambda: True) if host else (lambda: False)
-            t.wait_room_start_clickable = lambda wait: calls.append(('wait', wait)) or state
+            t.wait_room_start_clickable = lambda wait, **kw: calls.append(('wait', wait)) or state
             t._click_room_challenge = lambda: calls.append('challenge') or True
             t.count = 1
             return t, calls
@@ -568,7 +568,7 @@ class NianBeastTaskTest(unittest.TestCase):
         self.assertTrue(t._matched_round())
         self.assertEqual(calls, [('wait', t.MATCH_ROOM_READY_WAIT), 'challenge', 'ready'])
         t, calls = room(False, 'clickable')
-        t.wait_room_start_clickable = lambda wait: calls.append(('wait', wait)) or None   # 房主一直没开战
+        t.wait_room_start_clickable = lambda wait, **kw: calls.append(('wait', wait)) or None   # 房主一直没开战
         t._matched_ready_up = lambda wait: self.fail('等到头没人开战，不该再空等准备页')
         self.assertFalse(t._matched_round())
 
@@ -580,7 +580,7 @@ class NianBeastTaskTest(unittest.TestCase):
         t = _make_task()
         t.add_text(0.122, 0.057, '协战队伍')
         t.features.append((0.95, 0.89, 'Challenge_Featrue'))
-        t.wait_room_start_clickable = lambda wait: None
+        t.wait_room_start_clickable = lambda wait, **kw: None
         t._matched_ready_up = lambda wait: self.fail('空房等到头不该再等准备页')
         t._click_room_challenge = lambda: self.fail('空房不点挑战')
         self.assertFalse(t._matched_round())

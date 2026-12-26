@@ -56,7 +56,7 @@ class MatchedRoomBattleMixin:
                     # 退房重新匹配，不按失败收场；连着几次退了还在房间里就不再空转
                     stuck_rooms += 1
                     if stuck_rooms >= self.STUCK_ROOM_ROUNDS:
-                        self.log_warning(f"连续 {stuck_rooms} 轮没能开战且退不出房间，结束任务", notify=True)
+                        self.log_warning(f"连续 {stuck_rooms} 轮进房后没能开战，结束任务", notify=True)
                         return False
                     self.log_warning("房间仍在但没能开战（房主未开打或无人进队），退房重新匹配")
                     self._exit_with_back_confirm(self.box_of_screen(*self.EXIT_CONFIRM_BOX))
@@ -89,15 +89,21 @@ class MatchedRoomBattleMixin:
         self._round_entered = False
         if page in ('room', 'rejoin'):
             # 本方是房主视角（右下有「挑战」键，空房时是灰键）时等有人进队再点；队员视角没有
-            # 这个键，这里等的是房主开战（房间消失）或散房
+            # 这个键，这里等的是房主开战（房间消失）或散房。等人中途被提成房主的也在这里接着当房主：
+            # 房里有队友就开战；只剩自己、空房的键是灰的、房间又不公开（御魂的匹配房）就不再等，
+            # 报 'leave' 退房重配
             host = self.room_host_view()
             self._round_host = host
             state = self.wait_room_start_clickable(
-                self.MATCH_ROOM_READY_WAIT if host else (self.MATCH_MEMBER_ROOM_WAIT or self.MATCH_READY_WAIT))
+                self.MATCH_ROOM_READY_WAIT if host else (self.MATCH_MEMBER_ROOM_WAIT or self.MATCH_READY_WAIT),
+                leave_if_closed=True)
             if state == 'limit':
                 return False
             if state == 'clickable':
                 self._click_room_challenge()
+            elif state == 'leave':
+                self.log_info("接任房主，但房里没有别人、房间不公开，退房重新匹配")
+                return False
             elif state is None:
                 # 等到头房里还是没人（本方是房主）或房主一直没开战：不会再有人开战，
                 # 不必再空等一段准备页，直接交给调用方退房重配

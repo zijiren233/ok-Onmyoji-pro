@@ -38,12 +38,19 @@ class TeamRoomMixin:
     # 房主开战前等队友回房：续场回到房间，房里队友不少于上一场开战时的人数才点「挑战」。
     # 有人迟迟不回（退队了），等满这么多秒就按到场的开战
     TEAM_RETURN_GRACE = 30
+    # 房间底栏的「权限 …」：所有人=路人能从大厅列表和匹配进房；不公开（仅邀请）、仅好友和阴阳寮=进不来
+    ROOM_PERMISSION_BOX = (0.27, 0.885, 0.58, 0.955)
+    # 接任房主后房里只剩自己、空房的「挑战」是灰键、房间又不公开：连续这么久还是没人就不再等
+    # （匹配流程退房重新匹配）
+    CLOSED_ROOM_GRACE = 8
     # 进房登记（_mark_room_entered）：_room_since 进房时刻，等人窗口按房间剩余寿命封顶，
     # 开战离房时作废；_room_fresh 新房间标记，这一间的首场结算后要收默认邀请这类
     # 每间房只问一次的弹窗；_room_team_size 这间房上一场开战时的队友数（0=还没开过）
     _room_since = None
     _room_fresh = False
     _room_team_size = 0
+    # 这一段等人里「房主、房里没人、挑战是灰键、房间不公开」从哪一刻起一直成立（每次等人开始时清零）
+    _closed_alone_since = None
 
     def _mark_room_entered(self):
         """进了一个新房间（建队进房、队员接受邀请、重新匹配进房都要登记）：上一间房的
@@ -125,6 +132,34 @@ class TeamRoomMixin:
         return self.find_one('Challenge_Featrue', threshold=0.7,
                              box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX))
 
+    def room_open_to_all(self):
+        """房间的权限是不是「所有人」（路人能从大厅列表和匹配进房）。读不到权限字样按公开算：
+        宁可多等一会儿，也不把等得到人的房当成没人来。"""
+        hits = self.ocr(match=re.compile(r'所有人|不公开|仅邀请|好友|阴阳寮'),
+                        box=self.box_of_screen(*self.ROOM_PERMISSION_BOX)) or []
+        return not hits or any('所有人' in hit.name for hit in hits)
+
+    def promoted_to_host(self):
+        """本来是队员，右下却出现了房主才有的「挑战」键：队长走了，游戏把本方提成了房主。
+        连着两拍都看到才算——单帧误认不至于把好好跟着的队退了。"""
+        if not self.room_host_view():
+            return False
+        self.sleep(0.5)
+        return bool(self._room_title_on() and self.room_host_view())
+
+    def _alone_in_closed_room(self):
+        """接任房主后卡死的房间：本方是房主、房里没有别人、空房的「挑战」是灰键（开不了战）、
+        房间又不公开（路人进不来）——等到头也不会有人来、也开不了战。连续满 CLOSED_ROOM_GRACE 秒
+        才算（刚进房、刚接任的头几拍队友位可能还没画出来）；计时从每段等人开始时算，中途有人
+        进来就作废重计。"""
+        if not (self.room_host_view() and not self.room_teammate_count()
+                and not self.challenge_button_gold() and not self.room_open_to_all()):
+            self._closed_alone_since = None
+            return False
+        now = time.monotonic()
+        self._closed_alone_since = now if self._closed_alone_since is None else self._closed_alone_since
+        return now - self._closed_alone_since >= self.CLOSED_ROOM_GRACE
+
     def room_challenge_ready(self, waited=0.0):
         """房主现在该开战了：挑战键可点，且该来的队友都回到了房间；否则 None。
 
@@ -173,12 +208,14 @@ class TeamRoomMixin:
             self.log_warning("协战房间找不到可点的「挑战」按钮")
         return started
 
-    def wait_room_start_clickable(self, timeout):
+    def wait_room_start_clickable(self, timeout, leave_if_closed=False):
         """等该来的队友回到房间、房主可以开战。空房不点：挑战键可点且队友到齐才算，
         到齐的口径见 room_challenge_ready。返回 'clickable'、'limit'（时限/体力到点）、
-        'disbanded'（房间没了；房间收走后另有去处的玩法经 _room_departed 改报）或 None
-        （等到头人没到齐）。"""
+        'disbanded'（房间没了；房间收走后另有去处的玩法经 _room_departed 改报）、'leave'
+        （leave_if_closed=True 时：接任房主后房里只剩自己、开不了战也没人来，见 _alone_in_closed_room）
+        或 None（等到头人没到齐）。"""
         began = time.monotonic()
+        self._closed_alone_since = None
 
         def state():
             if self._stamina_recent() or self._time_up():
@@ -187,6 +224,8 @@ class TeamRoomMixin:
                 return self._room_departed()
             if self.room_challenge_ready(waited=time.monotonic() - began):
                 return 'clickable'
+            if leave_if_closed and self._alone_in_closed_room():
+                return 'leave'
             return None
 
         return self.wait_until(state, time_out=timeout, settle_time=0, raise_if_not_found=False,
