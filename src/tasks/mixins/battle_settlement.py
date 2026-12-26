@@ -80,9 +80,10 @@ class BattleSettlementMixin:
         for name in ('Battle_Success', 'Battle_Failure'):
             if hit := self.find_one(name, threshold=0.9, box=self.B(name), frame=frame):
                 return name, hit
-        # 御魂掉落展示页只有「点击屏幕继续」和宝箱，没有式神等级行，走不进下面的经验页判据
-        if button := self.find_one(['Battle_Finish', 'Battle_Finish_Soul'], threshold=0.7,
-                                   box=self.B('Battle_Finish'), frame=frame):
+        # 御魂掉落展示页只有「点击屏幕继续」和宝箱，没有式神等级行，走不进下面的经验页判据。
+        # 两个模板在普通奖励页上同时过阈，取最高置信的那一个（不逐个告警「命中太多」）
+        if button := self.find_best_feature(['Battle_Finish', 'Battle_Finish_Soul'], threshold=0.7,
+                                            box=self.B('Battle_Finish'), frame=frame):
             return 'reward', button
         if read_secret_rank and (page := self._secret_settlement(frame)):
             return page
@@ -91,7 +92,8 @@ class BattleSettlementMixin:
         if read_tip:
             tip = self.ocr(match=self.CONTINUE_TIP_RE, box=self.box_of_screen(*self.CONTINUE_TIP_BOX), frame=frame)
             if tip:
-                # 庭院也有同样的继续提示。至少两个式神等级才能确认是战斗经验页；
+                # 提示文字本身不专属：庭院一类页面的底部也有继续类提示，措辞还会随活动变。
+                # 至少两个式神等级才能确认是战斗经验页；
                 # 石距组队页的 LV 行比常规结算高约 8% 高度，框需上探到 0.36。
                 levels = self.ocr(match=re.compile(r'^LV\.?\s*\d+', re.I),
                                   box=self.box_of_screen(0.20, 0.36, 0.92, 0.60), frame=frame)
@@ -129,7 +131,7 @@ class BattleSettlementMixin:
             elif polls % 4 == 0 and self.ocr(match=self.CONTINUE_TIP_RE,
                                              box=self.box_of_screen(*self.CONTINUE_TIP_BOX), frame=frame):
                 # 打过之后出现的「点击屏幕继续」就是结算提示：奖励展示页中央的样式会随
-                # 皮肤和活动换，不靠它认。经验页判据里的等级行是为了排除庭院的同名提示，
+                # 皮肤和活动换，不靠它认。经验页判据里的等级行是为了排除别处的同名提示，
                 # 「这场刚打过」同样能排除。排在每轮探测的空档上，不抢在既有判据前面
                 return 'reward', self.CONTINUE_TAP_RECT
             return None

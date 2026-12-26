@@ -208,6 +208,17 @@ class CoopActionFallbackTest(unittest.TestCase):
         self.assertEqual([c for c in task.clicks if c[0] == 'ocr'], [('ocr', '拒绝')])
         self.assertTrue(any('组队/匹配进行中' in msg and kw.get('notify') for msg, kw in logs), logs)
 
+    def test_a_stuck_invite_popup_only_pushes_once_in_a_team_session(self):
+        """弹窗赖着不走（拒绝没点上）时每拍都会再检出：日志照记，推送一分钟内只发一条。"""
+        task = self._task(global_table={'Coop Invite': '接受'}, task_config={'UserStatus': '自动匹配'})
+        task.texts = [(0.5, 0.08, '协助悬赏封印'), (0.7, 0.65, '接受'), (0.7, 0.85, '拒绝')]
+        logs = []
+        task.log_info = lambda msg, **kw: logs.append((msg, kw))
+        for _ in range(3):
+            self.assertTrue(task.handle_coop_invite())
+        self.assertEqual(sum('组队/匹配进行中' in msg for msg, kw in logs), 3)
+        self.assertEqual(sum(bool('组队/匹配进行中' in msg and kw.get('notify')) for msg, kw in logs), 1)
+
 
 @_requires_ok
 class TowerRes3StaminaBranchTest(unittest.TestCase):

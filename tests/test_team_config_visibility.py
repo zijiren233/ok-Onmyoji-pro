@@ -197,6 +197,7 @@ class TeamSettingsTest(unittest.TestCase):
         task = self.task(ExperienceYoukaiTask)
         task.click_relative = Mock()
         task.box_of_screen = Mock()
+        task.ocr = Mock(return_value=[])                 # 面板关着：页签标题读不到
         task.wait_click_ocr = Mock(return_value=True)
         task.wait_ocr = Mock(return_value=[Mock()])
         task.ocr_and_click = Mock(return_value=True)

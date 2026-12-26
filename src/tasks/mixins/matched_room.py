@@ -62,12 +62,11 @@ class MatchedRoomBattleMixin:
 
     def _rejoin_matched_room(self, match):
         """重新匹配后按新房间的实际锁态开战。"""
-        self.invalidate_lineup_lock()
         if self.count > 1:
             self.log_info("战斗结束后已不在房间，回主页重新匹配")
             self.in_home_and_back()
         if match():
-            self._mark_room_entered()     # 新的一间房：首场结算后默认邀请这类询问会再来一次
+            self._mark_room_entered()     # 新的一间房：首场后的默认邀请会再来一次，锁态重新认
             return True
         return False
 
@@ -75,9 +74,9 @@ class MatchedRoomBattleMixin:
         """房间内等人到齐再开战；已开战或结算的续场直接接手。"""
         self._round_entered = False
         if page in ('room', 'rejoin'):
-            # 本方是房主时等有人进队再点「挑战」（空房键是灰的，点了只弹提示）；队员视角
-            # 没有挑战键，这里等的是房主开战（房间消失）或散房
-            host = bool(self.room_challenge_button())
+            # 本方是房主视角（右下有「挑战」键，空房时是灰键）时等有人进队再点；队员视角没有
+            # 这个键，这里等的是房主开战（房间消失）或散房
+            host = self.room_host_view()
             state = self.wait_room_start_clickable(
                 self.MATCH_ROOM_READY_WAIT if host else self.MATCH_READY_WAIT)
             if state == 'limit':

@@ -537,7 +537,8 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             return self.Lock_team(confirm_box, lock=True, confirm=confirm)
         return True
 
-    # 阵容锁两种图标的模板：闭合挂锁=已锁，敞开挂锁=未锁（各玩法各一对，同一次匹配里一起找）
+    # 阵容锁两种图标的模板：闭合挂锁=已锁，敞开挂锁=未锁（各玩法各一对，同一次匹配里一起找）。
+    # 同一帧上几个都会过阈，取最高置信的那一个
     LOCK_NAMES = ["Soul_Lock", "Lock", "Areaboss_Lock", "RealmRaid_Lock", "Secret_Lock", "Challenge_Lock"]
     NOT_LOCK_NAMES = ["Soul_Not_Lock", "Not_Lock", "Areaboss_Not_Lock", "RealmRaid_Not_Lock",
                       "Secret_Not_Lock", "Challenge_Not_Lock"]
@@ -546,9 +547,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         """当前帧上阵容锁图标的状态：'locked' / 'unlocked'；两种图标都没读到返回 None。
         只读不点，给调用方在动手前先等图标画出来、或自己决定要不要等翻转用。"""
         box = self.box_of_screen(*confirm_box)
-        if self.find_one(self.LOCK_NAMES, threshold=0.8, box=box):
+        if self.find_best_feature(self.LOCK_NAMES, threshold=0.8, box=box):
             return 'locked'
-        return 'unlocked' if self.find_one(self.NOT_LOCK_NAMES, threshold=0.8, box=box) else None
+        return 'unlocked' if self.find_best_feature(self.NOT_LOCK_NAMES, threshold=0.8, box=box) else None
 
     def Lock_team(self, confirm_box: tuple, lock: bool = True, confirm: float = 0):
         """切换战斗准备界面的阵容锁：锁定=点挑战直接开打；解锁=出现准备界面（可换预设）。
@@ -558,14 +559,14 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         self.invalidate_lineup_lock()
         box = self.box_of_screen(*confirm_box)
         for _attempt in range(3):
-            if res := self.find_one(self.LOCK_NAMES, threshold=0.8, box=box):
+            if res := self.find_best_feature(self.LOCK_NAMES, threshold=0.8, box=box):
                 if lock:
                     self.log_info("检测到阵容已锁定")
                     return True
                 self.click(res)
                 self.log_info("已解锁阵容")
                 return False
-            if res := self.find_one(self.NOT_LOCK_NAMES, threshold=0.8, box=box):
+            if res := self.find_best_feature(self.NOT_LOCK_NAMES, threshold=0.8, box=box):
                 if not lock:
                     self.log_info("保持解锁阵容")
                     return False
@@ -573,7 +574,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 self.log_info("点击阵容锁")
                 if confirm <= 0:
                     return True
-                if self.wait_until(lambda: self.find_one(self.LOCK_NAMES, threshold=0.8, box=box),
+                if self.wait_until(lambda: self.find_best_feature(self.LOCK_NAMES, threshold=0.8, box=box),
                                    time_out=confirm, settle_time=0, raise_if_not_found=False):
                     return True
                 self.log_warning("点了阵容锁但没翻到已锁态，再试一次")
@@ -599,7 +600,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
     PREP_PANEL_GROUP_BOX = (0.02, 0.26, 0.135, 0.90)
     PREP_PANEL_NAME_BOX = (0.20, 0.30, 0.31, 0.88)
     PREP_PANEL_GO_BOX = (0.27, 0.88, 0.40, 0.97)
-    # 单人和妖气组队的准备页面板共用滑块行程，仅用于回顶。
+    # 准备页面板共用滑块行程（单人、妖气组队、御魂组队同一面板），仅用于回顶。
     PREP_PANEL_SCROLLBAR = (0.534, 0.560, 0.3868, 0.8237)
     # 返回箭头盲点区：式神录（37/38/218 灯笼罩式，亮区 x0.021-0.064/y0.021-0.104）与
     # 准备页（219 圆钩式，~(0.035,0.045)）左上箭头无独立模板特征，返回走盲点 + 落地复验。

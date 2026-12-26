@@ -325,6 +325,40 @@ class PrepPageSwapTest(unittest.TestCase):
         self.assertFalse(t._lock_team())
         t.Lock_team.assert_not_called()
 
+    def test_a_member_waits_for_the_room_to_be_drawn_before_touching_the_lock(self):
+        """队员刚接受邀请时房间可能还在加载：等房间标题出来再解锁，首场才来得及出准备页换队
+        （队长建队、自动匹配进房都有这一步）。等不到房间（房主已经开战）也不耽搁后面的进战等待。"""
+        from unittest.mock import Mock
+
+        t = self._soul()
+        t.config['UserStatus'] = '队员'
+        t.remove_text('协战队伍')
+        t.features = [t.features[-2]]                 # 队员视角：右下没有「挑战」
+
+        def room_drawn(match=None, box=None, time_out=0, **kw):
+            for _ in range(5):                        # 真身逐拍轮询到出现或超时
+                polls.append(time_out)
+                if len(polls) >= 3:
+                    t.add_text(0.122, 0.057, '协战队伍')   # 第三拍房间画出来了
+                    return t.ocr(match=match, box=box)
+            return None
+
+        polls = []
+        t.wait_ocr = room_drawn
+        t._prepare_dungeon_round = Mock(return_value=None)
+        self.assertFalse(t.Member_battle())
+        self.assertEqual(polls, [t.MEMBER_LANDING_WAIT] * 3)
+        t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=False, confirm=2)
+
+        gone = self._soul()
+        gone.config['UserStatus'] = '队员'
+        gone.remove_text('协战队伍')
+        gone.wait_ocr = lambda *a, **kw: None          # 房主点得快，根本没见到房间
+        gone._prepare_dungeon_round = Mock(return_value=None)
+        self.assertFalse(gone.Member_battle())
+        gone._prepare_dungeon_round.assert_called_once()
+        gone.Lock_team.assert_not_called()
+
     def test_prep_page_is_swapped_once_before_the_ready_drum(self):
         from unittest.mock import Mock
 
@@ -361,6 +395,32 @@ class PrepPageSwapTest(unittest.TestCase):
         t.wait_battle_start = Mock()
         self.assertIsNone(t._prepare_dungeon_round())
         t.wait_battle_start.assert_not_called()      # 不拿当前阵容硬打
+        self.assertFalse(t._prep_preset_done)
+        # 结束前先点左上箭头退回房间：准备页是 Back_Home 的死角，留在这一页收尾穿不出去
+        self.assertEqual(t.rect_clicks, [t.box_of_screen(*t.PREP_BACK_RECT)])
+
+    def test_solo_never_swaps_on_a_prep_page(self):
+        """单人用的是各层专用队伍，在选层页换好直接进战；通用队伍名还留着（填了专用队伍后
+        设置里那一行会隐藏，存着的值还在）也不该在准备页把它换掉。"""
+        t = _make_task(SoulZonesTask, UserStatus='单人',
+                       **{'Preset Enable': True, 'Team Name': '魂土', 'Moans Team': '悲鸣队'})
+        self.assertEqual(t._dungeon_team_name(), '悲鸣队')
+        self.assertFalse(t._prep_swap_pending())
+        t.config['UserStatus'] = '队长'
+        self.assertTrue(t._prep_swap_pending())
+
+    def test_a_prep_page_that_never_shows_leaves_only_a_short_grace_to_the_battle_wait(self):
+        """等准备页等到头（既没出准备页也没进战）：这段等待已经花掉，只给后面的开战等待留
+        一小段余量，不再把整个窗口原样再给一遍（队员侧要两段 300 秒才报未确认进战）。"""
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        t = self._soul()
+        t.new_ready_drum_check = Mock(return_value=lambda: None)
+        t.wait_until = lambda check, **kw: None
+        clock = iter((0.0, 300.0))                   # 进等待时 0 秒，等到头 300 秒
+        with patch('src.tasks.BaseTeamDungeonTask.time', SimpleNamespace(monotonic=lambda: next(clock))):
+            self.assertEqual(t._prep_preset_swap(300, lambda clicked: None), (True, t.TEAM_START_TIMEOUT))
         self.assertFalse(t._prep_preset_done)
 
     def test_matched_room_swaps_on_the_prep_page_too(self):
@@ -435,8 +495,9 @@ class LeaderWaitTest(unittest.TestCase):
 
     def test_returning_friends_get_a_grace_before_the_first_reinvite(self):
         """续场回到房间：没到位的好友多半还在回房路上，头 30 秒不重发邀请（重发会打开
-        邀请面板挡住队友位），过点再按没收到邀请重发；窗口太短等不到就只等不重发。"""
-        for total, slices, invites in ((120, [20] * 6, 4), (45, [20, 20, 5], 0)):
+        邀请面板挡住队友位），过点再按没收到邀请重发——宽限不是按 20 秒一片凑的，第二片
+        切到 30 秒为止；窗口太短等不到就只等不重发。"""
+        for total, slices, invites in ((120, [20, 10, 20, 20, 20, 20, 10], 4), (45, [20, 10, 15], 0)):
             with self.subTest(total=total):
                 t = self._leader(**{'Team Wait': total})
                 t.add_text(*self.SLOT_1, '甲')
@@ -445,6 +506,19 @@ class LeaderWaitTest(unittest.TestCase):
                 self.assertIsNone(t._wait_teammates_ready(['甲', '乙'], returning=True))
                 self.assertEqual(seen, slices)
                 self.assertEqual(len(t.invited), invites)
+
+    def test_entering_a_new_room_forgets_the_confirmed_lineup_lock(self):
+        """换了一间房：上一间确认过的阵容锁不算数（重建的房起始未必是锁着的），新房重新认；
+        队友数、房间时刻也一并归零。"""
+        t = self._leader()
+        t._mark_room_entered()
+        t._room_team_size = 2
+        t._confirmed_lineup = ('room', t.LOCK_BOX)
+        t._mark_room_entered()
+        self.assertIsNone(t._confirmed_lineup)
+        self.assertEqual(t._room_team_size, 0)
+        self.assertTrue(t._room_fresh)
+        self.assertIsNotNone(t._room_since)
 
     def test_reinvite_time_counts_against_the_wait_window(self):
         """重发要逐个翻页签找人，离线好友一轮要几十秒：耗时计入等待窗，到点不再重发。"""
@@ -524,10 +598,11 @@ class LeaderWaitTest(unittest.TestCase):
         t._reinvite_missing(['甲', '乙'], boxes)
         self.assertEqual(t.invited, [('甲', t.INVITE_SLOT_POINTS[1])])
 
-    def _inviter(self, rosters, joins=None, **config):
+    def _inviter(self, rosters, joins=None, stuck=False, **config):
         """真邀请链 + 邀请面板桩。rosters={页签: [昵称…]}：点空位打开面板停在第一页，点页签
         换页并换名单，点名单里的名字再点「邀请」=发出邀请、面板关闭；joins={昵称: 队友位}
-        里的昵称收到邀请后出现在那一位。返回 (任务, 面板关着时被搜过的页签)。"""
+        里的昵称收到邀请后出现在那一位；stuck=点了「邀请」面板也不关（邀请没发出去）。
+        返回 (任务, 面板关着时被搜过的页签)。"""
         joins = joins or {}
         t = _make_task(SoulZonesTask, UserStatus='队长', **{'Friend 1': '甲', 'Friend 2': '乙', **config})
         tabs = list(rosters)
@@ -550,7 +625,8 @@ class LeaderWaitTest(unittest.TestCase):
             elif key == (0.6, 0.79):                     # 点「邀请」：面板关闭
                 if invited[-1] in joins:
                     room.append((0.50 + 0.33 * joins[invited[-1]], 0.18, invited[-1]))
-                show(None)
+                if not stuck:
+                    show(None)
 
         def wait_click_ocr(box=None, match=None, **kw):
             if not state['tab']:
@@ -584,6 +660,13 @@ class LeaderWaitTest(unittest.TestCase):
         t, closed = self._inviter(rosters, joins={'乙': 1}, **{'Friend 1 Tab': '跨区'})
         self.assertTrue(t._invite_one('乙', t.INVITE_SLOT_POINTS[1], t.INVITE_CONFIRM_BOXES[1], t.config['FindMode']))
         self.assertEqual(self._tab_clicks(t, rosters), ['好友', '跨区', '寮友'])    # 乙 没指定：列表顺序
+        for name, point, box, want in (('甲', 0, t.INVITE_CONFIRM_BOXES[0], ['跨区']),
+                                       ('乙', 1, t.INVITE_CONFIRM_BOXES[1], ['寮友'])):
+            with self.subTest(friend=name):                              # 两位好友各搜各的页签
+                t, closed = self._inviter(rosters, joins={name: point},
+                                          **{'Friend 1 Tab': '跨区', 'Friend 2 Tab': '寮友'})
+                self.assertTrue(t._invite_one(name, t.INVITE_SLOT_POINTS[point], box, t.config['FindMode']))
+                self.assertEqual(self._tab_clicks(t, rosters), want)
 
     def test_an_unanswered_invite_does_not_search_the_other_tabs(self):
         """邀请发出后对方 20 秒没进队：面板已经关了，对方是还没接受、不在别的页签里——
@@ -594,6 +677,17 @@ class LeaderWaitTest(unittest.TestCase):
         self.assertEqual(self._tab_clicks(t, rosters), ['跨区'] * 3)      # 三次重试各只搜指定的那一页
         self.assertEqual(closed, [])
         self.assertEqual([key for kind, key in t.clicks if key == (0.6, 0.79)], [(0.6, 0.79)] * 3)
+
+    def test_a_panel_left_open_by_a_failed_send_is_not_reopened(self):
+        """点了「邀请」面板却没关（名字没点上、「邀请」点空）：重试时不再点空位「+」——面板
+        开着时那一下会落在面板里的好友列表上点到别人；直接在开着的面板里接着找。"""
+        rosters = {'好友': ['路人'], '跨区': ['甲']}
+        t, closed = self._inviter(rosters, stuck=True, **{'Friend 1 Tab': '跨区'})
+        self.assertFalse(t._invite_one('甲', t.INVITE_SLOT_POINTS[0], t.INVITE_CONFIRM_BOXES[0], t.config['FindMode']))
+        opened = [key for kind, key in t.clicks if kind == 'rel' and key == (0.5, 0.35)]
+        self.assertEqual(len(opened), 1)                                 # 只在头一次点开面板
+        self.assertEqual(self._tab_clicks(t, rosters), ['跨区'] * 3)
+        self.assertEqual(closed, [])
 
     def test_leader_exits_without_starting_when_a_friend_never_arrives(self):
         t = self._leader()
@@ -718,6 +812,7 @@ class DefaultInviteTest(unittest.TestCase):
         return patch('src.tasks.mixins.navigation.time', _Time)
 
     def _settle(self, task):
+        task.ready_drum_button = lambda rect=None: None    # 还在房间里：没有准备鼓
         task._room_fresh = True
         with self._drive(task):
             task._after_settle()
@@ -790,8 +885,10 @@ class DefaultInviteTest(unittest.TestCase):
 
         t = _make_task(SoulZonesTask, UserStatus='队员')          # 登记了默认接受：窗口是长的那档
         drum = [None]
+        logs = []
         t.ready_drum_button = lambda rect=None: drum[0]
         t.battle_result_visible = lambda: True                     # 上一场的结算页还没散
+        t.log_info = lambda msg, **kw: logs.append(msg)
         t._room_fresh = True
         with self._drive(t):
             t._after_settle()
@@ -803,6 +900,7 @@ class DefaultInviteTest(unittest.TestCase):
             t._after_settle()
             self.assertLess(navigation.time.monotonic() - spent, 2)
         self.assertEqual(t.clicks, [])
+        self.assertTrue(any('不再等' in msg for msg in logs), logs)   # 不说成「没有出现待处理的弹窗」
         t.add_text(0.122, 0.057, '协战队伍')                       # 还在房间里：读得到鼓也不算
         self.assertFalse(t._left_room_for_battle())
 
@@ -835,6 +933,18 @@ class DefaultInviteTest(unittest.TestCase):
                 t.sweep_prompts = lambda prompts, **kw: waits.append(kw['wait']) or []
                 self._settle(t)
                 self.assertEqual(waits, [wait])
+
+    def test_a_matched_host_without_any_prompt_does_not_wait_the_long_member_window(self):
+        """自动匹配成了房主、一个弹窗都没出现（队友在结算前就走了，游戏不会再问默认邀请）：
+        房主视角不会被问「默认接受」，照短窗口等，不陪队员侧的长窗口干等。"""
+        t = _make_task(SoulZonesTask, UserStatus='自动匹配')
+        waits = []
+        t.sweep_prompts = lambda prompts, **kw: waits.append(kw['wait']) or []
+        t.ready_drum_button = lambda rect=None: None
+        self._settle(t)                                             # 队员视角：默认接受可能晚来
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))         # 房主视角
+        self._settle(t)
+        self.assertEqual(waits, [t.MEMBER_CONFIRM_TIMEOUT, t.SETTLE_PROMPT_WAIT])
 
     def test_treasure_goes_first_and_each_prompt_is_handled_once(self):
         """御魂首场后「发现宝藏」弹窗可能和默认邀请叠着出现：一趟巡检都收掉，宝藏先点。"""

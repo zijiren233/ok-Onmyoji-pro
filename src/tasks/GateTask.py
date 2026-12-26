@@ -14,7 +14,7 @@ _ROUND_RE = re.compile(r'^第\s*([1-9][0-9]?)\s*轮$')
 class GateTask(BaseBattleTask):
     """从阴阳寮进入阴界之门，按设置选择起始轮和结束轮。"""
 
-    TEAM_SESSION = True  # 协战房间多人玩法，休息/摸鱼/抖动一律不做
+    TEAM_SESSION = True  # 协战房间多人玩法：休息/摸鱼不做（等待的抖动和走神停顿照做）
 
     README = """## 任务说明
 阴界之门每周五至周日 17:00–23:00 开放，每天可挑战一次。

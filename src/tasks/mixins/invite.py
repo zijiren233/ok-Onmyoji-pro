@@ -134,6 +134,9 @@ class FriendInviterMixin:
                 return tab if tab in self.FINDMODE_TABS else None
         return None
 
+    # 邀请面板的页签标题带：面板开着时这里读得到「好友/跨区/寮友」，关着时房间这一带只有队友昵称
+    INVITE_TAB_BOX: tuple[float, float, float, float] = (0.25, 0.09, 0.62, 0.22)
+
     def _invite_one(self, f: str, invite_xy: tuple, confirm_box: tuple, findmode, base_tabs=None) -> bool:
         """邀请单个好友：invite_xy=(x,y) 邀请按钮位置，confirm_box 该好友进队后昵称出现的
         区域；逐页签查找，整体最多重试 3 次。
@@ -144,10 +147,16 @@ class FriendInviterMixin:
         关了，每页都要白等到超时），直接进入下一次重试。"""
         name = re.compile(re.escape(f))
         first = self._friend_tab_hint(f) or findmode
+        tabs = self._invite_tabs(base_tabs, first)
+        tab_box = self.box_of_screen(*self.INVITE_TAB_BOX)
+        tab_headers = re.compile('^(?:' + '|'.join(map(re.escape, tabs)) + ')$')   # 整词才是页签标题
         for attempt in range(3):
-            self.click_relative(*invite_xy, after_sleep=1)
-            for tab in self._invite_tabs(base_tabs, first):
-                if self.wait_click_ocr(match=re.compile(tab), box=self.box_of_screen(0.25, 0.09, 0.62, 0.22),
+            # 面板开着就不再点空位「+」：邀请真发出去时面板会自己关上，没发出去（名字没点上、
+            # 「邀请」点空）面板还开着，这一下会落在面板里的好友列表上点到别人
+            if not self.ocr(match=tab_headers, box=tab_box):
+                self.click_relative(*invite_xy, after_sleep=1)
+            for tab in tabs:
+                if self.wait_click_ocr(match=re.compile(tab), box=tab_box,
                                        time_out=6, raise_if_not_found=False):
                     if self.ocr_and_click(name, time_out=3, box=self.box_of_screen(0.26, 0.24, 0.74, 0.75)):
                         self.click_relative(0.60, 0.79, after_sleep=1)
@@ -214,13 +223,17 @@ class FriendInviterMixin:
         self.log_info(f"等好友进队，上限 {left:g} 秒，未到的每 {self.REINVITE_INTERVAL} 秒重发邀请{note}")
         spent = 0.0
         while left > 0:
-            state = self.wait_until(arrival, time_out=min(left, self.REINVITE_INTERVAL), settle_time=0,
+            slice_ = min(left, self.REINVITE_INTERVAL)
+            if returning and spent < reinvite_after:
+                # 续场宽限不是按 20 秒一片凑的：最后一片切到宽限点为止，到点就重发
+                slice_ = min(slice_, reinvite_after - spent)
+            state = self.wait_until(arrival, time_out=slice_, settle_time=0,
                                     raise_if_not_found=False, post_action=lambda: self.sleep(0.5))
             if state:
                 return state
-            spent += min(left, self.REINVITE_INTERVAL)
-            left -= min(left, self.REINVITE_INTERVAL)
-            if left >= self.REINVITE_INTERVAL and spent > reinvite_after:
+            spent += slice_
+            left -= slice_
+            if left >= self.REINVITE_INTERVAL and spent >= reinvite_after:
                 # 重发要逐个翻页签找人，离线的好友一轮要几十秒：耗时计入等待窗，
                 # 且只在还够再等一片时才重发
                 began = time.monotonic()

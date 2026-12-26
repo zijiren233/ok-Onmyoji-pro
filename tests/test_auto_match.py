@@ -555,7 +555,7 @@ class NianBeastTaskTest(unittest.TestCase):
         def room(host, state):
             t = self._task()
             calls = []
-            t.room_challenge_button = (lambda: object()) if host else (lambda: None)
+            t.room_host_view = (lambda: True) if host else (lambda: False)
             t.wait_room_start_clickable = lambda wait: calls.append(('wait', wait)) or state
             t._click_room_challenge = lambda: calls.append('challenge') or True
             t.count = 1

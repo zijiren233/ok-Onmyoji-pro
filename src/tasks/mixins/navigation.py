@@ -447,7 +447,12 @@ class HomeNavMixin:
         action = self._coop_action()
         team = self._in_team_session()
         if team:
-            self.log_info("检测到协助悬赏封印邀请：组队/匹配进行中，拒绝（接受会离开队伍）", notify=True)
+            message = "检测到协助悬赏封印邀请：组队/匹配进行中，拒绝（接受会离开队伍）"
+            if time.time() - getattr(self, '_coop_team_notify_at', 0.0) >= self.COOP_NOTIFY_INTERVAL:
+                self._coop_team_notify_at = time.time()
+                self.log_info(message, notify=True)
+            else:
+                self.log_info(message)      # 同一张弹窗赖着不走（拒绝没点上）：日志照记，推送不刷屏
         else:
             self.log_info(f"检测到协助悬赏封印邀请，自动{action}")
         if self.wait_click_ocr(match=re.compile(action),
@@ -546,6 +551,8 @@ class HomeNavMixin:
 
     # 门禁关键词单源（测试同引）：宽框一次 OCR 覆盖五类弹窗，命中后各自处理函数复核再操作
     COOP_GATE_RE = re.compile('协助悬赏封印|在其他设备.{0,2}登录|印记获得|体力不足|购买体力|体力补给|未使用加成|再次打开')
+    # 多人会话里拒绝协作邀请的推送间隔（秒）：弹窗赖着不走时每拍都会再检出，推送只发一条
+    COOP_NOTIFY_INTERVAL = 60
 
     def _coop_gate(self):
         """通用弹窗拦截门禁（协作/挤下线/印记/体力/加成询问），挂载于点击、滑动及

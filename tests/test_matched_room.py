@@ -319,6 +319,25 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertEqual(t.in_home_calls, 1)
         t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=True, confirm=2)
 
+    def test_an_alone_host_in_an_empty_room_waits_for_teammates_like_a_host(self):
+        """匹配成的房主独自在空房：「挑战」是灰键，但仍是房主视角——按房主的 60 秒等人窗口等，
+        到头报「房里一直没人进队」；不当成队员去等房主开战（120 秒，日志还说反）。"""
+        t = self._room_task(in_room=True)
+        t.frame = GreyFrame()                                     # 全灰帧：键色读作灰键
+        t.features.append((0.95, 0.89, "Challenge_Featrue"))      # 键还在：房主视角
+        windows, says = [], []
+
+        def waiting(check, time_out=0, **kw):
+            windows.append(time_out)
+            return None                                           # 等到头没人进队
+
+        t.wait_until = waiting
+        t.log_info = lambda msg, **kw: says.append(msg)
+        self.assertFalse(t._matched_round())
+        self.assertEqual(windows, [t.MATCH_ROOM_READY_WAIT])
+        self.assertIn("房里一直没人进队", says)
+        self.assertEqual(t.clicks, [])
+
     def test_first_match_leaves_an_unreadable_lock_alone_and_reads_it_again_next_round(self):
         """刚进房锁图标还认不出：不碰锁，也不记成已确认——下一场开战前再认一次，认出来才锁。"""
         t = self._room_task(in_room=False)

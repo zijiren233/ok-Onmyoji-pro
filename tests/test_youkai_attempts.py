@@ -518,6 +518,20 @@ class CancelMatchAndRotationTest(unittest.TestCase):
         t._wait_and_click_settle = lambda rect=None: False
         self.assertFalse(t._matched_battle_loop())
 
+    def test_youkai_matched_loop_registers_the_room_it_matched_into(self):
+        """匹配进房要登记成新房间：上一间房「上一场开战时的队友数」不带进这一间——否则新房
+        人少时，房主开战会被当成续场有人没回，白等 30 秒宽限。"""
+        t = _make_task(GoldYoukaiTask, UserStatus='自动匹配', AttackNumber=1)
+        t.add_text(0.06, 0.93, '预设')
+        t._room_team_size = 4                    # 上一间房开战时有 4 个队友
+        t._room_fresh = False
+        t._hub_match_room = lambda: True
+        t.wait_battle_start = lambda observe, **kw: ('battle', False)
+        t._wait_and_click_settle = lambda rect=None: False
+        self.assertFalse(t._matched_battle_loop())
+        self.assertEqual(t._room_team_size, 0)
+        self.assertTrue(t._room_fresh)
+
     def test_hub_room_open_hub_fail_no_select(self):
         """进大厅失败即 False，不触目标选择。"""
         t = _make_task(GoldYoukaiTask)

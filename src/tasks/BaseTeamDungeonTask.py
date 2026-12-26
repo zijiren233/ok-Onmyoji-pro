@@ -38,6 +38,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     （_apply_alone_page_preset，面板几何见 PANEL_* 类属性）；队长/队员模式在
     组队房间内没有换队入口（房间换队已确认为伪需求），预设=任务开始时在式神录
     应用御魂（_apply_preset_souls，与斗技/妖气/秘闻同口径），失败即结束任务。
+    开了 PREP_PRESET_SWAP 的玩法（御魂）另在首场的战斗准备页左下「预设」面板换一次
+    出战式神；锁定阵容时点「挑战」不出准备页，所以首场前先解锁房间阵容（_lock_team）。
     """
 
     # 子类按副本覆盖的差异参数
@@ -292,12 +294,17 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         prompts = self._settle_prompts()
         # 长窗口是给可能晚一点才出现的「默认接受」留的：登记了它才等这么久。自动匹配
         # 两边的询问都登记（进房前不知道本方是哪一边），设成「每次询问」的队员一个都不会
-        # 被问，照普通的短窗口等
-        wait = self.MEMBER_CONFIRM_TIMEOUT if self._sees_default_accept() else self.SETTLE_PROMPT_WAIT
+        # 被问，照普通的短窗口等；进了房主视角（右下有「挑战」键）同样不会被问，队友在
+        # 结算前走了更是一个弹窗都没有，也不陪长窗口
+        wait = (self.MEMBER_CONFIRM_TIMEOUT
+                if self._sees_default_accept() and not self.room_host_view() else self.SETTLE_PROMPT_WAIT)
         # 队员还在收弹窗时房主可能已经开战：准备页或战斗一出现就不等了，赶紧去点准备
         handled = self.sweep_prompts(prompts, wait=wait, gone=None if solo else self._left_room_for_battle)
         if prompts and not handled:
-            self.log_info("结算后没有出现待处理的弹窗")
+            if not solo and self._left_room_for_battle():
+                self.log_info("已经被带离房间（房主开战或到点自动开战），首场后的弹窗不再等")
+            else:
+                self.log_info("结算后没有出现待处理的弹窗")
 
     def _left_room_for_battle(self):
         """别人开的战已经把本方带离房间的判据：房间标题不在了，并且准备页的亮「准备」鼓
@@ -381,8 +388,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             self.log_warning('未确认进入组队副本战斗或结算')
         return state
 
-    # 进房刚落位时房间标题先到、左下阵容锁图标晚一拍才画出来：等它画出来的上限（秒）
-    LOCK_ICON_WAIT = 3
+    # 进房刚落位时房间标题先到、左下阵容锁图标晚一拍才画出来：等它画出来的上限（秒）。
+    # 只有认不出图标时才会等满，正常落位第一二拍就过去
+    LOCK_ICON_WAIT = 5
+    # 队员接受邀请后等房间画出来的上限（秒），与队长建队后确认进房的窗口同口径
+    MEMBER_LANDING_WAIT = 8
 
     def _lock_team(self, lock: bool = True):
         """同一房间续场时沿用已确认的阵容锁，一间房只认一次。首场要在准备页换队时反过来
@@ -413,10 +423,11 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         return check_room()
 
     def _prep_swap_pending(self):
-        """本场开战前要不要在准备页换队：玩法有这个面板、预设开着且填了队伍名、本次运行
-        还没换过。"""
+        """本场开战前要不要在准备页换队：组队身份、玩法有这个面板、预设开着且填了队伍名、
+        本次运行还没换过。单人不在其列——单人用的是各层专用队伍，在选层页换好了直接进战。"""
         name = str(self.config.get("Team Name") or "").strip()
-        return (self.PREP_PRESET_SWAP and not self._prep_preset_done
+        return (self.PREP_PRESET_SWAP and self.config.get("UserStatus") != "单人"
+                and not self._prep_preset_done
                 and bool(self.config.get(self.PRESET_ENABLE_KEY)) and bool(name))
 
     def _prep_preset_swap(self, wait, passed):
@@ -433,15 +444,25 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                 return 'passed'
             return bool(drum()) or None
 
-        if self.wait_until(page, time_out=wait, settle_time=0, raise_if_not_found=False,
-                           post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL)) is not True:
+        def left():
+            return max(wait - (time.monotonic() - began), self.TEAM_START_TIMEOUT)
+
+        found = self.wait_until(page, time_out=wait, settle_time=0, raise_if_not_found=False,
+                                post_action=lambda: self.sleep(self.BATTLE_POLL_INTERVAL))
+        if found is None:
+            # 等到头既没出准备页也没进战：这段等待已经花掉，只给后面的开战等待留一小段余量，
+            # 不把整个窗口再给一遍（队员侧要两段 300 秒才报未确认进战）
+            return True, left()
+        if found is not True:
             return True, wait
         if not self.prep_panel_swap(team_name, str(self.config.get("Group Name") or "").strip()):
             self.log_warning(f"{self.PRESET_PAGE_NAME}准备页「预设」面板换队失败（找不到队伍或面板未响应），结束任务")
             self.snapshot(f'{self.PRESET_PAGE_NAME}-准备页预设换队失败')
+            # 先点左上箭头退回房间：准备页是 Back_Home 的死角（穿不出去，收尾会一路等到重启游戏）
+            self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
             return False, 0
         self._prep_preset_done = True
-        return True, max(wait - (time.monotonic() - began), self.TEAM_START_TIMEOUT)
+        return True, left()
 
     def _wait_battle_result(self):
         """关闭本场结算，胜利画面和奖励页都消失后才计数。"""
@@ -613,6 +634,10 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     def Member_battle(self):
         """队员模式循环：跟随队长进战与结算，直至次数/时限用完。"""
         self.count = 1
+        # 刚接受邀请时房间可能还在加载：等它画出来再碰阵容锁，首场的解锁才来得及
+        # （锁定阵容时房主一点「挑战」就直接开打，不出准备页，预设换队就要拖到下一场）
+        if not self._room_title_visible(time_out=self.MEMBER_LANDING_WAIT):
+            self.log_info("接受邀请后没见到协战房间，直接等房主开战")
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("队员跟随")

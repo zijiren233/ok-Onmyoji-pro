@@ -11,7 +11,7 @@ from src.tasks.battle_readings import ConsecutiveThreshold, read_battle_score
 
 class HuntTask(BaseBattleTask):
     COUNT_DRIVEN = False   # 非次数驱动：一场打完即收工，移除无效的「挑战时限」选项
-    TEAM_SESSION = True     # 寮内狩猎战是多人玩法（带协战、全寮一起打），休息/摸鱼/抖动一律不做
+    TEAM_SESSION = True     # 寮内狩猎战是多人玩法（带协战、全寮一起打）：休息/摸鱼不做（等待的抖动和走神停顿照做）
     # ---------- 换队：狩猎战详情页底部「队伍预设」面板 ----------
     # （1920x1080）量取：入口在页面底部「阴阳术/队伍预设/式神录」图标行，
     # 面板居中弹出：左栏分组（默认分组-分组7 连续可见到 y≈0.80 且可滚动）、

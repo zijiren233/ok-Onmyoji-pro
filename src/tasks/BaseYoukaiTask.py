@@ -432,13 +432,15 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
                 if self.count > 1:
                     self.log_info("战斗结束后已不在房间，回主页重新匹配")
                     self.Back_Home()
-                if not self._hub_match_room():
+                matched = self._hub_match_room()
+                if not matched:
                     if getattr(self, '_attempts_exhausted', False):
                         # 匹配被角标否决=今日已打完：按完成收工
                         self._attempts_exhausted = False
                         self.log_warning(f"{self.DUNGEON_LABEL}今日次数已用完，收工", notify=True)
                         break
                     return False
+                self._mark_room_entered()     # 新的一间房：上一间的队友数不算，别当成续场有人没回
             state = (self._wait_youkai_entry(self.MATCH_ROOM_AUTO_START_TIMEOUT, matched=True)
                      if page in ('room', 'rejoin') else page)
             if state == 'limit':

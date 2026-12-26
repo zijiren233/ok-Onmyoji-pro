@@ -239,7 +239,9 @@ class HuntResultFrameTest(VisionFrameTest):
                             return result
 
                 task.wait_until = poll
-                self.assertEqual(task.wait_battle_start(task._hunt_entry_state), (state, bool(clicks)))
+                # 鼓面确认窗按时间计，机器负载高时两拍之间会超过窗口长度：钉住时钟只留帧数口径
+                with patch("src.tasks.mixins.battle_entry.time", SimpleNamespace(monotonic=lambda: 0.0)):
+                    self.assertEqual(task.wait_battle_start(task._hunt_entry_state), (state, bool(clicks)))
                 self.assertEqual(pressed, clicks)
 
     def test_hunt_score_identifies_battle_when_controls_are_hidden(self):

@@ -46,9 +46,18 @@ class TeamRoomMixin:
     _room_team_size = 0
 
     def _mark_room_entered(self):
-        """进了一个新房间（建队进房、队员接受邀请、重新匹配进房都要登记）。"""
+        """进了一个新房间（建队进房、队员接受邀请、重新匹配进房都要登记）：上一间房的
+        队友数、确认过的阵容锁都不再算数。"""
         self._room_since = time.monotonic()
         self._room_fresh = True
+        self._room_team_size = 0
+        self.invalidate_lineup_lock()
+
+    def _humanize_reset(self):
+        """每轮运行入口：房间状态清零，上一轮运行停在哪间房不带进这一轮。"""
+        super()._humanize_reset()
+        self._room_since = None
+        self._room_fresh = False
         self._room_team_size = 0
 
     def _room_title_visible(self, time_out=6):

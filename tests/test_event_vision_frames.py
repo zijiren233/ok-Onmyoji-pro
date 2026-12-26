@@ -230,15 +230,17 @@ class EventVisionFrameTest(VisionFrameTest):
     def test_continue_tip_after_a_fought_battle_is_a_settlement_page_whatever_it_looks_like(self):
         """奖励展示页中央的样式会随皮肤和活动换，展示物模板认不出时靠上下文兜底：这场读过
         战斗中的操作按钮之后出现的「点击屏幕继续」就是结算提示；点掉一层结算页之后再出现的
-        是下一层。照样点掉，不看等级行也不看样式。没打过就出现的同名提示不认（庭院也有）。"""
+        是下一层。照样点掉，不看等级行也不看样式。没打过就出现的同名提示不认（别处也可能有）。"""
         task = self.task(SoulZonesTask)
-        real_find_one = task.find_one
+        real_find_feature = task.find_feature
 
-        def find_one(names, **kw):                      # 展示物换了样式：达摩和宝箱模板都不中
-            names = [names] if isinstance(names, str) else list(names)
-            return None if any('Battle_Finish' in name for name in names) else real_find_one(names, **kw)
+        def find_feature(feature_name, **kw):          # 展示物换了样式：达摩和宝箱模板都不中
+            names = [feature_name] if isinstance(feature_name, str) else list(feature_name)
+            if any('Battle_Finish' in name for name in names):
+                return []
+            return real_find_feature(feature_name, **kw)
 
-        task.find_one = find_one
+        task.find_feature = find_feature
         task.snapshot = Mock()
         taps = []
 
