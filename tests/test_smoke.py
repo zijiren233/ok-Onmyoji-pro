@@ -372,6 +372,7 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         from src.tasks.HuntTask import HuntTask
         from src.tasks.RealmRaidTask import RealmRaidTask
         from src.tasks.SecretTask import SecretTask
+        from src.tasks.ShardChallengeTask import ShardChallengeTask
         from src.tasks.SoulZonesTask import SoulZonesTask
         from src.tasks.UberBossTask import UberBossTask
         from src.tasks.WantedQuestsTask import WantedQuestsTask
@@ -388,7 +389,7 @@ class MigrationAndBootstrapTest(unittest.TestCase):
         # 页面「队伍预设」面板类（已接入）：开关 + 队伍名 + 分组名
         panel_tasks = (AreaBossTask, GoryouRealmTask, HeroTask, HuntTask, WantedQuestsTask,
                        AwakeTask, SoulZonesTask, RealmRaidTask, BondlingTask, ExploreRaidLoopTask,
-                       GateTask)
+                       GateTask, ShardChallengeTask)
         for cls in panel_tasks:
             t = cls(_stub_executor(), None)
             for key in ("Preset Enable", "Team Name", "Group Name"):

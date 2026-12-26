@@ -7,12 +7,13 @@ from ok import TaskDisabledException
 
 from src.task_settings import configure_preset_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
+from src.tasks.mixins.shard_page import ShardPageMixin
 from src.tasks.secret_realm import is_race_layer_table, leave_race_layer_table
 from src.tasks.stop_navigation import queue_return_home
 from src.tasks.wanted_stop import wanted_return_action
 
 
-class WantedQuestsTask(BaseBattleTask):
+class WantedQuestsTask(ShardPageMixin, BaseBattleTask):
     COUNT_DRIVEN = False   # 非次数驱动（按悬赏清单），移除无效的「挑战时限」选项
     # 每张卡的横向范围。点插画上半部打开详情，避开下方邀请好友的加号。
     CARD_ROWS = {
@@ -35,12 +36,7 @@ class WantedQuestsTask(BaseBattleTask):
     _list_shift = 0.0       # 当前卡片网格相对固定卡位的横移（归一化，右移为正）
     _list_swipe_ok = False  # 本次运行里列表拖动成功过（之后拖不动就按到头处理，不算手势失效）
     _list_visited = False   # 本次运行里进过列表（之后没翻过页就不必再左拖确认首页）
-    # 碎片副本底部的「阴阳术」「队伍预设」「式神录」可能被 OCR 合成一行。
-    _PRESET_ENTRY_BOX = (0.60, 0.92, 0.88, 1.0)     # 底部图标行整排文字
-    _PRESET_ENTRY_POINT = (0.742, 0.90)             # 入口图标中心（OCR 框偏低，点图标不点文字框）
-    _PRESET_GROUP_BOX = (0.435, 0.21, 0.52, 0.90)   # 面板左栏分组列（默认分组~分组7 整列）
-    _PRESET_NAME_BOX = (0.54, 0.19, 0.67, 0.78)     # 预设卡片名称列（右界避开人数/菜单图标列；下界含第 4 位卡名）
-    _PRESET_GO_BOX = (0.66, 0.765, 0.75, 0.845)     # 面板底部「出战」按钮
+
     README = """## 悬赏封印
 悬赏每天 5 点和 18 点刷新。任务逐页领取可领奖励，打开未封印的卡片查看可挑战的地点。
 ## 挑战路线
@@ -897,11 +893,9 @@ class WantedQuestsTask(BaseBattleTask):
                     return False
                 self.count += 1
                 continue
-            self.click_box(entry[0], after_sleep=1)
-
-            if not self.wait_ocr(match=re.compile('挑战'),
-                                 box=self.box_of_screen(0.83, 0.79, 0.94, 0.90),
-                                 raise_if_not_found=False, time_out=5):
+            # 页面量取与开打动作在 ShardPageMixin（式神碎片任务共用）：点页签等到「挑战」，
+            # 按设置在页面「队伍预设」面板换队，锁阵容点「挑战」
+            if not self.open_shard_tab():
                 self.log_warning("碎片副本页未出现「挑战」，跳过该卡")
                 if not self._back_to_wanted():
                     return False
@@ -913,30 +907,13 @@ class WantedQuestsTask(BaseBattleTask):
                 if not self._back_to_wanted():
                     return False
                 break
-            self.sleep(1)
-            team_name = self._preset_swap_team()
-            if team_name:
-                # 碎片副本页底部「队伍预设」面板换队出战（同时替换御魂和队伍）；
-                # 失败按失败收尾，绝不按当前阵容硬打（未开开关/未填名=不换队直接打）
-                group_name = str(self.config.get("Group Name") or "").strip()
-                if not self.switch_team_by_page_preset(team_name, group_name=group_name):
-                    self.log_warning("碎片副本页「队伍预设」面板换队失败（找不到队伍或面板未响应），结束任务")
-                    return False
-            # 锁定阵容，下一场可直接开战。换队当场可能重置锁态：补锁等翻转确认；
-            # 未换队的续卡自动确认成功后沿用已锁阵容，不再每卡重检
-            if team_name:
-                self.Lock_team((0.82, 0.66, 0.96, 0.8), confirm=2)
-            else:
-                self.lock_lineup_while_auto_pending((0.82, 0.66, 0.96, 0.8))
-            self.sleep(1)
-            self.click_rect_random((0.83, 0.80, 0.93, 0.89))  # 挑战
-
-            state = self.prepare_battle(first_battle=self.trigger_count == 1)
-            if not state and self.ocr(match=re.compile('挑战'),
-                                      box=self.box_of_screen(0.83, 0.79, 0.94, 0.90)):
-                # 挑战点击落空仍留在副本页（战斗未开始无弃场代价）：快速失败，
+            if self.shard_preset_swap() is False:
+                # 换队失败按失败收尾，绝不按当前阵容硬打
+                self.log_warning("碎片副本页「队伍预设」面板换队失败，结束任务")
+                return False
+            if self.start_shard_battle(what="碎片副本") is None:
+                # 「挑战」补点后按钮仍在（战斗未开始无弃场代价）：快速失败，
                 # 不再坠入 Find_finish 空等整个 BattleTime 后误报「战斗超时」
-                self.log_warning("碎片副本「挑战」点击未生效（按钮仍在），结束任务", screenshot=True)
                 return False
             res = self.Find_finish(self.BattleTime)
             if res == 2:

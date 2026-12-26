@@ -167,6 +167,7 @@ config = {
         ["src.tasks.SoulZonesTask", "SoulZonesTask"],
         ["src.tasks.SougenbiTask", "SougenbiTask"],
         ["src.tasks.ExplorationTask", "ExplorationTask"],
+        ["src.tasks.ShardChallengeTask", "ShardChallengeTask"],
         ["src.tasks.ExploreRaidLoopTask", "ExploreRaidLoopTask"],
         ["src.tasks.AwakeTask", "AwakeTask"],
         ["src.tasks.GoryouRealmTask", "GoryouRealmTask"],

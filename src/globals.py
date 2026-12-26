@@ -19,6 +19,7 @@ logger = Logger.get_logger(__name__)
 # 自动登录/自动恢复）；新增可编排任务在下方同时补 import 与表项。
 from src.tasks.DailyTask import DailyTask
 from src.tasks.ExplorationTask import ExplorationTask
+from src.tasks.ShardChallengeTask import ShardChallengeTask
 from src.tasks.DelegationTask import DelegationTask
 from src.tasks.SoulZonesTask import SoulZonesTask
 from src.tasks.SougenbiTask import SougenbiTask
@@ -65,6 +66,7 @@ TASK_MAP = {
     "战斗-八岐大蛇": SoulZonesTask,
     "战斗-业原火": SougenbiTask,
     "战斗-困难二十八": ExplorationTask,
+    "战斗-式神碎片": ShardChallengeTask,
     "战斗-困28突破循环": ExploreRaidLoopTask,
     "战斗-御灵": GoryouRealmTask,
     "战斗-契灵之境": BondlingTask,
