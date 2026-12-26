@@ -28,11 +28,11 @@ class HumanizeMixin:
     # 单人会话开启后，按独立时钟（_idle_next_at / _rest_next_at）分别触发主页摸鱼与战斗间隙短休；
     # 摸鱼的触发点 = 主页锚点（in_home_and_back 落位后顺路判断，见 idle_at_home_anchor）+
     # 少数循环任务的显式调用点；队长、队员及多人玩法（TEAM_SESSION）通过 humanize_allowed 统一禁用。
-    # 多人会话里只保留等待的节拍抖动（±8%，见 sleep）：摸鱼、休息、走神停顿一律不做，
-    # 任何新的调用点（含强制模式的摸鱼）都要先过 humanize_allowed。
+    # 多人会话里只保留等待的节拍抖动（±8%）和走神停顿（见 sleep，仿人类行为不分单多人）：
+    # 摸鱼、休息一律不做，任何新的调用点（含强制模式的摸鱼）都要先过 humanize_allowed。
     _IDLE_CLOCK = '_idle_next_at'
     _REST_CLOCK = '_rest_next_at'
-    TEAM_SESSION = False    # 多人玩法任务类置 True：与身份无关，摸鱼、休息、走神停顿一律不做
+    TEAM_SESSION = False    # 多人玩法任务类置 True：与身份无关，摸鱼、休息一律不做
 
     # 伪装人类的三个独立配置项（取代旧的 "1,10,25" 打包字符串）：
     # 开关单独一个 bool，间隔下/上限各自一个整数，关闭时通过 sub_configs 隐藏数值行。
@@ -40,8 +40,9 @@ class HumanizeMixin:
     HUMANIZE_DEFAULTS = {'Humanize Enable': True, 'Humanize Min': 10, 'Humanize Max': 25,
                          'Evidence Shots': True}
     HUMANIZE_DESCRIPTION = {
-        'Humanize Enable': '伪装人类总开关：单人模式下按下方间隔随机休息、庭院摸鱼，等待时长加抖动；'
-                           '队长、队员、自动匹配、公开组队等多人玩法全程不做',
+        'Humanize Enable': '伪装人类总开关：单人模式下按下方间隔随机休息、庭院摸鱼；'
+                           '队长、队员、自动匹配、公开组队等多人玩法不做休息和摸鱼。'
+                           '等待时长的抖动和偶尔的走神停顿不受本开关影响，单人多人都做',
         'Humanize Min': '两次休息/摸鱼之间的最小间隔（分钟）',
         'Humanize Max': '两次休息/摸鱼之间的最大间隔（分钟）',
         'Evidence Shots': '留证截图：在说不清画面长什么样的异常节点（识别失败、点击没反应、被弹窗打断等）'
@@ -198,8 +199,8 @@ class HumanizeMixin:
         # _kicked_offline 不在此处清零，由 _coop_gate 确认弹窗消失后清除
 
     def humanize_allowed(self):
-        """单人/多人闸门：仅非多人玩法且 UserStatus 为单人时返回 True，允许休息、摸鱼与走神停顿。
-        多人会话（取反）里只剩等待的节拍抖动，见 sleep。"""
+        """单人/多人闸门：仅非多人玩法且 UserStatus 为单人时返回 True，允许休息与摸鱼。
+        多人会话（取反）里等待仍有节拍抖动和走神停顿，见 sleep。"""
         if self.TEAM_SESSION:
             return False
         return str(self.config.get("UserStatus") or "单人") == "单人"
@@ -225,9 +226,9 @@ class HumanizeMixin:
     def sleep(self, timeout):
         """对 >=0.05s 的等待加入拟人抖动：对数正态幅度伸缩（单人 ±15%，多人
         玩法/组队状态减半 ±8%——多人同步点更敏感但也不能零抖动地整拍发送）；
-        >=30s 的长等待仅向上浮动以保证下限；>=0.8s 的等待小概率额外停顿模拟
-        走神，只在没有同队的人时做。节拍抖动不依赖「Humanize Enable」：固定节拍的
-        暴露面与开关无关；走神停顿是否做只看是不是多人会话。"""
+        >=30s 的长等待仅向上浮动以保证下限；>=0.8s 的等待小概率额外停顿模拟走神。
+        节拍抖动和走神停顿都是仿人类行为：单人和多人会话都做，也不依赖「Humanize Enable」
+        ——固定节拍的暴露面与开关无关；多人会话里不做的是休息和摸鱼，见 humanize_allowed。"""
         if timeout >= 0.05:
             status = str(self.config.get("UserStatus") or "单人") if isinstance(self.config, dict) else "单人"
             team = self.TEAM_SESSION or status != "单人"
@@ -236,7 +237,7 @@ class HumanizeMixin:
                 timeout *= random.uniform(1.0, 1.0 + amp)
             else:
                 timeout *= math.exp(random.gauss(0, amp))
-                if not team and timeout >= 0.8 and random.random() < 0.07:
+                if timeout >= 0.8 and random.random() < 0.07:
                     timeout += random.uniform(0.2, 0.6)  # 走神停顿
         return super().sleep(timeout)
 

@@ -42,7 +42,7 @@ def _stub_class():
 
 @requires_ok
 class SleepJitterTest(unittest.TestCase):
-    """等待抖动：下限、幅度边界、多人减半、走神停顿只在没有同队的人时做。"""
+    """等待抖动：下限、幅度边界、多人减半、走神停顿单人多人都做。"""
 
     def setUp(self):
         self.stub_cls = _stub_class()
@@ -89,12 +89,12 @@ class SleepJitterTest(unittest.TestCase):
         self.assertLess(abs(mean - 2.0), 0.3)
 
     def test_team_session_half_amplitude(self):
-        """多人会话只剩 σ=0.08 的节拍抖动，没有走神停顿：同样取到 ±2σ 都落在 0.75~1.3。"""
-        sigmas, value = self._pinned(1.0, team=True)
+        """多人会话的节拍抖动减半到 σ=0.08（这里先不算走神停顿）：取到 ±2σ 都落在 0.75~1.3。"""
+        sigmas, value = self._pinned(1.0, team=True, wander=False)
         self.assertEqual(sigmas, [0.08])
         self.assertAlmostEqual(value, math.exp(0.16))             # ≈1.17
         self.assertLess(value, 1.3)
-        sigmas, value = self._pinned(1.0, team=True, z=-2.0)
+        sigmas, value = self._pinned(1.0, team=True, z=-2.0, wander=False)
         self.assertAlmostEqual(value, math.exp(-0.16))            # ≈0.85
         self.assertGreaterEqual(value, 0.75)
 
@@ -107,7 +107,8 @@ class SleepJitterTest(unittest.TestCase):
         """身份不是「单人」时与整任务多人同口径：σ 用 0.08。"""
         for role in ('队长', '队员', '自动匹配', '公开组队'):
             with self.subTest(role=role):
-                self.assertEqual(self._pinned(1.0, config={'UserStatus': role}), ([0.08], math.exp(0.16)))
+                self.assertEqual(self._pinned(1.0, config={'UserStatus': role}, wander=False),
+                                 ([0.08], math.exp(0.16)))
         self.assertEqual(self._pinned(1.0, config={'UserStatus': '单人'})[0], [0.15])
         self.assertEqual(self._pinned(1.0, config={'UserStatus': '队长'}, team=True)[0], [0.08])
 
@@ -115,16 +116,17 @@ class SleepJitterTest(unittest.TestCase):
         """钉死随机源：节拍抖动取中位（高斯 0），走神判定恒成立、停顿取上限 0.6 秒。"""
         return self._pinned(timeout, config, team, z=0.0)[1]
 
-    def test_mind_wandering_pause_only_without_teammates(self):
-        """走神停顿只在没有同队的人时做：多人玩法任务、或身份不是「单人」时，等待就是节拍抖动本身。"""
-        self.assertAlmostEqual(self._pinned_sleep(1.0), 1.6)                               # 单人：1.0 + 走神 0.6
-        self.assertAlmostEqual(self._pinned_sleep(1.0, config={'UserStatus': '单人'}), 1.6)
-        for role in ('队长', '队员', '自动匹配', '公开组队'):
-            with self.subTest(role=role):
-                self.assertAlmostEqual(self._pinned_sleep(1.0, config={'UserStatus': role}), 1.0)
-        self.assertAlmostEqual(self._pinned_sleep(1.0, team=True), 1.0)
-        self.assertAlmostEqual(self._pinned_sleep(1.0, team=True, config={'UserStatus': '单人'}), 1.0)
-        self.assertAlmostEqual(self._pinned_sleep(0.7), 0.7)        # 不到 0.8 秒的等待本来就不走神
+    def test_mind_wandering_pause_in_every_session(self):
+        """走神停顿是仿人类行为，和摸鱼不是一回事：单人、多人玩法任务、身份不是「单人」
+        时照样会走神，也不看「Humanize Enable」；不到 0.8 秒的等待本来就不走神。"""
+        sessions = [(False, None), (False, {'UserStatus': '单人'}), (True, {'UserStatus': '单人'})]
+        sessions += [(False, {'UserStatus': role, 'Humanize Enable': enable})
+                     for role in ('队长', '队员', '自动匹配', '公开组队') for enable in (True, False)]
+        for team, config in sessions:
+            with self.subTest(team=team, config=config):
+                self.assertAlmostEqual(self._pinned_sleep(1.0, config, team), 1.6)      # 1.0 + 走神 0.6
+        self.assertAlmostEqual(self._pinned_sleep(0.7), 0.7)
+        self.assertAlmostEqual(self._pinned_sleep(0.7, {'UserStatus': '队长'}), 0.7)
 
 
 @requires_ok

@@ -3,7 +3,7 @@
 不启动窗口、不截图、不连接游戏：按注册表实例化全部任务，钉住哪些任务是多人玩法、
 每种身份下闸门（HumanizeMixin.humanize_allowed）必须是关的，并沿着每条摸鱼路径走到头：
 - 整任务多人的玩法（TEAM_SESSION）与按身份区分的任务里的每一个非「单人」身份：到时的摸鱼、
-  强制摸鱼、战斗间隙短休、走神停顿都不做，协作邀请一律拒绝；
+  强制摸鱼、战斗间隙短休都不做，协作邀请一律拒绝；等待里的走神停顿是仿人类行为，哪种会话都照做；
 - 新增带多人身份的任务会自动进这份名单；新增整任务多人的玩法要在 TEAM_SESSION_TASKS 登记，
   登记了却没标 TEAM_SESSION 会失败。
 需 ok-script 框架环境运行（缺失时整模块跳过）。
@@ -111,8 +111,8 @@ class MultiplayerNeverHumanizesTest(unittest.TestCase):
                 closed += not task.humanize_allowed()
         self.assertEqual(closed, MULTIPLAYER_SESSIONS)      # 名单里每个多人身份都走到了
 
-    def test_no_idle_rest_or_mind_wandering_in_multiplayer_sessions(self):
-        """多人会话里把两条时钟拨到已到期也不摸鱼、不短休；强制摸鱼被拒；等待没有走神停顿。"""
+    def test_no_idle_or_rest_in_multiplayer_sessions(self):
+        """多人会话里把两条时钟拨到已到期也不摸鱼、不短休；强制摸鱼被拒。"""
         import src.tasks.mixins.humanize as hm
 
         for name, cls, role in _sessions():
@@ -134,8 +134,18 @@ class MultiplayerNeverHumanizesTest(unittest.TestCase):
                     self.assertEqual(task.idle_humanize(force=True), (None, 'team_session'))
                     self.assertEqual(task.idle_humanize(force='stare'), (None, 'team_session'))
                     self.assertEqual(done, [])
+
+    def test_mind_wandering_pause_stays_in_every_session(self):
+        """走神停顿是仿人类行为，和摸鱼不是一回事：多人玩法任务、身份不是「单人」时照样会走神。"""
+        import src.tasks.mixins.humanize as hm
+
+        for name, cls, role in _sessions():
+            with self.subTest(task=name, role=role):
+                task = _configure(cls, role)
+                slept = []
+                with _capture_sleeps(task, slept), patch.object(hm, 'random', _PinnedRandom()):
                     task.sleep(1.0)
-                    self.assertEqual(done, [1.0])                    # 单人会话这里是 1.6（多了走神停顿）
+                self.assertEqual(slept, [1.6])                       # 1.0 + 走神停顿 0.6
 
     def test_multiplayer_sessions_decline_coop_invites(self):
         """多人会话里协作邀请一律拒绝，哪怕全局设置是接受；没有同队的人时照设置走。"""
