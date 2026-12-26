@@ -79,7 +79,9 @@ class BattleSettlementMixin:
         for name in ('Battle_Success', 'Battle_Failure'):
             if hit := self.find_one(name, threshold=0.9, box=self.B(name), frame=frame):
                 return name, hit
-        if button := self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish'), frame=frame):
+        # 御魂掉落展示页只有「点击屏幕继续」和宝箱，没有式神等级行，走不进下面的经验页判据
+        if button := self.find_one(['Battle_Finish', 'Battle_Finish_Soul'], threshold=0.7,
+                                   box=self.B('Battle_Finish'), frame=frame):
             return 'reward', button
         if read_secret_rank and (page := self._secret_settlement(frame)):
             return page

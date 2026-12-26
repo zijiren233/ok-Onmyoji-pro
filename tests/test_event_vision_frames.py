@@ -3,7 +3,7 @@
 from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE
-from tests._vision_frames import VisionFrameTest
+from tests._vision_frames import VisionFrameTest, requires_local_frames
 
 if OK_AVAILABLE:
     from src.feature_boxes import BOX
@@ -14,6 +14,7 @@ if OK_AVAILABLE:
     from src.tasks.OrchidsTask import OrchidsTask
     from src.tasks.RealmRaidTask import RealmRaidTask
     from src.tasks.SecretTask import SecretTask
+    from src.tasks.SoulZonesTask import SoulZonesTask
     from src.tasks.UtilizeTask import UtilizeTask
     from src.tasks.WantedQuestsTask import WantedQuestsTask
 
@@ -197,6 +198,33 @@ class EventVisionFrameTest(VisionFrameTest):
                     self.assertEqual(task.Find_finish(task.BattleTime, secret=True), expected)
                 task.click_rect_random.assert_called_once()
                 self.assertIsNone(task.secret_battle_entry_state())
+
+    @requires_local_frames('345', '340', '55', '147', '189', '333')
+    def test_soul_drop_page_is_recognized_and_closed(self):
+        """御魂掉落展示页只有「点击屏幕继续」和宝箱，没有式神等级行，走不进经验页判据：
+        靠同一区域的宝箱底边认成奖励页并点掉。石距组队胜利页照旧走胜利横幅；房间、悬赏、
+        大厅、准备页这些没有结算的页面不会被当成奖励页。"""
+        task = self.task(SoulZonesTask)
+        self.set_frame('345')
+        page = task._settlement_page(read_tip=True, read_time=True)
+        self.assertEqual(page[0], 'reward')
+        clicked = []
+
+        def tap(target, **_):
+            clicked.append((round((target.x + target.width / 2) / 1920, 3),
+                            round((target.y + target.height / 2) / 1080, 3)))
+            self.set_frame('55')                       # 点掉后回到协战房间
+
+        task.click_rect_random = tap
+        task.wait_until = lambda condition, **_: condition() or 'closed'
+        self.assertEqual(task.Find_finish(5), 1)
+        self.assertEqual(clicked, [(0.495, 0.85)])
+        self.set_frame('340')
+        self.assertEqual(task._settlement_page()[0], 'Battle_Success')
+        for number in ('55', '147', '189', '333'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertIsNone(task._settlement_page(read_tip=True, read_time=True))
 
     def test_wanted_rows_pagination_and_challenge_button(self):
         task = self.task(WantedQuestsTask)
