@@ -524,44 +524,71 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertEqual(t.back_confirm_calls, t.STUCK_ROOM_ROUNDS)     # 每一间都退了房，包括最后一间
         self.assertEqual(t.in_home_calls, t.STUCK_ROOM_ROUNDS)
 
-    def _on_prep_page(self, t, back_lands_in_room):
-        """人停在战斗准备页：右下的「准备」鼓亮着；点了左上返回键鼓就没了，退回房间或别的页面。"""
-        from tests.test_room_promotion import ROOM_TITLE
-
+    def _on_prep_page(self, t):
+        """人停在战斗准备页：右下的「准备」鼓亮着；点了左上返回键鼓就没了——有房间的玩法里
+        从准备页退出直接回主页、不会退回房间，所以之后哪一页都没有房间。"""
         t.frame = GreyFrame()
         drum = object()
         t.battle_entry_state = lambda: None
         t._battle_clear_time_visible = lambda: False
         t.ready_drum_button = lambda rect=None: None if t.clicks else drum
-
-        def back(kind, key):
-            if kind == 'rel' and back_lands_in_room:
-                t.add_text(*ROOM_TITLE)
-
-        t.on_click = back
         return lambda: [key for kind, key in t.clicks if kind == 'rel']
 
-    def test_leaving_the_room_from_the_prep_page_presses_its_own_back_button_first(self):
-        """收尾时人停在战斗准备页（等准备页到点、时限或体力在这里收尾）：这一页没有回主页的入口，
-        先点左上返回键退回房间，再退队回庭院。"""
-        t = self._room_task(in_room=False)
-        taps = self._on_prep_page(t, back_lands_in_room=True)
-        self.assertTrue(t._exit_matched_room())
+    @staticmethod
+    def _prep_back_taps(taps):
         rect = NianBeastTask.PREP_BACK_RECT
-        self.assertEqual(len([p for p in taps() if rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]]), 1)
-        self.assertEqual(t.back_confirm_calls, 1)
+        return [p for p in taps() if rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]]
+
+    def test_leaving_the_room_from_the_prep_page_goes_straight_home(self):
+        """收尾时人停在战斗准备页（等准备页到点、时限或体力在这里收尾）：点左上返回键直接回主页
+        （从准备页退出人就出了队），没有房可退，不用再走退队确认。"""
+        t = self._room_task(in_room=False)
+        taps = self._on_prep_page(t)
+        self.assertTrue(t._exit_matched_room())
+        self.assertEqual(len(self._prep_back_taps(taps)), 1)
+        self.assertEqual(t.back_confirm_calls, 0)
         self.assertEqual(t.in_home_calls, 1)
 
     def test_a_round_that_fails_on_the_prep_page_leaves_it_before_giving_up(self):
-        """开战前停在准备页、等准备页到头也没开成战：准备页回不了主页，先点返回键退出去再按失败收尾。"""
+        """开战前停在准备页、等准备页到头也没开成战：先点左上返回键回主页，再按失败收尾。"""
         t = self._room_task(in_room=False)
-        taps = self._on_prep_page(t, back_lands_in_room=False)
+        taps = self._on_prep_page(t)
         t._lock_team = Mock()
         t._matched_round = lambda page: False
         self.assertFalse(t._matched_room_battle(match=lambda: True))
-        rect = NianBeastTask.PREP_BACK_RECT
-        self.assertEqual(len([p for p in taps() if rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]]), 1)
+        self.assertEqual(len(self._prep_back_taps(taps)), 1)
         self.assertEqual(t.back_confirm_calls, 0)
+
+    def test_going_home_from_the_prep_page_presses_its_back_button_first(self):
+        """组队玩法回主页（队员体力不支、时限到了都从这里收尾）：人停在战斗准备页时先点左上返回键
+        回主页，再走通用的回主页；不在准备页时什么都不点、照旧回主页。"""
+        from src.tasks.mixins.team_room import TeamRoomMixin
+
+        class Home:
+            def __init__(self):
+                self.home_calls = 0
+
+            def Back_Home(self):
+                self.home_calls += 1
+                return True
+
+        task_cls = type("PrepFake", (_RoomPrimitives, TeamRoomMixin, Home),
+                        {"frame": None, "PREP_BACK_RECT": NianBeastTask.PREP_BACK_RECT})
+        for on_prep_page in (True, False):
+            with self.subTest(on_prep_page=on_prep_page):
+                t = task_cls.__new__(task_cls)
+                _RoomPrimitives.__init__(t)
+                Home.__init__(t)
+                if on_prep_page:
+                    t.frame = GreyFrame()
+                    drum = object()
+                    t.battle_entry_state = lambda: None
+                    t._battle_clear_time_visible = lambda: False
+                    t.ready_drum_button = lambda rect=None: None if t.clicks else drum
+                self.assertTrue(t.Back_Home())
+                self.assertEqual(t.home_calls, 1)
+                self.assertEqual(len(self._prep_back_taps(lambda: [k for kind, k in t.clicks if kind == 'rel'])),
+                                 int(on_prep_page))
 
     def test_a_match_that_lands_on_a_fight_page_fights_on_without_waiting_in_the_room(self):
         """匹配直接落在准备页、战斗或结算里（房主手快，人一进房战就开了）：按已开战接着打——

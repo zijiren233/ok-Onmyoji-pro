@@ -301,7 +301,7 @@ class PrepPageSwapTest(unittest.TestCase):
 
     def test_awake_team_roles_swap_on_the_prep_page_like_soul_zones(self):
         """觉醒的组队身份与御魂同一条链：首场先解锁，准备页亮鼓出来后换一次队，之后不再换；
-        队员解锁点了就走；换队失败同样不拿当前阵容开打，先点左上箭头退回房间。"""
+        队员解锁点了就走；换队失败同样不拿当前阵容开打，先点左上箭头回主页。"""
         from unittest.mock import Mock
 
         t = self._awake()
@@ -468,7 +468,7 @@ class PrepPageSwapTest(unittest.TestCase):
         self.assertIsNone(t._prepare_dungeon_round())
         t.wait_battle_start.assert_not_called()      # 不拿当前阵容硬打
         self.assertFalse(t._prep_preset_done)
-        # 结束前先点左上箭头退回房间：准备页是 Back_Home 的死角，留在这一页收尾穿不出去
+        # 结束前先点左上箭头回主页：这个箭头没有模板可认，通用的回主页认不出它，留在这一页收尾穿不出去
         self.assertEqual(t.rect_clicks, [t.box_of_screen(*t.PREP_BACK_RECT)])
 
     def test_solo_never_swaps_on_a_prep_page(self):
@@ -1306,8 +1306,7 @@ class MemberReinviteTest(unittest.TestCase):
 
     def test_an_accept_that_lands_on_the_prep_page_or_in_the_battle_is_a_new_room(self):
         """接邀请时房主手快、人一进房战就开了：来不及锁阵容，直接落在准备页（还没点准备）、
-        战斗或结算。这几种落位都算接到了——只认房间标题会把它们当成没回到房间，转头去重新匹配，
-        而准备页是回主页的死角。"""
+        战斗或结算。这几种落位都算接到了——只认房间标题会把它们当成没回到房间，转头去重新匹配。"""
         for shown, page in (('prep', 'prep'), ('battle', 'battle'), ('settled', 'settled')):
             with self.subTest(shown=shown):
                 t = self._member()

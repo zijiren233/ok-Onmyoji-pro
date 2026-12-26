@@ -289,7 +289,7 @@ class YoukiSealRoomTest(unittest.TestCase):
 
     def test_a_reinvite_that_lands_on_the_prep_page_fights_on_without_rematching(self):
         """接邀请时房主手快、人一进房战就开了：直接落在准备页（还没点准备）。按已开战接着打——
-        在准备页点「准备」进战斗；不当成没回到房间，更不拿它去重新匹配（准备页回不了主页）。"""
+        在准备页点「准备」进战斗；不当成没回到房间，更不拿它去重新匹配（那等于把已经在打的这一场扔了）。"""
         t = _in_room(_make_task(AttackNumber=2))
         t._lock_team = Mock()
         t._round_host = False

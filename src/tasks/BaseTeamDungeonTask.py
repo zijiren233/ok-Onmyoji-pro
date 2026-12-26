@@ -606,7 +606,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         if not self.prep_panel_swap(team_name, str(self.config.get("Group Name") or "").strip()):
             self.log_warning(f"{self.PRESET_PAGE_NAME}准备页「预设」面板换队失败（找不到队伍或面板未响应），结束任务")
             self.snapshot(f'{self.PRESET_PAGE_NAME}-准备页预设换队失败')
-            # 先点左上箭头退回房间：准备页是 Back_Home 的死角（穿不出去，收尾会一路等到重启游戏）
+            # 先点左上箭头回主页（从准备页退出人就出了队，不会退回房间）：通用的回主页认不出这个箭头，
+            # 留在准备页收尾会一路等到重启游戏
             self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
             self._prep_swap_failed = True
             return False, 0

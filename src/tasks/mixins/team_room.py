@@ -13,8 +13,9 @@ room_challenge_ready 再看队友到齐没有：御魂/觉醒/石距/年兽房�
 等人进队的身份仍要等到人。房主开战还要等上一场一起打的队友都回到房间——每场打完
 各人各自关结算页回房，一个人先回来就开打会把还在结算页的队友落下；同理，同一间房的
 续场里「接任房主后卡在封闭空房」这条也要等队友的回房宽限过了才开始计时。
-协战房间可能直接开进战斗准备页：准备页的判据（亮着的「准备」鼓）和它的返回键位置
-（PREP_BACK_RECT，没有模板可认）也在这里。
+协战房间可能直接开进战斗准备页：准备页的判据（亮着的「准备」鼓）也在这里。有房间的玩法里，
+从准备页或战斗中退出都只回主页，不会退回房间；准备页的返回键没有模板可认，通用的回主页认不出它，
+所以回主页（Back_Home）之前先把准备页退掉。
 """
 import re
 import time
@@ -128,13 +129,13 @@ class TeamRoomMixin:
         return self._fight_page_on_frame() == 'prep'
 
     def _leave_prep_page(self):
-        """停在战斗准备页时点左上返回键，等到这一页离开（回到房间或别处）为止，返回 True；
-        本来就不在准备页返回 False、什么都不点。准备页没有回主页的按钮，返回键又没有模板
-        可认（Back 模板是灯笼罩样式，在这里只有 0.5 上下），只能按固定位置点；留在这一页
-        收尾的话回主页会一路试到重启游戏。"""
+        """停在战斗准备页时点左上返回键，等到这一页离开为止，返回 True；本来就不在准备页返回
+        False、什么都不点。有房间的玩法里这个键点了直接回主页（人也就出了队，不会退回房间），
+        只是它没有模板可认（Back 模板是灯笼罩样式，在这一页只有 0.5 上下），通用的回主页流程
+        认不出它，所以按固定位置点；留在这一页收尾的话回主页会一路试到重启游戏。"""
         if not self._on_prep_page():
             return False
-        self.log_info("停在战斗准备页，先点左上返回键退出去")
+        self.log_info("停在战斗准备页，先点左上返回键回主页")
         for _ in range(2):
             self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
             if self.wait_until(lambda: not self._on_prep_page(), time_out=3, settle_time=0,
@@ -142,6 +143,13 @@ class TeamRoomMixin:
                 return True
         self.log_warning("点了战斗准备页的返回键，人却还停在这一页")
         return True
+
+    def Back_Home(self):
+        """组队玩法回主页：人停在战斗准备页时（体力不支、时限到了、等准备页到头，都在这里收尾）
+        先点左上返回键——有房间的玩法里从准备页退出直接回主页，不会退回房间；这个键没有模板
+        可认，不先点出去，通用的回主页会一路试到重启游戏。然后再走通用的回主页。"""
+        self._leave_prep_page()
+        return super().Back_Home()
 
     def _room_time_left(self):
         """房间被游戏收走前大约还剩多少秒。开战后回到房间，游戏的离开倒计时重新计，

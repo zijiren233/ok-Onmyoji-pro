@@ -80,10 +80,8 @@ class MatchedRoomBattleMixin:
                     continue
                 if self._recover_disbanded_room():
                     continue
-                # 开战前流落到别的页面：停在准备页就先点返回键退出去（这一页回不了主页），退回来
-                # 还在房间里就退队，然后按失败收尾
-                if self._leave_prep_page() and self._still_in_room():
-                    self._exit_with_back_confirm(self.box_of_screen(*self.EXIT_CONFIRM_BOX))
+                # 开战前流落到别的页面：停在准备页就先点返回键回主页（从准备页退出人就出了队），然后按失败收尾
+                self._leave_prep_page()
                 return False
             stuck_rooms = 0
             self._after_settle()
@@ -187,8 +185,8 @@ class MatchedRoomBattleMixin:
 
     def _exit_matched_room(self):
         """仍在房间时先退队，再回庭院。已完成的场次保留。停在战斗准备页的（等准备页到点、
-        挑战时限或体力在这里收尾）先点左上返回键退出去：这一页没有回主页的入口；退回来还在
-        房间里就照样退队。"""
+        挑战时限或体力在这里收尾）先点左上返回键：有房间的玩法里从准备页退出直接回主页，
+        不会退回房间，只是通用的回主页认不出这个键。"""
         if not self._still_in_room():
             self._leave_prep_page()
         if self._still_in_room():

@@ -539,16 +539,17 @@ class RoomPermissionFrameTest(VisionFrameTest):
 
 @requires_local_frames("359", "375", "55", "358", "360")
 class PrepPageFrameTest(VisionFrameTest):
-    """战斗准备页认得出：收尾停在准备页时才知道要先点左上返回键退出去。"""
+    """战斗准备页认得出：收尾停在准备页时才知道要先点左上返回键回主页。"""
 
-    def test_the_prep_page_is_told_by_its_ready_drum_and_has_no_home_route(self):
+    def test_the_prep_page_is_told_by_its_ready_drum_and_its_back_button_has_no_template(self):
         task = self.task(YoukiSealTask)
         for number, expected in (("359", True), ("375", True), ("55", False), ("358", False), ("360", False)):
             with self.subTest(frame=number):
                 self.set_frame(number)
                 self.assertEqual(task._on_prep_page(), expected)
         self.set_frame("359")
-        # 左上的圆钮没有模板可认（Back 是灯笼罩样式），也没有主页按钮：回主页的流程从这一页出不去
+        # 左上的返回键点了就回主页，只是没有模板可认（Back 是灯笼罩样式，在这一页只有 0.5 上下），
+        # 也没有主页按钮：通用的回主页流程认不出它，才要按固定位置点
         self.assertIsNone(task.find_one('Back', box=task.B('Back'), threshold=0.7))
         self.assertIsNone(task.find_one('Home_Button', box=task.B('Home_Button'), threshold=0.8))
 
