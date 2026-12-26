@@ -1,12 +1,15 @@
 """队长离开后本方被提成房主：按身份决定继续还是退。
 
 不启动窗口、不截图、不连接游戏：
-- 自动匹配（石距/年兽/御魂/妖气封印共用的匹配骨架）：房里有人照常替全场开战；房里只剩自己、空房的
-  「挑战」是灰键（开不了战）、房间又是「不公开（仅邀请）」的，连等几秒没人就退房重新匹配，不空等到上限；
-  权限是「所有人」或读不到、或者空房的键是金键时照旧等；建队身份（队长/公开组队）不走这条
+- 自动匹配（石距/年兽/御魂/妖气封印共用的匹配骨架）：进房时是队员、等人途中被提成房主的，房里有人
+  照常替全场开战；房里只剩自己、空房的「挑战」是灰键（开不了战）、房间又是「不公开（仅邀请）」的，
+  连等几秒没人就退房重新匹配，不空等到上限；权限是「所有人」或读不到、或者空房的键是金键时照旧等；
+  一进房就是房主视角的封闭空房不算卡死（匹配还进得来人），续场里还要先给上一场的队友留满回房宽限；
+  建队身份（队长/公开组队）不走这条。接任过房主的之后不再等重新邀请；没打成的那轮也不等
 - 队员身份（御魂/觉醒/真蛇共用的 Member_battle 与经验/金币妖怪的）：被提成房主就退队，不代为开战；
   打过按已完成场次收工，一场没打按失败收尾
-真实帧：底栏「权限」三种写法的读取、队员视角与房主视角的判别。需 ok-script 框架环境（缺失整模块跳过）。
+真实帧：底栏「权限」三种写法的读取、队员视角与房主视角的判别、公开房独自当房主不算卡死、
+战斗准备页认得出。需 ok-script 框架环境（缺失整模块跳过）。
 """
 import os
 import sys
@@ -23,6 +26,7 @@ if OK_AVAILABLE:
 
     from src.tasks.GoldYoukaiTask import GoldYoukaiTask
     from src.tasks.SoulZonesTask import SoulZonesTask
+    from src.tasks.YoukiSealTask import YoukiSealTask
     from tests.test_matched_room import GreyFrame, _RoomPrimitives
     from tests.test_team_hub import FakeFrame
 
@@ -67,8 +71,11 @@ def _grey(t):
 
 
 def _room(t, *, host=True, mates=0, permission=CLOSED, gold=False):
-    """协战房间：本方是不是房主、房里有几个队友、底栏权限写的是什么（None=读不到）、挑战键什么色。"""
+    """协战房间：本方是不是房主、房里有几个队友、底栏权限写的是什么（None=读不到）、挑战键什么色。
+    重新摆一间房，上一间留下的东西（右下的键、队友位）都清掉。"""
     _grey(t)
+    t.features = []
+    t.texts = []
     t.add_text(*ROOM_TITLE)
     if permission:
         t.add_text(*PERMISSION, permission)
@@ -79,6 +86,15 @@ def _room(t, *, host=True, mates=0, permission=CLOSED, gold=False):
     if gold:
         _gold(t)
     return t
+
+
+def _promote(t, mates=0):
+    """房主走了，游戏把本方提成了房主：右下出现房主才有的「挑战」键；mates=此时房里的队友数。"""
+    t.features.append((0.95, 0.89, "Challenge_Featrue"))
+    for i in range(mates):
+        t.add_text(0.50 if i == 0 else 0.83, 0.18, f"队友{i}")
+    if mates:
+        _gold(t)
 
 
 class _Clock:
@@ -181,39 +197,58 @@ class ClosedRoomTest(unittest.TestCase):
             self.assertIsNone(t.wait_room_start_clickable(20))
         self.assertGreaterEqual(clock.now, 20)
 
-    def test_leaving_a_closed_room_rematches_and_the_next_room_is_fought(self):
-        """匹配进的房原房主已走、房里没人：退房重新匹配；下一间房里有队友就替全场开战。"""
-        t = _make(SoulZonesTask, UserStatus="自动匹配", AttackNumber=1)
-        rooms = []
-        t._lock_team = Mock()
+    def _fights(self, t):
+        """单场流程的替身：点了「挑战」就进战斗、结算成功；人不在房间时没有准备鼓和战斗按钮。"""
         t._click_room_challenge = lambda: True
         t._matched_ready_up = lambda wait: "battle"
         t._wait_battle_result = lambda: True
+        t.ready_drum_button = lambda rect=None: None
+        t.battle_controls_visible = lambda: False
+
+    def test_leaving_a_closed_room_rematches_and_the_next_room_is_fought(self):
+        """匹配进的房进房时是队员：等人途中房主走了、房里没人，接任后连等几秒就退房重新匹配；
+        下一间接任时房里有队友，就替全场开战。两间都是被提拔的，才算「接任后卡在封闭空房」。"""
+        t = _make(SoulZonesTask, UserStatus="自动匹配", AttackNumber=1)
+        _room(t, host=False)                        # 刚匹配进的第一间：进房时还是队员
+        t._mark_room_entered()
+        rooms = []
+        t._lock_team = Mock()
+        self._fights(t)
 
         def match():
             rooms.append(1)
-            _room(t, mates=int(len(rooms) > 1), gold=len(rooms) > 1)
+            _room(t, host=False)                     # 新的一间：进房时还是队员
             return True
 
         def leave(box):
             t.back_confirm_calls += 1
             t.remove_text("协战队伍")
 
+        def host_leaves(_tick):
+            # 每间房等人的第一拍房主就走：第一间没人留下，第二间还有一个队友在
+            if any(text == "协战队伍" for _, _, text in t.texts) and not t.features:
+                _promote(t, mates=len(rooms))
+
         t._exit_with_back_confirm = leave
         logs = []
         t.log_info = lambda msg, **kw: logs.append(msg)
-        with _Clock(t) as clock:
+        clock = _Clock(t)
+        clock.on_tick = host_leaves
+        with clock:
             self.assertTrue(t._matched_room_battle(match=match))
-        self.assertEqual(len(rooms), 2)
+        self.assertEqual(len(rooms), 1)                             # 只重配了一次，第二间就打成了
         self.assertEqual(t.back_confirm_calls, 2)                   # 封闭空房退一次 + 打完收尾退一次
         self.assertLess(clock.now, t.MATCH_ROOM_READY_WAIT)         # 头一间房没有空等到 60 秒
         self.assertTrue(any("房间不公开，退房重新匹配" in msg for msg in logs))
 
-    def test_a_streak_of_closed_rooms_ends_the_task(self):
-        """连着几间房都是接任后的封闭空房：不再来回重配，结束任务。"""
+    def test_a_streak_of_closed_rooms_ends_the_task_after_leaving_the_last_one(self):
+        """连着几间房都是接任后的封闭空房：不再来回重配，结束任务；最后一间人也退出来，不留在家里。"""
         t = _make(SoulZonesTask, UserStatus="自动匹配", AttackNumber=1)
-        _room(t)
+        _room(t, host=False)
+        t._mark_room_entered()
         t._lock_team = Mock()
+        t.ready_drum_button = lambda rect=None: None             # 退房后人在庭院：没有准备鼓
+        t.battle_controls_visible = lambda: False
         exits = []
 
         def leave(box):
@@ -223,11 +258,105 @@ class ClosedRoomTest(unittest.TestCase):
         t._exit_with_back_confirm = leave
         warns = []
         t.log_warning = lambda msg, **kw: warns.append(msg)
-        with _Clock(t) as clock:
-            self.assertFalse(t._matched_room_battle(match=lambda: (_room(t), True)[1]))
-        self.assertEqual(len(exits), t.STUCK_ROOM_ROUNDS - 1)         # 最后一次直接结束，不再退房
+        clock = _Clock(t)
+
+        def host_leaves(_tick):
+            # 每间房等人的第一拍房主就走（进房时读到的还是队员视角）
+            if any(text == "协战队伍" for _, _, text in t.texts) and not t.features:
+                _promote(t)
+
+        clock.on_tick = host_leaves
+        with clock:
+            self.assertFalse(t._matched_room_battle(match=lambda: (_room(t, host=False), True)[1]))
+        self.assertEqual(len(exits), t.STUCK_ROOM_ROUNDS)           # 每一间都退了房，包括最后一间
+        self.assertEqual(t.in_home_calls, t.STUCK_ROOM_ROUNDS)
         self.assertLess(clock.now, t.MATCH_ROOM_READY_WAIT * t.STUCK_ROOM_ROUNDS)
-        self.assertTrue(any(f"连续 {t.STUCK_ROOM_ROUNDS} 轮进房后没能开战" in msg for msg in warns))
+        self.assertTrue(any(f"连续 {t.STUCK_ROOM_ROUNDS} 间房进了却没能开战" in msg for msg in warns))
+
+    def test_a_room_that_was_already_mine_on_entry_waits_for_people_even_if_closed(self):
+        """智能匹配也会把人放进不公开的房，一进房就是房主视角：不公开不代表没人来，房里空着、
+        键是灰的也不按卡死退房，照旧等到上限；过了「卡死」宽限才匹配进来人也照样开战。"""
+        t = _make(SoulZonesTask, UserStatus="自动匹配")
+        _room(t)
+        t._mark_room_entered()
+        self._fights(t)
+
+        def someone_comes(tick):
+            if tick == t.CLOSED_ROOM_GRACE + 2:
+                t.add_text(0.50, 0.18, "路人甲")
+                _gold(t)
+
+        clock = _Clock(t)
+        clock.on_tick = someone_comes
+        with clock:
+            self.assertTrue(t._matched_round())
+        self.assertGreaterEqual(clock.now, t.CLOSED_ROOM_GRACE + 2)
+
+    def test_teammates_returning_from_the_settlement_page_get_the_full_grace_first(self):
+        """同一间房的续场：进房时还是队员，等人途中房主走了，另一个队友还在结算页——先给满回房
+        宽限再谈卡死，队友在这期间回到房间就照常开战；过了宽限还没人才退房。"""
+        t = _make(SoulZonesTask, UserStatus="自动匹配")
+        _room(t, host=False)
+        t._room_fresh = False                       # 这间房首场结算过：是续场
+        self._fights(t)
+
+        def host_leaves_and_mate_returns(tick):
+            if tick == 0:
+                _promote(t)
+            if tick == 20:                          # 队友关了结算页回到房间
+                t.add_text(0.50, 0.18, "队友甲")
+                _gold(t)
+
+        clock = _Clock(t)
+        clock.on_tick = host_leaves_and_mate_returns
+        with clock:
+            self.assertTrue(t._matched_round())
+
+        t = _room(_make(SoulZonesTask, UserStatus="自动匹配"), host=False)
+        t._room_fresh = False
+        self._fights(t)
+        clock = _Clock(t)
+        clock.on_tick = lambda tick: _promote(t) if tick == 0 else None
+        with clock:
+            self.assertFalse(t._matched_round())
+        self.assertGreaterEqual(clock.now, t.TEAM_RETURN_GRACE + t.CLOSED_ROOM_GRACE)
+
+    def test_a_member_promoted_to_host_does_not_wait_for_a_reinvite_after_the_fight(self):
+        """队员被人提成房主后打的那一场是房主打的：打完散了房不会有人来重新邀请，直接重新匹配。"""
+        t = _make(SoulZonesTask, UserStatus="自动匹配", AttackNumber=2)
+        _room(t, host=False)
+        t._mark_room_entered()
+        t._lock_team = Mock()
+        self._fights(t)
+        t._after_settle = lambda: t.remove_text("协战队伍")         # 打完散了房，人回庭院
+        t._wait_matched_landing = lambda: "rejoin"
+        t._member_room_or_reinvite = Mock(side_effect=AssertionError("接任过房主的没有谁来重新邀请"))
+        match = Mock(return_value=False)
+        clock = _Clock(t)
+        clock.on_tick = lambda tick: _promote(t, mates=1) if tick == 0 else None
+        with clock:
+            self.assertFalse(t._matched_room_battle(match))
+        match.assert_called_once()
+        self.assertIs(t._round_host, True)
+
+    def test_a_round_that_never_fought_does_not_wait_for_a_reinvite(self):
+        """队员等到头房主也没开战：这一轮没打成，退房重新匹配，不陪等 20 秒的重新邀请。"""
+        t = _make(SoulZonesTask, UserStatus="自动匹配", AttackNumber=2)
+        _room(t, host=False)
+        t._mark_room_entered()
+        t._lock_team = Mock()
+        t._member_room_or_reinvite = Mock(side_effect=AssertionError("没打成的轮次没有人会来重新邀请"))
+        exits = []
+
+        def leave(box):
+            exits.append(1)
+            t.remove_text("协战队伍")
+
+        t._exit_with_back_confirm = leave
+        with _Clock(t) as clock:
+            self.assertFalse(t._matched_room_battle(match=lambda: False))
+        self.assertEqual(len(exits), 1)
+        self.assertGreaterEqual(clock.now, t.MATCH_READY_WAIT)
 
 
 @_requires_ok
@@ -360,10 +489,16 @@ class RoomPermissionFrameTest(VisionFrameTest):
             # 队友回来一位、键变金色就不再算
             self.set_ready_room("55")
             self.assertFalse(task._alone_in_closed_room())
-            # 358：妖气封印的匹配房是「所有人」的，房主视角下独自一人也等得到匹配进人
-            self.set_frame("358")
-            clock[0] += task.CLOSED_ROOM_GRACE * 2
-            self.assertFalse(task._alone_in_closed_room())
+            # 公开房里独自当房主（合成：妖气封印的房贴上灰键、抹掉队友）：房主、没人、灰键三条都占，
+            # 只因权限是「所有人」（匹配还进得来人）才不算卡死——去掉权限这一条，等满宽限就会算
+            self.set_alone_host_on_an_open_room(task)
+            self.assertTrue(task.room_host_view())
+            self.assertEqual(task.room_teammate_count(), 0)
+            self.assertFalse(task.challenge_button_gold())
+            self.assertTrue(task.room_open_to_all())
+            for _ in range(2):                                  # 第一拍起计时，等满宽限再看
+                clock[0] += task.CLOSED_ROOM_GRACE
+                self.assertFalse(task._alone_in_closed_room())
 
     def test_promotion_is_the_host_challenge_button_appearing(self):
         task = self.task(SoulZonesTask)
@@ -373,6 +508,49 @@ class RoomPermissionFrameTest(VisionFrameTest):
                 self.assertFalse(task.promoted_to_host())
         self.set_frame("55")                                            # 房主视角
         self.assertTrue(task.promoted_to_host())
+
+    def test_one_host_like_frame_is_not_a_promotion(self):
+        """连着两拍都看到「挑战」键才算提拔：第一帧像房主、第二帧不像（单帧误认）不算。"""
+        task = self.task(SoulZonesTask)
+        self.set_frame("55")
+        with patch.object(SoulZonesTask, "room_host_view", side_effect=(True, False)):
+            self.assertFalse(task.promoted_to_host())
+        with patch.object(SoulZonesTask, "room_host_view", return_value=True):
+            self.assertTrue(task.promoted_to_host())
+
+    def set_alone_host_on_an_open_room(self, task):
+        """公开房里独自当房主：妖气封印的队员房（权限「所有人」），右下换成御魂房的灰「挑战」键，
+        队友位 1 的昵称牌抹掉。"""
+        from tools.ocr_audit import _load_image
+        from tools.tpl_match import find_asset
+
+        from tests._vision_frames import ASSETS, GOLD_CHALLENGE
+
+        self.set_frame("358")
+        image = self.executor.frame.copy()
+        grey = _load_image(find_asset(ASSETS, "55"))
+        x1, y1, x2, y2 = GOLD_CHALLENGE
+        image[y1:y2, x1:x2] = grey[y1:y2, x1:x2]
+        box = task.box_of_screen(*task.TEAM_SLOT_BOXES[0])
+        slot = image[box.y:box.y + box.height, box.x:box.x + box.width]
+        slot[:] = slot.reshape(-1, 3).mean(axis=0).astype(slot.dtype)
+        self.set_image(image)
+
+
+@requires_local_frames("359", "375", "55", "358", "360")
+class PrepPageFrameTest(VisionFrameTest):
+    """战斗准备页认得出：收尾停在准备页时才知道要先点左上返回键退出去。"""
+
+    def test_the_prep_page_is_told_by_its_ready_drum_and_has_no_home_route(self):
+        task = self.task(YoukiSealTask)
+        for number, expected in (("359", True), ("375", True), ("55", False), ("358", False), ("360", False)):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual(task._on_prep_page(), expected)
+        self.set_frame("359")
+        # 左上的圆钮没有模板可认（Back 是灯笼罩样式），也没有主页按钮：回主页的流程从这一页出不去
+        self.assertIsNone(task.find_one('Back', box=task.B('Back'), threshold=0.7))
+        self.assertIsNone(task.find_one('Home_Button', box=task.B('Home_Button'), threshold=0.8))
 
 
 if __name__ == "__main__":

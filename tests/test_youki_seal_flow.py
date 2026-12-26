@@ -1,11 +1,12 @@
 """妖气封印任务的桩流程：排队超时重排、二级列翻页选妖灵、房间到点自动开始、接任房主独自开战、
-换队失败即停、只接所选妖灵的重新邀请。不启动窗口、不截图、不连接游戏。"""
+换队失败即停、只接所选妖灵的重新邀请、房间里的阵容锁。不启动窗口、不截图、不连接游戏。"""
 import unittest
 from unittest.mock import Mock, patch
 
 from tests._support import OK_AVAILABLE, requires_ok as _requires_ok
 
 if OK_AVAILABLE:
+    from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
     from src.tasks.YoukiSealTask import YoukiSealTask
     from tests.test_matched_room import _RoomPrimitives
     from tests.test_team_hub import FakeFrame
@@ -50,7 +51,7 @@ class YoukiSealConfigTest(unittest.TestCase):
         self.assertEqual(t.config_type["Match Wait"], {"min": 30, "max": 600})
         self.assertTrue(t.TEAM_SESSION)
         self.assertTrue(t.PREP_PRESET_SWAP)
-        self.assertIsNone(t.LOCK_BOX)
+        self.assertEqual(t.LOCK_BOX, BaseTeamDungeonTask.LOCK_BOX)   # 房间底栏有标准的阵容锁，沿用基类的锁框
         self.assertEqual((t.MATCH_MEMBER_ROOM_WAIT, t.MATCH_ROOM_READY_WAIT), (336, 336))
         self.assertEqual(t._reinvite_target(), "日和坊")
         # 打完没有默认邀请/默认接受这类弹窗：结算后不陪等
@@ -86,6 +87,43 @@ class YoukiSealMatchTest(unittest.TestCase):
         t.auto_match = Mock(return_value=False)
         self.assertFalse(t._match_seal_room())
         t.auto_match.assert_called_once()
+
+    def test_a_cancel_that_leaves_the_banner_up_is_not_requeued(self):
+        """排队超时点了取消、横幅却还在：匹配可能还在后台进行，不再排一次，按失败收尾。"""
+        t = _make_task()
+        t.add_text(0.401, 0.099, '前方约有0排队......')            # 横幅一直在
+        calls = []
+
+        def auto_match(item, sub_item, wait=None, **kw):
+            calls.append(1)
+            t._cancel_match()                                   # 真身的超时出口：点 X、复核横幅
+            return False
+
+        t.auto_match = auto_match
+        self.assertFalse(t._match_seal_room())
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(t._match_cancelled)
+
+    def test_the_time_limit_during_a_queue_ends_the_task_without_requeueing(self):
+        """排队时挑战时限到了：横幅取消掉了也不重排，直接收尾。"""
+        t = _make_task()
+        t.add_text(0.401, 0.099, '前方约有0排队......')
+        calls = []
+
+        def auto_match(item, sub_item, wait=None, **kw):
+            calls.append(1)
+            t._cancel_match()                                   # 时限到了先取消：点 X 后横幅消失
+            t._time_up = lambda: True
+            return False
+
+        def on_click(kind, key):
+            if kind == 'rel':                                    # 点了横幅 X：横幅消失
+                t.texts = []
+
+        t.on_click = on_click
+        t.auto_match = auto_match
+        self.assertFalse(t._match_seal_room())
+        self.assertEqual(len(calls), 1)
 
     def _hub(self, *, at_top=True, submenu_open=True):
         """组队大厅：左列「妖气封印」、标题和二级列的两页；点主项展开/收起二级列，点妖灵改标题，
@@ -214,7 +252,7 @@ class YoukiSealRoomTest(unittest.TestCase):
         t.features.append((0.10, 0.35, 'Invitation_Confirm'))
         t.add_text(0.26, 0.36, '日和坊')
         t.add_text(0.21, 0.33, '喻礼晚言')
-        t._room_title_visible = Mock(return_value=True)
+        t._room_title_on = lambda: bool(t.clicks)      # 点了「接受」房间才画出来
         self.assertEqual(_courtyard(t)._member_room_or_reinvite(), 'room')
         self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
         t = _make_task(**{'Seal Boss': '海坊主'})
@@ -248,3 +286,65 @@ class YoukiSealRoomTest(unittest.TestCase):
                 self.assertEqual(match.call_count, matches)
                 self.assertEqual(rounds, ['room', 'room'] if done else ['room'])
                 self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')] if done else [])
+
+    def test_a_reinvite_that_lands_on_the_prep_page_fights_on_without_rematching(self):
+        """接邀请时房主手快、人一进房战就开了：直接落在准备页（还没点准备）。按已开战接着打——
+        在准备页点「准备」进战斗；不当成没回到房间，更不拿它去重新匹配（准备页回不了主页）。"""
+        t = _in_room(_make_task(AttackNumber=2))
+        t._lock_team = Mock()
+        t._round_host = False
+        rounds = []
+
+        def fake_round(page):
+            rounds.append(page)
+            t.remove_text('协战队伍')                    # 打完即散，人回庭院
+            t.features = [(0.5, 0.4, 'Home_Town')]
+            if len(rounds) == 1:                         # 房主的重新邀请
+                t.features.append((0.11, 0.505, 'Invitation_Confirm'))
+                t.add_text(0.26, 0.53, '日和坊')
+            return True
+
+        def accept(kind, key):
+            t.features.clear()                           # 房间标题没出来，人已经在准备页
+            t.ready_drum_button = lambda rect=None: object()
+
+        t._matched_round = fake_round
+        t.on_click = accept
+        match = Mock(return_value=False)
+        t.in_home_and_back = Mock()
+        self.assertTrue(t._matched_room_battle(match))
+        match.assert_not_called()
+        self.assertEqual(t.in_home_and_back.call_count, 1)   # 只有打满两场后的收尾，中途没有回主页重配
+        self.assertEqual(rounds, ['room', 'prep'])
+        self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
+
+    def test_the_room_lineup_lock_is_read_so_the_preset_swap_gets_its_prep_page(self):
+        """妖气封印房间的底栏也有标准的阵容锁：要用预设换队时进房先解锁，准备页才出得来。锁框读不到的话
+        任务会跳过解锁直接开战，预设换队就被静默跳过。"""
+        t = _in_room(_make_task(**{"Preset Enable": True, "Team Name": "封印队"}))
+        t.features.append((0.03, 0.92, 'Soul_Not_Lock'))       # 左下「阵容」旁的锁图标（未锁）
+        t.Lock_team = Mock(return_value=False)
+        t._lock_team()
+        t.Lock_team.assert_called_once_with(BaseTeamDungeonTask.LOCK_BOX, lock=False, confirm=0)
+
+    def test_a_member_round_that_never_fights_rematches_without_waiting_for_a_reinvite(self):
+        """队员等到头房主也没开战：退房重新匹配。这一轮没打成，没有人会来重新邀请，不陪等 20 秒。"""
+        t = _in_room(_make_task())
+        windows = []
+
+        def waiting(check, time_out=0, **kw):
+            windows.append(time_out)
+            return None                                        # 每一段等待都等到头
+
+        t.wait_until = waiting
+        matches = []
+
+        def match():
+            matches.append(1)
+            t.add_text(0.122, 0.057, '协战队伍')               # 重配进了新房，还是队员视角
+            return len(matches) < 3
+
+        t._lock_team = Mock()
+        t._exit_with_back_confirm = lambda box: t.remove_text('协战队伍')
+        self.assertFalse(t._matched_room_battle(match=match))
+        self.assertEqual(windows, [t.MATCH_MEMBER_ROOM_WAIT] * 3)   # 不夹着 20 秒的等重新邀请

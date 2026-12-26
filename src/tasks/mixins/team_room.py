@@ -11,7 +11,10 @@ click_entry_confirm，以及 BuffBattleTask 单源的房间标题几何 ROOM_TIT
 room_challenge_ready 再看队友到齐没有：御魂/觉醒/石距/年兽房空房的键是灰的，键色本身
 就说明了有没有人；妖气/真蛇房空着也是金键（横幅「自动开始」，单人模式由此开战），
 等人进队的身份仍要等到人。房主开战还要等上一场一起打的队友都回到房间——每场打完
-各人各自关结算页回房，一个人先回来就开打会把还在结算页的队友落下。
+各人各自关结算页回房，一个人先回来就开打会把还在结算页的队友落下；同理，同一间房的
+续场里「接任房主后卡在封闭空房」这条也要等队友的回房宽限过了才开始计时。
+协战房间可能直接开进战斗准备页：准备页的判据（亮着的「准备」鼓）和它的返回键位置
+（PREP_BACK_RECT，没有模板可认）也在这里。
 """
 import re
 import time
@@ -86,6 +89,59 @@ class TeamRoomMixin:
             return True
         self.sleep(0.3)
         return self._room_title_on()
+
+    def _match_battle_state(self):
+        """战斗中或已结算返回状态（'battle' / 'settled'），否则 None。"""
+        if state := self.battle_entry_state():
+            return state
+        return 'settled' if self._battle_clear_time_visible() else None
+
+    def _match_fight_page(self):
+        """房主可能已经开战。只识别当前页，点鼓和结算交给单场流程：
+        'battle' 战斗中、'settled' 已结算、'prep' 准备页（人还没点准备）。"""
+        if state := self._match_battle_state():
+            return state
+        return 'prep' if self.ready_drum_button() else None
+
+    def _invite_landing(self, time_out):
+        """接受邀请（或默认接受自动进房）后等落位：'room' 房间画出来了；房主手快、人一进房战就
+        开了的，直接落在准备页、战斗或结算里——'prep' / 'battle' / 'settled'；到头都不是返回 None。
+        只认房间标题会把后几种当成没进房：在战斗里干等标题，或转头去做别的。"""
+        def landed():
+            if self._room_title_on():
+                return 'room'
+            return self._match_fight_page()
+
+        return self.wait_until(landed, time_out=time_out, settle_time=0, raise_if_not_found=False,
+                               post_action=lambda: self.sleep(0.3))
+
+    def _fight_page_on_frame(self):
+        """这一帧是不是已经开进准备页、战斗或结算（口径同 _match_fight_page）。读不到像素的帧
+        （没有帧，或者不是一张图）按没有：认这几页要读右下的鼓面，没有画面就不读。"""
+        frame = getattr(self, 'frame', None)
+        if frame is None or getattr(frame, 'ndim', 0) != 3:
+            return None
+        return self._match_fight_page()
+
+    def _on_prep_page(self):
+        """这一帧是不是停在战斗准备页：右下的「准备」鼓亮着（与 _match_fight_page 同一判据）。"""
+        return self._fight_page_on_frame() == 'prep'
+
+    def _leave_prep_page(self):
+        """停在战斗准备页时点左上返回键，等到这一页离开（回到房间或别处）为止，返回 True；
+        本来就不在准备页返回 False、什么都不点。准备页没有回主页的按钮，返回键又没有模板
+        可认（Back 模板是灯笼罩样式，在这里只有 0.5 上下），只能按固定位置点；留在这一页
+        收尾的话回主页会一路试到重启游戏。"""
+        if not self._on_prep_page():
+            return False
+        self.log_info("停在战斗准备页，先点左上返回键退出去")
+        for _ in range(2):
+            self.click_rect_random(self.PREP_BACK_RECT, after_sleep=1)
+            if self.wait_until(lambda: not self._on_prep_page(), time_out=3, settle_time=0,
+                               raise_if_not_found=False, post_action=lambda: self.sleep(0.3)):
+                return True
+        self.log_warning("点了战斗准备页的返回键，人却还停在这一页")
+        return True
 
     def _room_time_left(self):
         """房间被游戏收走前大约还剩多少秒。开战后回到房间，游戏的离开倒计时重新计，
@@ -208,12 +264,14 @@ class TeamRoomMixin:
             self.log_warning("协战房间找不到可点的「挑战」按钮")
         return started
 
-    def wait_room_start_clickable(self, timeout, leave_if_closed=False):
+    def wait_room_start_clickable(self, timeout, leave_if_closed=False, closed_after=0.0):
         """等该来的队友回到房间、房主可以开战。空房不点：挑战键可点且队友到齐才算，
         到齐的口径见 room_challenge_ready。返回 'clickable'、'limit'（时限/体力到点）、
         'disbanded'（房间没了；房间收走后另有去处的玩法经 _room_departed 改报）、'leave'
         （leave_if_closed=True 时：接任房主后房里只剩自己、开不了战也没人来，见 _alone_in_closed_room）
-        或 None（等到头人没到齐）。"""
+        或 None（等到头人没到齐）。closed_after='leave' 这条从等人开始满多少秒才生效：
+        同一间房的续场先给上一场的队友留出回房时间（TEAM_RETURN_GRACE），过了点才谈卡死；
+        新房间传 0。"""
         began = time.monotonic()
         self._closed_alone_since = None
 
@@ -222,9 +280,10 @@ class TeamRoomMixin:
                 return 'limit'
             if not self._still_in_room():
                 return self._room_departed()
-            if self.room_challenge_ready(waited=time.monotonic() - began):
+            waited = time.monotonic() - began
+            if self.room_challenge_ready(waited=waited):
                 return 'clickable'
-            if leave_if_closed and self._alone_in_closed_room():
+            if leave_if_closed and waited >= closed_after and self._alone_in_closed_room():
                 return 'leave'
             return None
 

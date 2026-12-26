@@ -468,6 +468,19 @@ class MatchedRoomBattleTest(unittest.TestCase):
         match.assert_called_once()
         self.assertEqual(t.clicks, [])
 
+    def test_a_fresh_run_matches_at_once_whatever_the_last_run_left_behind(self):
+        """任务实例复用时，上一次运行跟着房主打的那场身份还留着：新一轮开头还没打过，第一场靠匹配
+        进房，不等重新邀请。"""
+        t = self._room_task(in_room=False)
+        t.config["AttackNumber"] = 1
+        t._round_host = False                           # 上一次运行留下的
+        t._member_room_or_reinvite = Mock(side_effect=AssertionError("新一轮还没打过，没有人会来重新邀请"))
+        t._lock_team = Mock()
+        t._matched_round = lambda page: True
+        match = Mock(return_value=True)
+        self.assertTrue(t._matched_room_battle(match))
+        match.assert_called_once()
+
     def test_disband_before_ready_rematches_even_after_challenge_click(self):
         from unittest.mock import Mock
 
@@ -504,11 +517,84 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertEqual(t.count, 1)
 
     def test_room_that_cannot_be_left_ends_the_task_instead_of_looping(self):
-        """没能开战又退不出房间：退房重试，连着几轮还在房间里就结束任务，不空转。"""
+        """没能开战又退不出房间：退房重试，连着几间还在房间里就结束任务，不空转；最后一间人也退出来。"""
         t = self._room_task()
         t.wait_room_start_clickable = lambda wait, **kw: None      # 一直没人进队
         self.assertFalse(t._matched_room_battle(Mock()))
-        self.assertEqual(t.back_confirm_calls, t.STUCK_ROOM_ROUNDS - 1)   # 前两轮各退房一次
+        self.assertEqual(t.back_confirm_calls, t.STUCK_ROOM_ROUNDS)     # 每一间都退了房，包括最后一间
+        self.assertEqual(t.in_home_calls, t.STUCK_ROOM_ROUNDS)
+
+    def _on_prep_page(self, t, back_lands_in_room):
+        """人停在战斗准备页：右下的「准备」鼓亮着；点了左上返回键鼓就没了，退回房间或别的页面。"""
+        from tests.test_room_promotion import ROOM_TITLE
+
+        t.frame = GreyFrame()
+        drum = object()
+        t.battle_entry_state = lambda: None
+        t._battle_clear_time_visible = lambda: False
+        t.ready_drum_button = lambda rect=None: None if t.clicks else drum
+
+        def back(kind, key):
+            if kind == 'rel' and back_lands_in_room:
+                t.add_text(*ROOM_TITLE)
+
+        t.on_click = back
+        return lambda: [key for kind, key in t.clicks if kind == 'rel']
+
+    def test_leaving_the_room_from_the_prep_page_presses_its_own_back_button_first(self):
+        """收尾时人停在战斗准备页（等准备页到点、时限或体力在这里收尾）：这一页没有回主页的入口，
+        先点左上返回键退回房间，再退队回庭院。"""
+        t = self._room_task(in_room=False)
+        taps = self._on_prep_page(t, back_lands_in_room=True)
+        self.assertTrue(t._exit_matched_room())
+        rect = NianBeastTask.PREP_BACK_RECT
+        self.assertEqual(len([p for p in taps() if rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]]), 1)
+        self.assertEqual(t.back_confirm_calls, 1)
+        self.assertEqual(t.in_home_calls, 1)
+
+    def test_a_round_that_fails_on_the_prep_page_leaves_it_before_giving_up(self):
+        """开战前停在准备页、等准备页到头也没开成战：准备页回不了主页，先点返回键退出去再按失败收尾。"""
+        t = self._room_task(in_room=False)
+        taps = self._on_prep_page(t, back_lands_in_room=False)
+        t._lock_team = Mock()
+        t._matched_round = lambda page: False
+        self.assertFalse(t._matched_room_battle(match=lambda: True))
+        rect = NianBeastTask.PREP_BACK_RECT
+        self.assertEqual(len([p for p in taps() if rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]]), 1)
+        self.assertEqual(t.back_confirm_calls, 0)
+
+    def test_a_match_that_lands_on_a_fight_page_fights_on_without_waiting_in_the_room(self):
+        """匹配直接落在准备页、战斗或结算里（房主手快，人一进房战就开了）：按已开战接着打——
+        不走房间里等人那条路，也不去碰阵容锁；这一场是跟着房主打的那场。"""
+        for shown in ('prep', 'battle', 'settled'):
+            with self.subTest(shown=shown):
+                t = self._room_task(in_room=False)
+                t.config['AttackNumber'] = 1
+                t.frame = GreyFrame()
+                t._lock_team = Mock()
+                t.wait_room_start_clickable = Mock(side_effect=AssertionError('已经开战了，不再在房间里等人'))
+                rounds = []
+
+                def match():
+                    t._match_fight_page = lambda: shown
+                    return True
+
+                t._matched_round = lambda page: rounds.append(page) or True
+                t._exit_matched_room = lambda: True
+                self.assertTrue(t._matched_room_battle(match))
+                self.assertEqual(rounds, [shown])
+                t._lock_team.assert_not_called()
+                t.wait_room_start_clickable.assert_not_called()
+
+    def test_a_fight_page_landing_counts_as_following_the_host(self):
+        """没点过「挑战」就被带进战斗或落在准备页：这一场算跟着房主打的那场，之后散了房等他的重新邀请。"""
+        t = self._room_task(in_room=False)
+        t._matched_ready_up = lambda wait: 'battle'
+        t.apply_battle_controls = Mock()
+        t._wait_battle_result = lambda: True
+        self.assertTrue(t._matched_round('prep'))
+        self.assertTrue(t._round_entered)
+        self.assertIs(t._round_host, False)
 
     def test_owner_not_starting_exits_and_rematches(self):
         """房主不开打（单场失败且房间仍在）：退房确认+回主页后重新匹配。"""

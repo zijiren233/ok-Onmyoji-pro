@@ -78,7 +78,7 @@ class YoukiSealHubFrameTest(VisionFrameTest):
         task.snapshot.assert_called_once()
 
 
-@requires_local_frames('354', '357', '358', '359', '360')
+@requires_local_frames('354', '357', '358', '359', '360', '375')
 class YoukiSealRoomFrameTest(VisionFrameTest):
     """匹配横条、协战房间（队员视角）、战斗准备页各自认得出，互不误判。"""
 
@@ -97,12 +97,29 @@ class YoukiSealRoomFrameTest(VisionFrameTest):
 
     def test_member_room_shows_the_auto_start_countdown_and_no_challenge(self):
         task = self.task(YoukiSealTask)
-        self.set_frame('358')
+        self.set_frame("358")
         self.assertFalse(task.room_host_view())
         self.assertIsNone(task.room_challenge_ready())
         self.assertEqual(task.room_teammate_count(), 1)
         hits = task.ocr(match=re.compile(r'\d{2}分\d{2}秒后自动开始'), box=task.box_of_screen(0.36, 0.0, 0.62, 0.07))
         self.assertEqual(hits[0].name, '01分47秒后自动开始')
+
+    def test_the_room_lineup_lock_is_read_in_the_default_box(self):
+        """妖气封印房间的底栏是标准的「阵容」锁（和御魂房间同一个图标、同一个位置）：沿用基类的锁框
+        就读得出锁态，进房才能按预设换队的需要解锁。"""
+        from src.tasks.BaseTeamDungeonTask import BaseTeamDungeonTask
+
+        task = self.task(YoukiSealTask)
+        self.set_frame("358")
+        self.assertEqual(task.LOCK_BOX, BaseTeamDungeonTask.LOCK_BOX)
+        self.assertEqual(task.lineup_lock_state(task.LOCK_BOX), 'unlocked')
+        task.wait_until = lambda check, **_: check()
+        task.Lock_team = Mock(wraps=task.Lock_team)
+        task.click = Mock()
+        task._lock_team()                                     # 队员视角：锁着就点一下，点了就走
+        task.Lock_team.assert_called_once_with(task.LOCK_BOX, lock=True, confirm=0)
+        self.assertEqual(task.click.call_count, 1)
+        self.assertIn(task.click.call_args.args[0].name, task.NOT_LOCK_NAMES)   # 点的是「未锁」图标
 
     def test_prep_page_has_the_ready_drum_and_the_preset_entry(self):
         task = self.task(YoukiSealTask)
@@ -114,15 +131,26 @@ class YoukiSealRoomFrameTest(VisionFrameTest):
         task.config.update({"Preset Enable": True, "Team Name": "封印队"})
         self.assertTrue(task._prep_swap_pending())
 
+    def test_landing_on_the_prep_page_after_a_reinvite_is_recognized(self):
+        """接了房主的重新邀请、房主手快直接开战：人落在准备页（还没点准备），没有房间标题。
+        落位判据要认得出这是准备页，而不是「没回到房间」。"""
+        task = self.task(YoukiSealTask)
+        self.set_frame('375')
+        self.assertFalse(task._room_title_on())
+        self.assertTrue(task.ready_drum_button(task.READY_BOX))
+        self.assertEqual(task._match_fight_page(), 'prep')
+        self.assertTrue(task._left_room_for_battle())
+        self.assertIsNone(task.battle_entry_state())
 
-@requires_local_frames('360', '354', '357', '358', '359')
+
+@requires_local_frames('360', '346', '354', '357', '358', '359')
 class YoukiSealInviteFrameTest(VisionFrameTest):
     """打完后房主的重新邀请：邀请条上写的是妖灵名，没有「默认接受」齿轮。"""
 
     def test_only_an_invite_for_the_chosen_boss_is_accepted(self):
         task = self.task(YoukiSealTask)
         task.config["Seal Boss"] = "日和坊"
-        self.set_frame('360')
+        self.set_frame("360")
         self.assertTrue(task._reinvite_card('日和坊'))
         self.assertFalse(task._reinvite_card('海坊主'))
         self.assertIsNone(task.find_one('Member_Confirm', threshold=0.7, box=task.B('Member_Confirm')))
@@ -131,11 +159,32 @@ class YoukiSealInviteFrameTest(VisionFrameTest):
                 self.set_frame(number)
                 self.assertFalse(task._reinvite_card('日和坊'))
 
+    def test_the_dungeon_name_is_the_line_below_the_check_and_the_nickname_the_line_above(self):
+        """邀请条两行字：邀请者的昵称在绿勾中心线以上，副本名在中心线以下——有没有「默认接受」齿轮
+        都一样。核对副本名只看下面那一行，昵称里带着同名也不会误接。"""
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        for number, cls, target, nickname in (("360", YoukiSealTask, "日和坊", "喻礼晚言"),
+                                              ("346", SoulZonesTask, "悲鸣", "温不晚")):
+            with self.subTest(frame=number):
+                task = self.task(cls)
+                self.set_frame(number)
+                accept = task.find_one('Invitation_Confirm', threshold=0.7, box=task.B('Invitation_Confirm'))
+                height = task.frame.shape[0]
+                middle = (accept.y + accept.height / 2) / height
+                rows = {hit.name: (hit.y + hit.height / 2) / height - middle
+                        for hit in task.ocr(box=task._reinvite_text_box(accept), frame=task.frame)}
+                self.assertLess(rows[nickname], 0)                          # 昵称在中心线以上
+                self.assertGreater(next(offset for name, offset in rows.items() if target in name), 0)
+                self.assertTrue(task._reinvite_card(target))
+                self.assertFalse(task._reinvite_card('神罚'))
+                self.assertFalse(task._reinvite_card(nickname))
+
     def test_the_leaders_reinvite_is_accepted_back_into_the_room(self):
         task = self.task(YoukiSealTask)
         task.click_box = Mock()
         task.wait_until = lambda condition, **_: condition()
-        task._room_title_visible = Mock(return_value=True)
+        task._room_title_on = lambda: bool(task.click_box.call_count)   # 点了「接受」房间才画出来
         self.set_frame('360')
         self.assertEqual(task._member_room_or_reinvite(), 'room')
         self.assertEqual(task.click_box.call_count, 1)

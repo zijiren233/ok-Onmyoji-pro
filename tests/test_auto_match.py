@@ -71,6 +71,7 @@ class AutoMatchTest(unittest.TestCase):
         task.battle_entry_state = Mock(return_value=None)
         task._battle_clear_time_visible = Mock(return_value=False)
         task.ready_drum_button = Mock(return_value=None)
+        task._time_up = Mock(return_value=False)             # 挑战时限：用到时由用例拨到「已到」
         task.texts = [(0.356, 0.931, '组队')]   # 154 底栏组队文字（大厅入口）
         task.frame = FakeFrame()
         task.BANNER_APPEAR_WAIT = 2             # 缩短真实等待（time.time 实时语义）
@@ -222,6 +223,61 @@ class AutoMatchTest(unittest.TestCase):
 
         task = self._task(item='年兽', hook=hook)
         self.assertTrue(task.auto_match('年兽', wait=60))
+
+    @staticmethod
+    def _banner_x_clicks(task):
+        rect = TeamHubNavigator.MATCH_BANNER_CLOSE_RECT
+        return [p for kind, p in task.clicks
+                if kind == 'rel' and rect[0] <= p[0] <= rect[2] and rect[1] <= p[1] <= rect[3]]
+
+    def test_the_time_limit_ends_the_queue_and_cancels_the_banner(self):
+        """挑战时限在排队时到了：不等匹配上限，横幅还挂着就先取消，按没排到收尾。"""
+        def hook(task, kind, key):
+            if kind == 'ocr' and key == '自动匹配':
+                task.texts = _banner_texts()                  # 190 横幅
+                task._time_up = Mock(return_value=True)      # 点完匹配时限就到了
+            elif kind == 'rel':                              # 点横幅 X：横幅消失
+                task.texts = [t for t in task.texts if '排队' not in t[2]]
+
+        task = self._task(hook=hook)
+        warns = []
+        task.log_warning = lambda msg, **kw: warns.append(msg)
+        self.assertFalse(task.auto_match('石距', wait=2))
+        self.assertEqual(len(self._banner_x_clicks(task)), 1)
+        self.assertFalse(any('超时' in w for w in warns))    # 不是等满匹配上限才取消的
+        self.assertEqual(task.snapshots, [])
+
+    def test_the_time_limit_without_a_banner_neither_waits_nor_clicks_blindly(self):
+        """时限到了横幅还没出来：直接收尾，不陪等横幅出现的那一段，也不盲点 X。"""
+
+        def hook(task, kind, key):
+            if kind == 'ocr' and key == '自动匹配':
+                task._time_up = Mock(return_value=True)
+
+        task = self._task(hook=hook)
+        task.BANNER_APPEAR_WAIT = 5
+        self.assertFalse(task.auto_match('石距', wait=30))
+        self.assertEqual(task.snapshots, [])                  # 不按「横幅未出现」留证
+        self.assertEqual([c for c in task.clicks if c[0] == 'rel'], [])
+
+    def test_a_cancel_is_confirmed_only_once_the_banner_is_really_gone(self):
+        """取消匹配：横幅确认消失了才算取消成功；点了两次 X 横幅还在的不算，留证。"""
+        def vanishes(task, kind, key):
+            if kind == 'rel':                                # 点横幅 X：横幅消失
+                task.texts = [t for t in task.texts if '排队' not in t[2]]
+
+        task = self._task(hook=vanishes)
+        task.texts.extend(_banner_texts())
+        self.assertFalse(task._cancel_match())
+        self.assertTrue(task._match_cancel_confirmed)
+        self.assertEqual(len(self._banner_x_clicks(task)), 1)
+
+        task = self._task()                                   # 横幅怎么点都在
+        task.texts.extend(_banner_texts())
+        self.assertFalse(task._cancel_match())
+        self.assertFalse(task._match_cancel_confirmed)
+        self.assertEqual(len(self._banner_x_clicks(task)), 2)
+        self.assertTrue(any('取消后横幅仍在' in s for s in task.snapshots))
 
 
 class MatchLandingFramesTest(VisionFrameTest):

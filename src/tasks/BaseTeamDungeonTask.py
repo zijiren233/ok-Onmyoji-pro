@@ -36,7 +36,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     每进一个新房间（建队、重建、重新匹配），首场结算后游戏都会问一次默认邀请/默认接受，
     连同玩法自己的弹窗一趟同帧巡检收掉；同一房间的续场不再问，也就不再等。
     队员侧一场打完房间可能已经散了（跨区房主打完会散队、再重新邀请）：原地等房主的重新
-    邀请，在邀请条上点「接受」回房续打，等不到才收工（_member_room_or_reinvite）。
+    邀请，在邀请条上点「接受」回房续打，等不到才收工（_member_room_or_reinvite）。接到时
+    房主手快、人一进房战就开了的，落位是准备页（还没点准备）、战斗或结算，同样接着打。
 
     页面「队伍预设」面板换队：单人模式进副本选层页后自动按预设选队出战
     （_apply_alone_page_preset，面板几何见 PANEL_* 类属性）；队长/队员模式在
@@ -452,26 +453,36 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         return None
 
     def _reinvite_text_box(self, accept):
-        """绿勾所在那一行右侧的文字带（已换算的屏幕框）。"""
+        """绿勾右侧的文字带（已换算的屏幕框）：以绿勾为中心上下各半高，罩着昵称和副本名两行。"""
         height = self.frame.shape[0]
         middle = (accept.y + accept.height / 2) / height
         return self.box_of_screen(self.REINVITE_TEXT_X[0], middle - self.REINVITE_TEXT_HALF_HEIGHT,
                                   self.REINVITE_TEXT_X[1], middle + self.REINVITE_TEXT_HALF_HEIGHT)
 
     def _reinvite_card(self, target):
-        """这一帧上的组队邀请条：「接受」绿勾在，而且（要核对时）同一行写着要打的副本名，
-        返回绿勾框；别的副本的邀请和没有邀请条都返回 None。"""
+        """这一帧上的组队邀请条：「接受」绿勾在，而且（要核对时）条上写着要打的副本名，
+        返回绿勾框；别的副本的邀请和没有邀请条都返回 None。副本名容忍形近字（御魂的「虚无」
+        读作「虛无」、妖灵「日和坊」读作「目和坊」）。条上两行字：上面一行是邀请者的昵称
+        （后头可能带「跨区」签），下面一行才是副本名；文字带罩着两行，只认副本名那一行——
+        昵称里恰好带着要打的副本名不算数。"""
         accept = self.find_one('Invitation_Confirm', threshold=0.7, box=self.B('Invitation_Confirm'))
         if not accept or not target:
             return accept
-        return accept if self.ocr(match=re.compile(re.escape(target)), frame=self.frame,
-                                  box=self._reinvite_text_box(accept)) else None
+        height = self.frame.shape[0]
+        # 两行以绿勾的中心线分开：昵称在中心线以上，副本名在中心线以下
+        middle = (accept.y + accept.height / 2) / height
+        name = self._name_regex(target)
+        hits = self.ocr(box=self._reinvite_text_box(accept), frame=self.frame) or []
+        if any((hit.y + hit.height / 2) / height >= middle and name.search(hit.name or '') for hit in hits):
+            return accept
+        return None
 
     def _member_room_or_reinvite(self):
         """队员侧一场打完人还在不在队里，返回现在在哪：
         - 'room'：在房间里。还在原来的队，或者房间散了、接了房主的重新邀请回到他的新房——
           接到的算一个新房间，首场后照例收默认接受这类询问
-        - 'battle'：队还在，下一场已经开打（准备页/战斗）
+        - 'battle' / 'settled' / 'prep'：队还在，下一场已经开打（战斗中 / 已结算 / 准备页还没点准备）。
+          接邀请时房主手快、人一进房战就开了的也在这里：来不及锁阵容，直接落到这几页
         - None：房间散了，等到头也没等来房主的重新邀请
         房间散了就在原地等邀请条，一出就点「接受」。设了「勾选默认」而这位房主的默认接受
         还没确认过的，先把邀请条上的齿轮连同它引出的确认做完——之后游戏自动接受，多半
@@ -479,13 +490,13 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         if self._still_in_room():
             return 'room'
         if self._left_room_for_battle():
-            return 'battle'
+            return self._match_fight_page() or 'battle'
         target = self._reinvite_target()
 
         def landing():
             # 等的这几秒里队长也可能直接开下一场（房间没散，只是上一拍标题没读出来）
             if self._left_room_for_battle():
-                return 'battle'
+                return self._match_fight_page() or 'battle'
             if self._room_title_on():
                 return 'room'
             return self._reinvite_card(target) or None
@@ -497,7 +508,7 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                 self.log_info(f"邀请条上写的不是{target}，不接")
             else:
                 self.log_info(f"{self.MEMBER_REINVITE_WAIT} 秒内没有等到房主的重新邀请")
-        elif page != 'battle' and page != 'room':
+        elif page not in ('room', 'battle', 'settled', 'prep'):
             if self._sees_default_accept():
                 gear = self.find_one('Member_Confirm', threshold=0.7, box=self.B('Member_Confirm'))
                 if gear:
@@ -511,14 +522,21 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
                     clicked = True
                     self.click_box(hit, after_sleep=1)
                     self.log_info("已接受房主的重新邀请")
-                if self._room_title_visible(time_out=self.MEMBER_LANDING_WAIT):
-                    page = 'room'
+                # 点了「接受」后落到了哪：房间画出来了，或者房主手快、人一进房战就开了——来不及锁
+                # 阵容，直接落在准备页（还没点准备）、战斗或结算。只认房间标题会把这种落位当成没回到房间
+                page = self._invite_landing(self.MEMBER_LANDING_WAIT)
+                if page:
                     break
             else:
                 self.snapshot('重新邀请-没回到房间')
                 self.log_warning('接受了房主的重新邀请却没有回到房间' if clicked
                                  else '邀请条已经不见了，人却没有进入房间')
                 return None
+            # 经邀请条进的房，不管落在哪一页都算新房间
+            self._mark_room_entered()
+            self.log_info("已回到房间" if page == 'room' else
+                          "接到邀请时房主已经开战" + ("，直接落在准备页" if page == 'prep' else ""))
+            return page
         if page == 'room':
             self._mark_room_entered()
             self.log_info("已回到房间")
@@ -768,18 +786,25 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         self.count = 1
         # 刚接受邀请时房间可能还在加载：等它画出来再碰阵容锁，首场的解锁才来得及
         # （自己锁着阵容时房主一点「挑战」就直接进战斗，不出准备页，预设换队就要拖到下一场）
-        if not self._room_title_visible(time_out=self.MEMBER_LANDING_WAIT):
-            self.log_info("接受邀请后没见到协战房间，直接等房主开战")
+        page = self._invite_landing(self.MEMBER_LANDING_WAIT)
+        if page != 'room':
+            self.log_info("接受邀请时房主已经开战，直接跟上" if page
+                          else "接受邀请后没见到协战房间，直接等房主开战")
         promoted = False
         while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
             if self._stamina_recent():
                 self._stamina_quit("队员跟随")
                 break
             # 一场打完房间散了：等房主重新邀请再跟，等满也没有才收工
-            if self.count > 1 and not self._member_room_or_reinvite():
-                self.log_info("队伍已散，队员收工")
-                break
-            self._lock_team()
+            if self.count > 1:
+                page = self._member_room_or_reinvite()
+                if not page:
+                    self.log_info("队伍已散，队员收工")
+                    break
+            # 只有落在房间里（或还没认出来）才碰阵容锁：房主手快、人一进房战就开了的，锁和准备
+            # 都已经来不及，也不需要——准备页由下面的单场流程点「准备」，已在战斗里的直接接手
+            if page in (None, 'room'):
+                self._lock_team()
             state = self._prepare_dungeon_round()
             if state == 'promoted':
                 promoted = True

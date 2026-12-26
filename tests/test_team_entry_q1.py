@@ -94,6 +94,7 @@ class DungeonRoundTest(unittest.TestCase):
             with self.subTest(role=role):
                 t = _make_task(SoulZonesTask, UserStatus=role, AttackNumber=3)
                 t._lock_team = Mock()
+                t._match_fight_page = lambda: None     # 队员：落位时不在准备页或战斗里
                 t._member_room_or_reinvite = lambda: True      # 队员：还在房间里跟着打
                 t._alone_exit = Mock(return_value=True)
                 t._stamina_recent = lambda: t.count == 2 and t.blocked
@@ -384,37 +385,51 @@ class PrepPageSwapTest(unittest.TestCase):
 
     def test_a_member_waits_for_the_room_to_be_drawn_before_touching_the_lock(self):
         """队员刚接受邀请时房间可能还在加载：等房间标题出来再解锁，首场才来得及出准备页换队
-        （队长建队、自动匹配进房都有这一步）。等不到房间（房主已经开战）也不耽搁后面的进战等待。"""
+        （队长建队、自动匹配进房都有这一步）。房主手快、人一进房战就开了的（直接落在准备页、
+        战斗或结算里）不等标题也不碰锁，直接交给后面的进战等待。"""
         from unittest.mock import Mock
 
         t = self._soul()
         t.config['UserStatus'] = '队员'
         t.remove_text('协战队伍')
         t.features = [t.features[-2]]                 # 队员视角：右下没有「挑战」
+        t._match_fight_page = lambda: None            # 还没开战
+        polls = []
 
-        def room_drawn(match=None, box=None, time_out=0, **kw):
+        def wait_until(check, time_out=0, **kw):
+            landing = time_out == t.MEMBER_LANDING_WAIT
             for _ in range(5):                        # 真身逐拍轮询到出现或超时
-                polls.append(time_out)
-                if len(polls) >= 3:
-                    t.add_text(0.122, 0.057, '协战队伍')   # 第三拍房间画出来了
-                    return t.ocr(match=match, box=box)
+                if landing:                           # 只记落位等待的拍数，后面碰锁那次等待不算
+                    polls.append(time_out)
+                    if len(polls) >= 3:
+                        t.add_text(0.122, 0.057, '协战队伍')   # 第三拍房间画出来了
+                if hit := check():
+                    return hit
             return None
 
-        polls = []
-        t.wait_ocr = room_drawn
+        t.wait_until = wait_until
         t._prepare_dungeon_round = Mock(return_value=None)
         self.assertFalse(t.Member_battle())
         self.assertEqual(polls, [t.MEMBER_LANDING_WAIT] * 3)
         t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=False, confirm=0)
 
-        gone = self._soul()
-        gone.config['UserStatus'] = '队员'
-        gone.remove_text('协战队伍')
-        gone.wait_ocr = lambda *a, **kw: None          # 房主点得快，根本没见到房间
-        gone._prepare_dungeon_round = Mock(return_value=None)
-        self.assertFalse(gone.Member_battle())
-        gone._prepare_dungeon_round.assert_called_once()
-        gone.Lock_team.assert_not_called()
+        # 默认接受且自己锁着阵容：房主一点「挑战」就直接进战斗；或接到时战已开、落在准备页
+        for shown in ('prep', 'battle', 'settled'):
+            with self.subTest(shown=shown):
+                gone = self._soul()
+                gone.config['UserStatus'] = '队员'
+                gone.remove_text('协战队伍')
+                gone._match_fight_page = lambda shown=shown: shown
+                gone._prepare_dungeon_round = Mock(return_value=None)
+                waits = []
+                gone.wait_until = lambda check, time_out=0, **kw: waits.append(time_out) or (check() or None)
+                logs = []
+                gone.log_info = lambda msg, **kw: logs.append(msg)
+                self.assertFalse(gone.Member_battle())
+                self.assertEqual(waits, [gone.MEMBER_LANDING_WAIT])   # 一拍就认出来，没干等房间标题
+                gone._prepare_dungeon_round.assert_called_once()
+                gone.Lock_team.assert_not_called()     # 锁和准备都来不及，也不需要
+                self.assertTrue(any('房主已经开战' in msg for msg in logs), logs)
 
     def test_prep_page_is_swapped_once_before_the_ready_drum(self):
         from unittest.mock import Mock
@@ -1135,7 +1150,11 @@ class MemberReinviteTest(unittest.TestCase):
         self.assertEqual(t._member_room_or_reinvite(), 'room')
         self.assertFalse(t._room_fresh)                   # 同一间房接着打，不算新房间
         t.remove_text('协战队伍')
-        t.ready_drum_button = lambda rect=None: object()  # 房主已经开了下一场：准备页亮鼓
+        t.ready_drum_button = lambda rect=None: object()  # 房主已经开了下一场：准备页亮鼓、人还没点准备
+        self.assertEqual(t._member_room_or_reinvite(), 'prep')
+        self.assertFalse(t._room_fresh)
+        t.ready_drum_button = lambda rect=None: None
+        t.battle_controls_visible = lambda: True          # 已经打起来了
         self.assertEqual(t._member_room_or_reinvite(), 'battle')
         self.assertFalse(t._room_fresh)
         self.assertEqual(t.clicks, [])
@@ -1162,7 +1181,7 @@ class MemberReinviteTest(unittest.TestCase):
         drum = []
         t.ready_drum_button = lambda rect=None: drum[0] if drum else None
         t.wait_until, polls = self._polling(t, lambda: drum.append(object()))
-        self.assertEqual(t._member_room_or_reinvite(), 'battle')
+        self.assertEqual(t._member_room_or_reinvite(), 'prep')
         self.assertEqual(len(polls), 2)
         self.assertFalse(t._room_fresh)
         self.assertEqual(t.clicks, [])
@@ -1198,6 +1217,26 @@ class MemberReinviteTest(unittest.TestCase):
         self.assertTrue(member._member_room_or_reinvite())
         self.assertEqual(member.clicks, [('box', 'Invitation_Confirm')])
 
+    def test_the_reinvite_tolerates_a_misread_layer_name(self):
+        """邀请条上的层名读法有出入（「虚无」读作「虛无」）也认得出来：照样接，不再白等 20 秒才重新匹配。"""
+        t = self._member(UserStatus='自动匹配', **{'Soul Zones': '虚无'})
+        self._card(t, dungeon='御魂虛无')
+        self._accept_means_room(t)
+        self.assertEqual(t._member_room_or_reinvite(), 'room')
+        self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
+
+    def test_the_inviters_nickname_is_not_mistaken_for_the_dungeon(self):
+        """邀请者的昵称里带着要打的层名，条上写的却是别的层：只认副本名那一行，不接。"""
+        t = self._member(UserStatus='自动匹配', **{'Soul Zones': '悲鸣'})
+        self._card(t, dungeon='御魂神罚')
+        t.add_text(0.40, 0.477, '御魂悲鸣')                  # 昵称那一行：在绿勾中心线以上
+        self._accept_means_room(t)
+        logs = []
+        t.log_info = lambda msg, **kw: logs.append(msg)
+        self.assertFalse(t._member_room_or_reinvite())
+        self.assertEqual(t.clicks, [])
+        self.assertIn('邀请条上写的不是悲鸣，不接', logs)
+
     def test_a_layer_that_is_not_readable_yet_is_read_again(self):
         """绿勾先画出来、副本名晚一拍才读得到：接着等到读得到再接，不因为一次读不出就不接。"""
         t = self._member(UserStatus='自动匹配', **{'Soul Zones': '悲鸣'})
@@ -1205,7 +1244,7 @@ class MemberReinviteTest(unittest.TestCase):
         self._accept_means_room(t)
         t.wait_until, polls = self._polling(t, lambda: t.add_text(0.33, 0.55, '御魂悲鸣'))
         self.assertEqual(t._member_room_or_reinvite(), 'room')
-        self.assertEqual(len(polls), 2)
+        self.assertEqual(len(polls), 3)                   # 等邀请两拍 + 接受后等落位一拍
         self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
 
     def test_no_new_invite_ends_the_following(self):
@@ -1264,6 +1303,36 @@ class MemberReinviteTest(unittest.TestCase):
         self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')] * 2)
         self.assertEqual(snapshots, ['重新邀请-没回到房间'])
         self.assertEqual(len(warnings), 1)
+
+    def test_an_accept_that_lands_on_the_prep_page_or_in_the_battle_is_a_new_room(self):
+        """接邀请时房主手快、人一进房战就开了：来不及锁阵容，直接落在准备页（还没点准备）、
+        战斗或结算。这几种落位都算接到了——只认房间标题会把它们当成没回到房间，转头去重新匹配，
+        而准备页是回主页的死角。"""
+        for shown, page in (('prep', 'prep'), ('battle', 'battle'), ('settled', 'settled')):
+            with self.subTest(shown=shown):
+                t = self._member()
+                self._card(t)
+                warnings, snapshots, logs = [], [], []
+                t.log_warning = lambda msg, **kw: warnings.append(msg)
+                t.snapshot = lambda label='': snapshots.append(label)
+                t.log_info = lambda msg, **kw: logs.append(msg)
+
+                def click(kind, key):
+                    if key == 'Invitation_Confirm':        # 房间标题没出来，人已经在下一场里
+                        t.features.clear()
+                        if shown == 'prep':
+                            t.ready_drum_button = lambda rect=None: object()
+                        elif shown == 'battle':
+                            t.battle_controls_visible = lambda: True
+                        else:
+                            t.battle_entry_state = lambda: 'settled'
+
+                t.on_click = click
+                self.assertEqual(t._member_room_or_reinvite(), page)
+                self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
+                self.assertTrue(t._room_fresh)             # 经邀请条进的房：首场后照例收默认接受
+                self.assertEqual((warnings, snapshots), ([], []))
+                self.assertFalse(any('已回到房间' in msg for msg in logs), logs)
 
     def test_a_member_keeps_following_the_host_who_reinvites(self):
         """队员循环：首场打完房间散了、房主重新邀请就接着打；等不到邀请才收工。"""

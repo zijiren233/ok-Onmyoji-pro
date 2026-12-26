@@ -56,6 +56,8 @@ class TeamHubNavigator(TeamRoomMixin):
                                                   # 出现才点，未实测 NEEDS LIVE）
     BANNER_APPEAR_WAIT = 15                       # 点匹配后等横幅出现/直接进房的时间（秒）
     BANNER_GONE_GRACE = 8                         # 横幅消失（进房动画/结算跳转）后再等房间的宽限（秒）
+    # 上一次取消匹配之后横幅是不是确认消失了：点了 X 不等于取消成功，要重排的调用方先看它
+    _match_cancel_confirmed = False
     # ── 创建队伍弹窗 ──
     DLG_TITLE_BOX = (0.38, 0.12, 0.62, 0.20)      # 弹窗标题「创建队伍」（0.499,0.156 conf 1.0）
     PRESELECT_BAND = (0.23, 0.385, 0.77, 0.44)    # 三列选中行（156 默认值 / 159 已继承，y 0.414-0.418）
@@ -225,17 +227,6 @@ class TeamHubNavigator(TeamRoomMixin):
             return False
         return self._click_create_and_enter_room(self.CREATE_BTN_BOX, snapshot_prefix='组队大厅')
 
-    def _match_battle_state(self):
-        if state := self.battle_entry_state():
-            return state
-        return 'settled' if self._battle_clear_time_visible() else None
-
-    def _match_fight_page(self):
-        """房主可能已经开战。只识别当前页，点鼓和结算交给单场流程。"""
-        if state := self._match_battle_state():
-            return state
-        return 'prep' if self.ready_drum_button() else None
-
     def _wait_matched_landing(self):
         """结算后等待转场，确认回到大厅或庭院再匹配下一队。"""
         def landing():
@@ -284,6 +275,13 @@ class TeamHubNavigator(TeamRoomMixin):
             banner = bool(self.ocr(match=banner_pattern, box=banner_box))
             if toast_veto and toast_veto():
                 return False
+            if self._time_up():
+                # 挑战时限到了：横幅还挂着就先取消，别让匹配在后台继续；按没排到收尾，
+                # 调用方按时限收工，不再重排
+                self.log_info("挑战时限已到，不再等待匹配")
+                if banner:
+                    self._cancel_match()
+                return False
             now = time.monotonic()
             if banner and queue_deadline is None:
                 queue_deadline = now + wait
@@ -295,7 +293,8 @@ class TeamHubNavigator(TeamRoomMixin):
                     return True
                 if banner and self.ocr(match=banner_pattern, box=banner_box):
                     self.log_warning(f'匹配等待 {wait:g} 秒超时，取消匹配')
-                    return self._cancel_match()
+                    self._cancel_match()
+                    return False
                 if landing_deadline is None:
                     landing_deadline = now + self.BANNER_GONE_GRACE
                 elif now >= landing_deadline:
@@ -306,7 +305,10 @@ class TeamHubNavigator(TeamRoomMixin):
             self.sleep(0.5)
 
     def _cancel_match(self):
-        """点匹配横幅 X 取消匹配，容错确认弹窗并复核横幅消失。"""
+        """点匹配横幅 X 取消匹配，容错确认弹窗并复核横幅消失。返回 False（取消=没进房）；
+        横幅是不是确认消失了记在 _match_cancel_confirmed 上——要再排一次的调用方得看它，
+        横幅还在说明匹配可能仍在后台进行，再点「自动匹配」会打架。"""
+        self._match_cancel_confirmed = False
         self.click_rect_random(self.MATCH_BANNER_CLOSE_RECT, after_sleep=1)
         # 全游戏确认弹窗同版式（§1 定论）：出现「确定/确认」才点，未弹直接过（NEEDS LIVE）
         if self.ocr_and_click(['确定', '确认'], box=self.box_of_screen(*self.MATCH_CONFIRM_BAND),
@@ -316,11 +318,13 @@ class TeamHubNavigator(TeamRoomMixin):
                                                 box=self.box_of_screen(*self.MATCH_BANNER_BOX)),
                            time_out=3, settle_time=0, raise_if_not_found=False):
             self.log_info('已取消匹配（横幅消失）')
+            self._match_cancel_confirmed = True
             return False
         self.click_rect_random(self.MATCH_BANNER_CLOSE_RECT, after_sleep=1)
         if not self.ocr(match=re.compile(self.MATCH_BANNER_PATTERN),
                         box=self.box_of_screen(*self.MATCH_BANNER_BOX)):
             self.log_info('补点一次后取消匹配（横幅消失）')
+            self._match_cancel_confirmed = True
             return False
         self.snapshot('自动匹配-取消后横幅仍在')
         self.log_warning('取消匹配后横幅仍未消失，匹配可能仍在后台进行')
