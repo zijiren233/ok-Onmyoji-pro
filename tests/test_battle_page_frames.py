@@ -255,6 +255,7 @@ class BattlePageFrameTest(VisionFrameTest):
         boss.wait_click_feature = lambda name, **kw: bool(boss.find_one(name, box=kw['box']))
         boss.wait_click_ocr = lambda match, **kw: bool(boss.ocr(match=match, box=kw['box']))
         boss.click_rect_random = Mock(side_effect=AssertionError("筛选页未打开时不应点鬼王卡片"))
+        boss._today_left = lambda: None   # 「今日挑战」预检另有真实帧用例，这里只看列表打不开时的收尾
         self.assertFalse(boss.Battle())
 
     def test_duel_rank_needs_two_consecutive_lobby_readings(self):

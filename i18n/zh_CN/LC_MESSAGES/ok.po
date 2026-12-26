@@ -57,6 +57,9 @@ msgstr "首领目标成绩(万)"
 msgid "Boss Tier"
 msgstr "首领目标档位"
 
+msgid "Bounty Ultra"
+msgstr "悬赏打极难度"
+
 msgid "Buff Enable"
 msgstr "启用加成"
 

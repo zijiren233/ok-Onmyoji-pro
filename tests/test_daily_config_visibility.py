@@ -98,8 +98,17 @@ class DailyConfigVisibilityTest(unittest.TestCase):
         form = self.form(AreaBossTask, **{"Exclude Rules": ["阵容限制"], "Difficulty": 40})
         keys = list(form.config_widget_by_key)
         start = keys.index("Area Boss")
-        self.assertEqual(keys[start:start + 6],
-                         ["Area Boss", "AttackNumber", "Time Limit", "Difficulty", "Exclude Rules", "Exclude Keywords"])
+        self.assertEqual(keys[start:start + 7],
+                         ["Area Boss", "Bounty Ultra", "AttackNumber", "Time Limit", "Difficulty",
+                          "Exclude Rules", "Exclude Keywords"])
+        # 「悬赏打极难度」只跟着悬赏页签出现
+        self.assertTrue(self.visible(form, "Bounty Ultra"))
+        self.select(form, "Area Boss", "热门")
+        self.assertFalse(self.visible(form, "Bounty Ultra"))
+        self.select(form, "Area Boss", "悬赏")
+        self.assertTrue(self.visible(form, "Bounty Ultra"))
+        form.config_widget_by_key["Bounty Ultra"].switch_button.setChecked(False)
+        self.assertEqual(form.config["Bounty Ultra"], False)
         chooser = form.config_widget_by_key["Exclude Rules"]
         self.assertEqual(chooser.options, list(AreaBossTask.RULE_PATTERNS))
         self.assertEqual([box.text() for box in chooser.check_boxes], list(AreaBossTask.RULE_PATTERNS))

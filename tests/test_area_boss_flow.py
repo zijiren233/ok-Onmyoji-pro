@@ -30,6 +30,7 @@ class AreaBossFlowTest(unittest.TestCase):
         task._close_detail = Mock(return_value=True)
         task._detail_open = Mock(return_value=False)
         task._open_list = Mock(return_value=True)
+        task._today_left = Mock(return_value=None)
         task._set_difficulty = Mock(return_value=True)
         task._preset_swap_team = Mock(return_value="")
         task.dismiss_reward_scroll = Mock(return_value=None)
@@ -283,6 +284,100 @@ class AreaBossFlowTest(unittest.TestCase):
         task._ultra_mode = Mock(return_value=ultra)
         task.click_box = Mock()
         return task
+
+    # ---------- 「今日挑战」预检 ----------
+
+    def test_no_slot_left_finishes_before_the_list_is_opened(self):
+        task = self.task
+        task._today_left = Mock(return_value=0)
+        self.assertTrue(task.Battle())
+        task._open_list.assert_not_called()
+        task.prepare_battle.assert_not_called()
+
+    def test_slots_left_cap_the_number_of_bosses_fought(self):
+        task = self.task
+        task._today_left = Mock(return_value=1)
+        task._pick_boss = Mock(side_effect=['甲', '乙', '丙'])
+        self.assertTrue(task.Battle())
+        self.assertEqual(task.Find_finish.call_count, 1)
+        task._pick_boss.assert_called_once()
+
+        # 挑战次数不限时同样只打剩下的槽位数
+        task = self.task
+        task.Find_finish.reset_mock()
+        task.config['AttackNumber'] = 0
+        task._today_left = Mock(return_value=2)
+        task._pick_boss = Mock(side_effect=['甲', '乙', '丙'])
+        self.assertTrue(task.Battle())
+        self.assertEqual(task.Find_finish.call_count, 2)
+
+    def test_a_capped_day_skips_the_today_panel_too(self):
+        task = self.task
+        self.cls._capped_day = task._game_day()
+        task._today_left = Mock(return_value=2)
+        self.assertTrue(task.Battle())
+        task._today_left.assert_not_called()
+
+    # ---------- 悬赏打极难度 ----------
+
+    def test_an_unclaimed_bounty_reward_switches_the_detail_page_to_ultra(self):
+        cases = (({'Area Boss': '悬赏'}, True, 1), ({'Area Boss': '悬赏'}, False, 0),
+                 ({'Area Boss': '悬赏'}, None, 0), ({'Area Boss': '悬赏', 'Bounty Ultra': False}, True, 0),
+                 ({'Area Boss': '热门'}, True, 0))
+        for config, unclaimed, expected in cases:
+            with self.subTest(config=config, unclaimed=unclaimed):
+                task = self.picker(self.BOUNTY, **config)
+                task._bounty_unclaimed = unclaimed
+                task._open_card = Mock(return_value='白尼罗河')
+                task._ensure_ultra = Mock(return_value=True)
+                self.assertEqual(task._pick_boss(), '白尼罗河')
+                self.assertEqual(task._ensure_ultra.call_count, expected)
+
+    def test_a_bounty_boss_that_cannot_go_ultra_is_skipped(self):
+        task = self.picker(self.BOUNTY)
+        task._bounty_unclaimed = True
+        task._open_card = Mock(side_effect=['白尼罗河', '莱茵河'])
+        task._ensure_ultra = Mock(return_value=False)
+        self.assertIsNone(task._pick_boss())
+        self.assertEqual(task._close_detail.call_count, 2)
+        self.assertTrue(task._ultra_skipped)
+        self.assertEqual(task._boss_tried, {'白尼罗河', '莱茵河'})
+
+    def test_switching_to_ultra_clicks_the_entry_until_the_toggle_flips(self):
+        def prepared(entry, modes):
+            task = self.task
+            task._judge_text = Mock(return_value=entry)
+            task._ultra_mode = Mock(side_effect=modes)
+            task.click_rect_random = Mock()
+            return task
+
+        task = prepared('难度选择普', [True])
+        self.assertTrue(task._ensure_ultra('甲'))
+        task.click_rect_random.assert_not_called()
+
+        task = prepared('难度选择极', [False, True])
+        self.assertTrue(task._ensure_ultra('甲'))
+        task.click_rect_random.assert_called_once_with(task._ULTRA_ENTRY_BOX, after_sleep=1)
+
+        task = prepared('难度选择', [False, False, False])
+        self.assertFalse(task._ensure_ultra('甲'))
+        task.click_rect_random.assert_not_called()
+
+        task = prepared('难度选择极', [False, False, False])
+        self.assertFalse(task._ensure_ultra('甲'))
+        task.click_rect_random.assert_called_once()
+
+    def test_unclaimed_bounty_with_no_ultra_boss_fails_the_run(self):
+        task = self.task
+        task._open_list = Mock(side_effect=lambda: setattr(task, '_bounty_unclaimed', True) or True)
+        task._pick_boss = Mock(side_effect=lambda: (setattr(task, '_ultra_skipped', True), None)[1])
+        self.assertFalse(task.Battle())
+        task.prepare_battle.assert_not_called()
+
+        task = self.task
+        task._open_list = Mock(side_effect=lambda: setattr(task, '_bounty_unclaimed', True) or True)
+        task._pick_boss = Mock(return_value='鸟巢')
+        self.assertTrue(task.Battle())
 
     def test_difficulty_is_stepped_down_or_up_to_the_configured_level(self):
         task = self.stepper([60, 59, 58, 57, 56, 55], difficulty=55)

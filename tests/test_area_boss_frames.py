@@ -1,5 +1,7 @@
-"""地域鬼王：用应用的 OCR 回放列表、详情页与提示的真实帧，检查挑鬼王用到的识别区域。"""
+"""地域鬼王：用应用的 OCR 回放列表、详情页、提示与「今日挑战」面板的真实帧，检查挑鬼王用到的识别区域。"""
 from unittest.mock import Mock
+
+import numpy as np
 
 from tests._support import OK_AVAILABLE
 from tests._vision_frames import VisionFrameTest, requires_local_frames
@@ -8,7 +10,7 @@ if OK_AVAILABLE:
     from src.tasks.AreaBossTask import AreaBossTask
 
 
-@requires_local_frames('补1', '补3', '121', '122', '123', '补2', '348', '349')
+@requires_local_frames('补1', '补3', '121', '122', '123', '补2', '348', '349', '353')
 class AreaBossListFrameTest(VisionFrameTest):
     """列表卡片：由标题列定位，规则行在标题下方一行，悬赏页签的卡片没有规则行。"""
 
@@ -31,6 +33,9 @@ class AreaBossListFrameTest(VisionFrameTest):
             # 滚动过的热门列表：顶上那张只剩规则行露在扫描区上沿，不算一张卡片
             ('热门', '349'): [('击杀182065次', '至少2个N卡上阵'), ('击杀52449次', '至少4个R卡上阵'),
                              ('击杀14941次', '限定博雅出战')],
+            # 带悬赏角标的热门列表：角标是标题右侧的一块红，不进标题列
+            ('热门', '353'): [('击杀263472次', '治疗效果下降50%'), ('击杀206115次', '限定71回合'),
+                             ('击杀191846次', '至少2个N卡上阵')],
             ('悬赏', '补2'): [('白尼罗河', None), ('莱茵河', None), ('蝴蝶谷', None)],
             ('悬赏', '348'): [('独山湖', None), ('安第斯山脉', None), ('爱丁古堡', None), ('红海', None)],
         }
@@ -42,13 +47,45 @@ class AreaBossListFrameTest(VisionFrameTest):
         beaten = {('悬赏', '348'): {'独山湖'}, ('收藏', '123'): {'少林寺藏经阁'},
                   ('热门', '补3'): {'击杀449417次'}, ('征服', '122'): {'历史排名:50919'},
                   ('热门', '349'): set(), ('悬赏', '补2'): set(), ('最新', '121'): set(),
-                  ('收藏', '补1'): {'少林寺藏经阁'}}
+                  ('收藏', '补1'): {'少林寺藏经阁'}, ('热门', '353'): {'击杀263472次', '击杀206115次'}}
         for (tab, number), expected in beaten.items():
             with self.subTest(frame=number):
                 task, _ = self.cards(tab, number)
                 cards = task._list_cards()
                 self.assertTrue(cards)
                 self.assertEqual({title for title, _rule, cy in cards if task._card_done(cy)}, expected)
+
+    @requires_local_frames('353')
+    def test_the_bounty_ribbon_does_not_make_a_black_challenge_look_done(self):
+        """能悬赏的卡片右上角有红色角标。素材里带角标的那张「挑战」恰好也是红字，这里把角标单独抠出来
+        贴到一张黑字卡片上：黑字加角标不能被当成今天打过。"""
+        task, _ = self.cards('热门', '353')
+        rows = {title: cy for title, _rule, cy in task._list_cards()}
+        red, ribboned, black = rows['击杀263472次'], rows['击杀206115次'], rows['击杀191846次']
+        frame = task.frame
+        height, width = frame.shape[:2]
+        blue, green, channel_red = (frame[..., i].astype(int) for i in range(3))
+        red_ink = (channel_red > 130) & (channel_red > green + 70) & (channel_red > blue + 70)
+
+        def strip(cy, image):
+            top, left = int(round((cy - 0.15) * height)), int(0.79 * width)
+            return image[top:top + 194, left:left + 269]
+
+        glyph = strip(red, red_ink)
+        grown = glyph.copy()
+        for dy in range(-3, 4):
+            for dx in range(-3, 4):
+                grown |= np.roll(np.roll(glyph, dy, axis=0), dx, axis=1)
+        ribbon = strip(ribboned, red_ink) & ~grown      # 角标自己的红：带角标的卡片减去同一位置的红字
+        self.assertGreater(int(ribbon.sum()), 1000)
+        synthetic = frame.copy()
+        target = strip(black, synthetic)
+        target[ribbon] = strip(ribboned, frame)[ribbon]
+        self.set_image(synthetic)
+        task.config["Area Boss"] = "热门"
+        done = {title for title, _rule, cy in task._list_cards() if task._card_done(cy)}
+        self.assertEqual(done, {'击杀263472次', '击杀206115次'})
+        self.assertFalse(task._card_done(black))
 
     @requires_local_frames('123')
     def test_cards_are_found_by_their_titles_wherever_the_list_has_scrolled(self):
@@ -137,3 +174,40 @@ class AreaBossDetailFrameTest(VisionFrameTest):
             with self.subTest(frame=number):
                 self.set_frame(number)
                 self.assertEqual(glow(task), 0.0)
+
+
+@requires_local_frames('352', '351', '01', '123', '348', '353', '120', '补2', '349', '71', '350')
+class AreaBossTodayPanelFrameTest(VisionFrameTest):
+    """「今日挑战」面板的槽位、悬赏页签顶部的奖励横条、详情页的「极 / 普」入口。"""
+
+    def test_today_slots_are_read_only_while_the_panel_is_open(self):
+        cases = {'352': ['left', 'left', 'locked'], '351': ['fought', 'fought', 'locked']}
+        task = self.task(AreaBossTask)
+        for number, expected in cases.items():
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertTrue(task._today_panel_open())
+                self.assertEqual([task._today_slot(cx) for cx in task._TODAY_SLOT_X], expected)
+        # 面板没展开时槽位的位置是地图或别的页面，不能当成面板来读
+        for number in ('01', '123', '348', '353', '120'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertFalse(task._today_panel_open())
+
+    def test_bounty_header_tells_whether_the_reward_is_claimed(self):
+        cases = {('悬赏', '补2'): True, ('悬赏', '348'): False, ('悬赏', '349'): None, ('收藏', '补2'): None}
+        for (tab, number), expected in cases.items():
+            with self.subTest(frame=number, tab=tab):
+                task = self.task(AreaBossTask)
+                task.config['Area Boss'] = tab
+                self.set_frame(number)
+                self.assertEqual(task._read_bounty_header(), expected)
+
+    def test_ultra_toggle_is_told_from_the_entry_beside_the_difficulty_title(self):
+        cases = {'120': ('极', False), '02': ('极', False), '350': ('普', True), '71': ('', False)}
+        task = self.task(AreaBossTask)
+        for number, (entry, ultra) in cases.items():
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual(task._judge_text(), '难度选择' + entry)
+                self.assertEqual(task._ultra_mode(), ultra)

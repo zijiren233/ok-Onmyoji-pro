@@ -5,7 +5,7 @@ import numpy as np
 
 from ok import TaskDisabledException
 
-from src.task_settings import configure_preset_settings, order_settings
+from src.task_settings import configure_preset_settings, order_settings, show_when
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.stop_navigation import default_return_action, queue_return_home
 
@@ -13,62 +13,72 @@ from src.tasks.stop_navigation import default_return_action, queue_return_home
 class AreaBossTask(BaseBattleTask):
     # ── 任务说明与流程图：GUI「流程」页签渲染 ──
     README = """## 任务说明
-地域鬼王每日挑战：在配置的筛选页签（悬赏/热门/最新/征服/收藏）里从上往下挑规则没被「排除规则」
-筛掉、今天还没打过的鬼王，进详情页把难度调到配置的等级，锁定阵容打一场；打完回列表换下一只，
-直到「挑战次数」用完，或游戏提示今天能挑战的鬼王已经用完（「每日最多挑战N个鬼王」）。
-每只鬼王当天首次通关才有奖励：卡片上「挑战」两个字是红色的表示今天已经打过，直接跳过。
-建议锁定阵容（打鬼王限定式神）。
+地域鬼王每日挑战：先点开左侧「今日挑战」数还剩几个「未选择」的槽位，一个不剩就直接收尾；否则在配置的
+筛选页签（悬赏/热门/最新/征服/收藏）里从上往下挑规则没被「排除规则」筛掉、今天还没打过的鬼王，
+进详情页调好难度，锁定阵容打一场；打完回列表换下一只，直到槽位用完、挑战次数用完，或游戏提示
+今天能挑战的鬼王已经用完（「每日最多挑战N个鬼王」）。每只鬼王当天首次通关才有奖励：卡片上
+「挑战」两个字是红色的表示今天已经打过，直接跳过。建议锁定阵容（打鬼王限定式神）。
 ## 要点
 - 筛选页已开时直点配置页签；没开 → 点「筛选」按钮（模板优先、OCR 兜底）再点页签。
 - 挑鬼王：卡片「挑战」是红的（今天打过，奖励已领）、或卡片下方的规则行命中「排除规则」「排除关键词」
   就跳过；悬赏页签的卡片没有规则行，规则到详情页读，命中就点右上「✕」关掉详情页换下一只。
   声望不够的鬼王点了只弹「声望达到N开启挑战」、不进详情页，同样跳过。可见的卡片都试过后往上滑动列表接着找。
-- 难度：详情页「难度选择」的等级不是配置值时，点减号/加号调过去（60 为最高）。停在「极」难度的详情页
-  没有等级可调，原样挑战；「难度选择」旁的「极 / 普」入口不点。
+- 难度：详情页「难度选择」的等级不是配置值时，点减号/加号调过去（60 为最高）。
+- 悬赏页签：顶部「每日悬赏奖励」还没领时，进详情页先点「极」入口切到「极」难度再挑战——悬赏奖励只认
+  极难度，星级和词条按页面现状不动，没解锁「极」的鬼王跳过；奖励已领（或关掉「悬赏打极难度」）后按普通难度打。
 - 预设换队：开启后首场在右侧「队伍预设」面板按「队伍名」选队出战（同时替换御魂和队伍，
   可选先切「分组名」）；换队失败直接结束任务，不按当前阵容硬打；之后的鬼王直接锁定阵容点「挑战」。"""
     FLOW_CHART = [
         ("start", "启动：日常-战斗-地域鬼王"),
         ("step", "进探索 → 底栏「地域鬼王」入口（模板优先，OCR 兜底）"),
-        ("loop", "挑战循环（挑战次数 / 挑战时限）", [
-            ("step", "筛选页已开 → 直点配置的页签", "没开 → 点「筛选」按钮（模板/OCR）再点页签"),
-            ("loop", "自上而下找鬼王，这一屏都试过后上滑列表", [
-                ("dec", "卡片「挑战」是红的（今天打过），或规则行命中「排除规则 / 排除关键词」?", [
-                    ("是", [("step", "跳过这张卡片")]),
-                    ("否", [
-                        ("step", "点卡片的「挑战」"),
-                        ("dec", "进了详情页?", [
-                            ("没进（声望不够）", [("step", "跳过这张卡片")]),
-                            ("进了", [
-                                ("step", "读鬼王名和规则"),
-                                ("dec", "规则命中排除条件?", [
-                                    ("是", [("step", "点右上「✕」关掉详情页，接着找")]),
-                                    ("否", [("step", "记为选定鬼王")]),
+        ("step", "点开左侧「今日挑战」，数「未选择」的槽位", "面板点不开就当不知道，照常往下走"),
+        ("dec", "还有「未选择」的槽位?", [
+            ("没有", [("step", "今天的鬼王都打过了，直接收尾")]),
+            ("有", [
+                ("loop", "挑战循环（挑战次数 / 剩余槽位 / 挑战时限）", [
+                    ("step", "筛选页已开 → 直点配置的页签", "没开 → 点「筛选」按钮（模板/OCR）再点页签"),
+                    ("loop", "自上而下找鬼王，这一屏都试过后上滑列表", [
+                        ("dec", "卡片「挑战」是红的（今天打过），或规则行命中「排除规则 / 排除关键词」?", [
+                            ("是", [("step", "跳过这张卡片")]),
+                            ("否", [
+                                ("step", "点卡片的「挑战」"),
+                                ("dec", "进了详情页?", [
+                                    ("没进（声望不够）", [("step", "跳过这张卡片")]),
+                                    ("进了", [
+                                        ("dec", "悬赏奖励没领、要打极难度?", [
+                                            ("是", [("step", "点「极」入口切到「极」难度", "没解锁「极」或没切过去：关掉详情页，跳过这只")]),
+                                            ("否", [("step", "读鬼王名和规则")]),
+                                        ]),
+                                        ("dec", "规则命中排除条件?", [
+                                            ("是", [("step", "点右上「✕」关掉详情页，接着找")]),
+                                            ("否", [("step", "记为选定鬼王")]),
+                                        ]),
+                                    ]),
                                 ]),
                             ]),
                         ]),
                     ]),
-                ]),
-            ]),
-            ("step", "没有可打的鬼王 → 按已完成场次收尾"),
-            ("step", "把「难度选择」调到配置的等级", "停在「极」难度的详情页没有等级可调，原样挑战"),
-            ("dec", "首场且开启「预设换队」?", [
-                ("是", [
-                    ("step", "右侧「队伍预设」面板换队出战",
-                     "按「分组名」（可选）与「队伍名」选卡+「出战」并点确认弹窗；换队失败直接结束（未填队伍名=不换队直接打）"),
-                    ("step", "面板收起后若仍见「挑战」则锁定并点击开战", "若「出战」已直接进战斗则直接衔接战斗检测"),
-                ]),
-                ("否", [("step", "锁定阵容并点「挑战」")]),
-            ]),
-            ("dec", "提示「每日最多挑战N个鬼王」?", [
-                ("是", [("step", "今天能挑战的鬼王已用完：记下，收尾")]),
-                ("否", [
-                    ("dec", "开战了?", [
-                        ("没开战", [("step", "关掉详情页，换下一只鬼王")]),
-                        ("开战", [
-                            ("step", "首场检测自动战斗，后续点绿标"),
-                            ("step", "等待战斗结算", "失败或超时直接结束"),
-                            ("step", "关掉详情页回列表，换下一只鬼王"),
+                    ("step", "没有可打的鬼王 → 按已完成场次收尾"),
+                    ("step", "把「难度选择」调到配置的等级", "「极」难度的详情页没有等级可调，原样挑战"),
+                    ("dec", "首场且开启「预设换队」?", [
+                        ("是", [
+                            ("step", "右侧「队伍预设」面板换队出战",
+                             "按「分组名」（可选）与「队伍名」选卡+「出战」并点确认弹窗；换队失败直接结束（未填队伍名=不换队直接打）"),
+                            ("step", "面板收起后若仍见「挑战」则锁定并点击开战", "若「出战」已直接进战斗则直接衔接战斗检测"),
+                        ]),
+                        ("否", [("step", "锁定阵容并点「挑战」")]),
+                    ]),
+                    ("dec", "提示「每日最多挑战N个鬼王」?", [
+                        ("是", [("step", "今天能挑战的鬼王已用完：记下，收尾")]),
+                        ("否", [
+                            ("dec", "开战了?", [
+                                ("没开战", [("step", "关掉详情页，换下一只鬼王")]),
+                                ("开战", [
+                                    ("step", "首场检测自动战斗，后续点绿标"),
+                                    ("step", "等待战斗结算", "失败或超时直接结束"),
+                                    ("step", "关掉详情页回列表，换下一只鬼王"),
+                                ]),
+                            ]),
                         ]),
                     ]),
                 ]),
@@ -110,6 +120,18 @@ class AreaBossTask(BaseBattleTask):
     _LIST_TEXT_CONF = 0.8
     # 详情页的鬼王名是毛笔字，识别置信度偏低（只用来记日志和去重），门槛放低
     _NAME_CONF = 0.5
+    # 悬赏页签顶部横条：「每日悬赏奖励 n/1」
+    _BOUNTY_HEADER_BOX = (0.70, 0.245, 0.90, 0.305)
+
+    # ---------- 「今日挑战」面板 ----------
+    # 点左侧「今日挑战」图标，旁边展开三个槽位：今天打过的是头像，还没打的是深色圆写着「未选择」，
+    # 声望不够没解锁的写「N 声望开启」。面板开着时槽位之间是深色底，没开时露出的是地图
+    _TODAY_ICON_BOX = (0.025, 0.495, 0.095, 0.585)     # 左侧「今日挑战」图标
+    _TODAY_SLOT_X = (0.158, 0.243, 0.328)              # 三个槽位的中心 x
+    _TODAY_SLOT_Y = 0.556                              # 槽位中心 y
+    _TODAY_SLOT_HALF = (0.028, 0.052)                  # 槽位范围的半宽、半高
+    _TODAY_GAP_BOX = (0.192, 0.535, 0.208, 0.575)      # 前两个槽位之间：面板开着时是深色底
+    _TODAY_SLOT_COLORFUL = 0.12                        # 头像槽位里高饱和像素的占比下限
 
     # ---------- 鬼王详情页 ----------
     _DETAIL_JUDGE_BOX = (0.10, 0.155, 0.24, 0.225)     # 判据：左上「难度选择」
@@ -121,6 +143,7 @@ class AreaBossTask(BaseBattleTask):
     _LEVEL_BOX = (0.235, 0.238, 0.305, 0.338)          # 「难度选择」的等级数字
     _LEVEL_DOWN_BOX = (0.166, 0.244, 0.214, 0.327)     # 等级左边的减号
     _LEVEL_UP_BOX = (0.330, 0.244, 0.377, 0.327)       # 等级右边的加号
+    _ULTRA_ENTRY_BOX = (0.206, 0.163, 0.249, 0.216)    # 「难度选择」右侧的「极 / 普」入口
     LEVEL_MAX = 60
     # 点了「挑战」却没开战：换下一只，连续这么多次就收尾（正常不该发生，防的是页面变了还在一只只点）
     MAX_STALLS = 3
@@ -150,9 +173,13 @@ class AreaBossTask(BaseBattleTask):
         self.name = "日常-战斗-地域鬼王"
         self._boss = None            # 选定的鬼王（详情页上的名字）；None = 还没选定
         self._boss_tried = set()     # 这一轮里不再碰的卡片和鬼王：规则被排除的、打过或被拒的、点了没反应的
+        self._bounty_unclaimed = None    # 悬赏页签顶部「每日悬赏奖励」：True 没领，False 已领，None 不知道
+        self._ultra_skipped = False     # 这一轮里有没有因为切不到「极」而跳过的悬赏鬼王
 
         self.default_config.update({
             "Area Boss": "悬赏",
+            # 悬赏奖励只认「极」难度：没领时在悬赏页签切到极难度再打
+            "Bounty Ultra": True,
             # 最多打几只鬼王，每只打一场
             "AttackNumber": 3,
             "Difficulty": self.LEVEL_MAX,
@@ -165,6 +192,9 @@ class AreaBossTask(BaseBattleTask):
         self.config_description.update({
             "Area Boss": "要挑战的鬼王筛选页签：悬赏/热门/最新/征服/收藏；页内从上往下挑规则没被排除、"
                          "今天还没打过的鬼王，每只打一场",
+            "Bounty Ultra": "悬赏打极难度：悬赏页签里今天的悬赏奖励还没领时，进鬼王详情页先切到「极」难度再挑战"
+                            "（悬赏奖励只认极难度，星级和词条按页面现状不动）；没解锁「极」的鬼王跳过。"
+                            "奖励已领或关掉此项后按普通难度打",
             "Difficulty": "挑战难度（1 到 60，60 最高）：进鬼王详情页后用「难度选择」的减号/加号调到此等级；"
                           "「极」入口不点",
             "Exclude Rules": "排除规则：勾选的类别一旦出现在鬼王的规则里（如阵容限制对应「至少2个R卡上阵」"
@@ -189,10 +219,12 @@ class AreaBossTask(BaseBattleTask):
             },
         })
         configure_preset_settings(self.config_type)
+        show_when(self.config_type, "Bounty Ultra", "Area Boss",
+                  condition=lambda config: config.get("Area Boss") == "悬赏")
         # 显示顺序：打哪类鬼王 → 场数/时限 → 难度与排除 → 战斗/拟人参数 → 换队预设
         order_settings(self.default_config,
                        "Area Boss",
-                       "AttackNumber", "Time Limit", "Difficulty", "Exclude Rules", "Exclude Keywords",
+                       "Bounty Ultra", "AttackNumber", "Time Limit", "Difficulty", "Exclude Rules", "Exclude Keywords",
                        "BattleTime", "Green Enable",
                        "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
@@ -260,13 +292,24 @@ class AreaBossTask(BaseBattleTask):
         return bool(self.ocr(match=self._TAB_RE, box=self.B('Areaboss_Filter_Page'), threshold=self._LIST_TEXT_CONF))
 
     def _open_list(self):
-        """打开配置页签的列表面板：页签可见就直点，没开先点「筛选」再点页签。"""
+        """打开配置页签的列表面板：页签可见就直点，没开先点「筛选」再点页签。
+        悬赏页签打开后顺手读顶部横条，记下今天的悬赏奖励领没领。"""
         tab = self.config["Area Boss"]
         tab_pattern = f"^{re.escape(tab)}$"
         tab_box = self._tab_box()
         if self.ocr_and_click(tab_pattern, 0.5, time_out=2, box=tab_box):
             self.log_info(f"已点击「{tab}」页签")
-            return True
+        elif not self._open_filter_then_tab(tab_pattern, tab_box):
+            return False
+        self._bounty_unclaimed = self._read_bounty_header()
+        if self._bounty_unclaimed is None:
+            self.log_info("没读到悬赏奖励领没领，按普通难度打")
+        else:
+            self.log_info("今天的悬赏奖励还没领" if self._bounty_unclaimed else "今天的悬赏奖励已经领过")
+        return True
+
+    def _open_filter_then_tab(self, tab_pattern, tab_box):
+        """面板没开：点「筛选」按钮再点页签。"""
         if self.wait_click_feature('Areaboss_Filter', threshold=0.7,
                                    box=self.B('Areaboss_Filter'),
                                    raise_if_not_found=False, time_out=5, after_sleep=1):
@@ -279,10 +322,74 @@ class AreaBossTask(BaseBattleTask):
             return False
         if not self.wait_click_ocr(match=re.compile(tab_pattern), box=tab_box,
                                    time_out=3, raise_if_not_found=False):
-            self.log_warning(f"未找到地域鬼王「{tab}」页签")
+            self.log_warning(f"未找到地域鬼王「{self.config['Area Boss']}」页签")
             return False
-        self.log_info(f"已点击「{tab}」页签")
+        self.log_info(f"已点击「{self.config['Area Boss']}」页签")
         return True
+
+    def _read_bounty_header(self):
+        """悬赏页签顶部「每日悬赏奖励 n/1」领没领：True 没领，False 已领；
+        不是悬赏页签或横条读不到返回 None。"""
+        if self.config["Area Boss"] != "悬赏":
+            return None
+        hits = self.ocr(box=self.box_of_screen(*self._BOUNTY_HEADER_BOX), threshold=self._LIST_TEXT_CONF) or []
+        text = ''.join(hit.name for hit in hits).replace(' ', '')
+        if '0/1' in text:
+            return True
+        if '1/1' in text:
+            return False
+        return None
+
+    def _bounty_ultra_pending(self):
+        """这一次要不要打「极」难度：在悬赏页签、开着「悬赏打极难度」、且今天的悬赏奖励还没领。"""
+        return (self.config["Area Boss"] == "悬赏" and bool(self.config.get("Bounty Ultra"))
+                and self._bounty_unclaimed is True)
+
+    # ---------- 「今日挑战」面板 ----------
+
+    def _today_panel_open(self):
+        """「今日挑战」面板展开着：槽位之间露出深色底（没开时露出的是地图的浅色）。"""
+        frame = self.frame
+        if not isinstance(frame, np.ndarray):
+            return False
+        height, width = frame.shape[:2]
+        x0, y0, x1, y1 = self._TODAY_GAP_BOX
+        gap = frame[int(y0 * height):int(y1 * height), int(x0 * width):int(x1 * width)]
+        return gap.size > 0 and float((gap.max(axis=2) < 70).mean()) >= 0.5
+
+    def _today_slot(self, cx):
+        """展开面板里一个槽位的状态：'left' 未选择、'locked' 声望不够未解锁、'fought' 今天打过（头像）。
+        读不清又不像头像的按还没打处理：宁可多试一次被拒，也不漏打。"""
+        half_x, half_y = self._TODAY_SLOT_HALF
+        cy = self._TODAY_SLOT_Y
+        box = self.box_of_screen(cx - half_x, cy - half_y, cx + half_x, cy + half_y)
+        text = ''.join(hit.name for hit in self.ocr(box=box, threshold=self._LIST_TEXT_CONF) or [])
+        if '未选择' in text:
+            return 'left'
+        if '声望' in text:
+            return 'locked'
+        height, width = self.frame.shape[:2]
+        patch = self.frame[int((cy - 0.034) * height):int((cy + 0.034) * height),
+                           int((cx - 0.019) * width):int((cx + 0.019) * width)].astype(int)
+        colourful = float(((patch.max(axis=2) - patch.min(axis=2)) > 60).mean()) if patch.size else 0.0
+        return 'fought' if colourful >= self._TODAY_SLOT_COLORFUL else 'left'
+
+    def _today_left(self):
+        """点开左侧「今日挑战」，数还没打的槽位：今天还能挑战几只鬼王。
+        面板点不开返回 None，调用方按不知道处理，照常去列表里试。"""
+        self.click_rect_random(self._TODAY_ICON_BOX, after_sleep=1)
+        for _ in range(3):
+            if self._today_panel_open():
+                break
+            self.sleep(0.5)
+        else:
+            self.log_info("「今日挑战」面板没有展开，今天还能打几只按不知道处理")
+            return None
+        states = [self._today_slot(cx) for cx in self._TODAY_SLOT_X]
+        left = states.count('left')
+        self.log_info(f"今日挑战：打过 {states.count('fought')} 只，未解锁 {states.count('locked')} 个，"
+                      f"还能挑战 {left} 只")
+        return left
 
     def _list_cards(self):
         """当前这一屏列表里的卡片，自上而下 [(标题, 规则或 None, 标题行中心 y)]。
@@ -360,6 +467,23 @@ class AreaBossTask(BaseBattleTask):
     def _ultra_mode(self):
         """详情页是否停在「极」难度：没有等级滑块，难度由星级和词条决定，任务不调。"""
         return '普' in self._judge_text()
+
+    def _ensure_ultra(self, name):
+        """把详情页切到「极」难度。已经在「极」、或点了「难度选择」旁的「极」入口后入口变成「普」，返回 True；
+        这只鬼王没解锁「极」（没有入口）、或点了没切过去，返回 False。星级和词条按页面现状不动。"""
+        if self._ultra_mode():
+            return True
+        if '极' not in self._judge_text():
+            self.log_info(f"「{name}」没有解锁「极」难度，拿不到悬赏奖励")
+            return False
+        self.click_rect_random(self._ULTRA_ENTRY_BOX, after_sleep=1)
+        for _ in range(2):
+            if self._ultra_mode():
+                self.log_info(f"「{name}」已切到「极」难度")
+                return True
+            self.sleep(0.5)
+        self.log_warning(f"点了「{name}」的「极」入口，页面没有切到「极」难度", screenshot=True)
+        return False
 
     def _detail_name(self):
         """详情页左上的鬼王名：只留汉字，去掉跟在名字后面的提示图标。"""
@@ -441,6 +565,13 @@ class AreaBossTask(BaseBattleTask):
                 if name is None or name == self.LOCKED:
                     # 声望不够、或点了没进详情页：这张卡片不再点；列表要是被点没了就重新打开
                     self._boss_tried.add(title)
+                    rescan = True
+                    break
+                if self._bounty_ultra_pending() and not self._ensure_ultra(name):
+                    # 悬赏奖励只认极难度，这只打不了极：换下一只
+                    self._boss_tried.update((name, title))
+                    self._ultra_skipped = True
+                    self._close_detail()
                     rescan = True
                     break
                 rule = self._settled(self._detail_rule)
@@ -534,17 +665,28 @@ class AreaBossTask(BaseBattleTask):
 
     def Battle(self):
         """每只鬼王打一场：列表里挑下一只可打的 → 详情页调难度 → 锁定阵容点「挑战」→ 结算 → 回列表。
-        游戏提示今天能挑战的鬼王已用完、或列表里没有可打的鬼王时收尾。"""
+        先看「今日挑战」还剩几个槽位，一场都不剩直接收尾；游戏提示今天能挑战的鬼王已用完、
+        或列表里没有可打的鬼王时也收尾。"""
         self.log_info("进入battle")
         self.count = 1
         self.trigger_count = 1  # 任务实例跨次启动复用，不重置会在第二次运行首战越界
         self._boss = None
         self._boss_tried = set()
+        self._bounty_unclaimed = None
+        self._ultra_skipped = False
         if AreaBossTask._capped_day == self._game_day():
             self.log_info("今天能挑战的鬼王已经用完，地域鬼王完成")
             return True
+        left = self._today_left()
+        if left == 0:
+            self.log_info("今天能挑战的鬼王都已经打过，地域鬼王完成")
+            return True
+        # 最多打几只：挑战次数，「今日挑战」读得到时再受剩余槽位限制
+        budget = self.AttackNumber
+        if left is not None:
+            budget = left if budget <= 0 else min(budget, left)
         capped = stalled = 0
-        while (self.AttackNumber <= 0 or self.count <= self.AttackNumber) and not self._time_up():
+        while (budget <= 0 or self.count <= budget) and not self._time_up():
             if self._stamina_recent():
                 return self._stamina_quit("地域鬼王")
             # 上一次留下的详情页还开着就先关掉，回列表找下一只
@@ -628,5 +770,9 @@ class AreaBossTask(BaseBattleTask):
             self.trigger_count += 1
             self._boss_tried.add(self._boss)
             self._boss = None
-        # 一场没打成、全是点了不开战：按失败收尾；其余情况（打过，或被上限提示拒了，或没有可打的）都算完成
+        # 一场没打成、全是点了不开战：按失败收尾；悬赏奖励没领却一只极难度都没打成，同样算失败；
+        # 其余情况（打过，或被上限提示拒了，或没有可打的）都算完成
+        if self.count == 1 and self._ultra_skipped and self._bounty_ultra_pending():
+            self.log_warning("悬赏奖励还没领，但没有能打「极」难度的悬赏鬼王")
+            return False
         return self.count > 1 or bool(capped) or not stalled
