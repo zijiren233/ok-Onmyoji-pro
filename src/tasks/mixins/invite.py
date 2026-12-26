@@ -252,9 +252,15 @@ class FriendInviterMixin:
         if role == "队长":
             return [self._default_invite_prompt()]
         if role in self.DEFAULT_INVITE_ROLES:
-            accept = [self._default_accept_prompt()] if self._default_invite_on() else []
+            accept = [self._default_accept_prompt()] if self._sees_default_accept() else []
             return accept + ([] if role == "队员" else [self._default_invite_prompt()])
         return []
+
+    def _sees_default_accept(self):
+        """本身份首场后会不会被问「默认接受」：看得到这条询问的队员侧身份，且没设成
+        「每次询问」。等它的窗口比别的弹窗长，只在该等它的时候才用。"""
+        role = self.config.get("UserStatus")
+        return role in self.DEFAULT_INVITE_ROLES and role != "队长" and self._default_invite_on()
 
     def _default_invite_prompt(self):
         """队长侧：游戏询问是否默认邀请这位队友。勾选默认=先把「默认」勾上再点确定，

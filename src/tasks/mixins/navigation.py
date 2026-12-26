@@ -79,10 +79,13 @@ class HomeNavMixin:
                 self.log_info("入口首点未生效，补点一次")
         return settled()
 
-    def sweep_prompts(self, prompts, *, wait, poll=0.3, stable=2):
+    def sweep_prompts(self, prompts, *, wait, poll=0.3, stable=2, tail=3.0):
         """弹窗巡检：wait 秒内每取到一张新帧，就在这一帧上把还没处理的识别器各跑一遍，
         谁在就先处理谁（按登记顺序），同一个弹窗只处理一次；全部处理完或超时即收工。
         多个弹窗不论出现的先后、是否叠在一起都一趟收完，不用逐个各等一轮超时。
+        收掉一个之后，剩下的只再等 tail 秒：这些弹窗是同一拨冒出来的，叠着的其余弹窗
+        紧接着就在；再往后还没出现的，是登记时不知道本方是哪一边、把两边的询问都登记了
+        的那一种（自动匹配的默认邀请/默认接受只来其一），不会来了，不陪它等满 wait。
 
         prompts: [(name, detect, handle)]。detect(frame) 在给定帧上识别，返回交给 handle 的
         凭据（没有则返回假值）；handle(凭据, frame) 把这一个弹窗连同它自己引出的后续确认
@@ -90,6 +93,7 @@ class HomeNavMixin:
         都读到才动手：弹窗展开动画中途文字已可读，按钮还没注册点击。
         返回处理过的弹窗名。"""
         remaining = list(prompts)
+        window = wait          # 还给没出现的弹窗留多少秒；收掉一个之后缩成 tail
         began = time.monotonic()
         seen = streak_name = None
         streak = 0
@@ -110,8 +114,9 @@ class HomeNavMixin:
                     handled.append(name)
                     remaining.pop(index)
                     streak_name, streak = None, 0
+                    window, began = tail, time.monotonic()
                     continue
-            if time.monotonic() - began >= wait:
+            if time.monotonic() - began >= window:
                 break
             self.sleep(poll)
         return handled

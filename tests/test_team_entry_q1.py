@@ -643,6 +643,36 @@ class DefaultInviteTest(unittest.TestCase):
         self._settle(member)
         self.assertEqual(waits, [member.MEMBER_CONFIRM_TIMEOUT])
 
+    def test_matched_host_closes_the_invite_and_goes_back_to_the_room_at_once(self):
+        """自动匹配成了房主：首场后只被问「默认邀请」，关掉它就收工回房开下一场，
+        不陪不会来的「默认接受」等满队员侧的长窗口（房里队友到齐了却干等的就是这个）。"""
+        import src.tasks.mixins.navigation as navigation
+
+        for setting, clicks in (('勾选默认', [('box', '默认'), ('ocr', '确定')]),
+                                ('每次询问', [('ocr', '确定')])):
+            with self.subTest(setting=setting):
+                t = _make_task(SoulZonesTask, UserStatus='自动匹配', **{'Default Invite': setting})
+                t.add_text(0.5, 0.5, '默认')
+                t.add_text(0.5, 0.62, '确定')
+                t._room_fresh = True
+                with self._drive(t):
+                    t._after_settle()
+                    spent = navigation.time.monotonic()
+                self.assertLess(spent, t.MEMBER_CONFIRM_TIMEOUT)
+                self.assertEqual(t.clicks, clicks)
+
+    def test_the_long_member_window_is_waited_only_for_the_default_accept_prompt(self):
+        """长窗口是给晚一点才出现的「默认接受」留的：自动匹配设成「每次询问」时不登记它，
+        成了队员就一个都不会被问，只按普通的短窗口等。"""
+        for setting, wait in (('勾选默认', SoulZonesTask.MEMBER_CONFIRM_TIMEOUT),
+                              ('每次询问', SoulZonesTask.SETTLE_PROMPT_WAIT)):
+            with self.subTest(setting=setting):
+                t = _make_task(SoulZonesTask, UserStatus='自动匹配', **{'Default Invite': setting})
+                waits = []
+                t.sweep_prompts = lambda prompts, **kw: waits.append(kw['wait']) or []
+                self._settle(t)
+                self.assertEqual(waits, [wait])
+
     def test_treasure_goes_first_and_each_prompt_is_handled_once(self):
         """御魂首场后「发现宝藏」弹窗可能和默认邀请叠着出现：一趟巡检都收掉，宝藏先点。"""
         t = _make_task(SoulZonesTask, UserStatus='队长')

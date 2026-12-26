@@ -13,7 +13,7 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
     SUMMARY_TITLE = "御魂小结"
     MATCH_WAIT_SECONDS = 120
     TEAM_ROLES = ("队长", "自动匹配", "队员", "单人")
-    # 自动匹配进房后同为队员身份，首场后同样看得到「默认接受」
+    # 自动匹配进房可能是队员也可能是房主：首场后的默认接受与默认邀请都会遇到，只来其一
     DEFAULT_INVITE_ROLES = ("队长", "自动匹配", "队员")
     ZONE_TEAMS = {"悲鸣": "Moans Team", "神罚": "Judgement Team", "虚无": "Nothingness Team"}
 

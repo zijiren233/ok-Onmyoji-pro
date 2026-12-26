@@ -2,7 +2,8 @@
 
 不启动窗口、不截图、不连接游戏：识别器/处理函数都是可编程桩，断言同帧识别（一轮里所有
 识别器读的是同一张新帧）、按登记顺序定优先、每个弹窗只处理一次、连续两张新帧读到才动手
-（弹窗展开动画中途文字可读而按钮未注册点击）、迟到的弹窗仍能收到、都没有时等满窗口收工。
+（弹窗展开动画中途文字可读而按钮未注册点击）、迟到的弹窗仍能收到、都没有时等满窗口收工、
+收掉一个之后其余的只再留一小段。
 需 ok-script 框架环境运行（缺失时整模块跳过）。
 """
 import os
@@ -102,6 +103,30 @@ class SweepPromptsTest(unittest.TestCase):
             return 'x' if self.clock.now >= 4.5 else None
 
         self.assertEqual(self._sweep(t, [('迟到的', detect, lambda *a: None)]), ['迟到的'])
+
+    def test_after_one_prompt_is_handled_the_rest_only_get_a_short_tail(self):
+        """收掉一个弹窗后其余登记项只再等 tail 秒：两边的询问都登记了、只会来一种
+        （自动匹配的默认邀请/默认接受），处理掉来的那种就收工，不陪另一种等满窗口。"""
+        t = self._task()
+        prompts = [('默认接受', lambda frame: None, lambda *a: self.fail('队员侧的询问不会来')),
+                   ('默认邀请', lambda frame: 'x', lambda *a: None)]
+        self.assertEqual(self._sweep(t, prompts, wait=30), ['默认邀请'])
+        self.assertGreaterEqual(self.clock.now, 3)      # 同拨叠着的其余弹窗还有机会
+        self.assertLess(self.clock.now, 6)
+
+    def test_a_prompt_revealed_behind_the_handled_one_is_still_swept(self):
+        """关掉前一个才露出来的弹窗（同拨叠着）照常处理：tail 从上一个处理完算起。"""
+        t = self._task()
+        closed = []
+
+        def close_first(token, frame):
+            closed.append(1)
+            self.clock.now += 5          # 处理本身花时间（点默认、点确定）
+
+        prompts = [('发现宝藏', lambda frame: 'x', close_first),
+                   ('默认邀请', lambda frame: 'x' if closed else None, lambda *a: closed.append(2))]
+        self.assertEqual(self._sweep(t, prompts, wait=0.9), ['发现宝藏', '默认邀请'])
+        self.assertEqual(closed, [1, 2])
 
     def test_a_frozen_frame_does_not_hang_the_sweep(self):
         """帧不再刷新时靠超时收工，不会空转。"""

@@ -285,11 +285,12 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         self._room_fresh = False
         if not fresh:
             return
-        role = self.config.get('UserStatus')
-        member_side = role in self.DEFAULT_INVITE_ROLES and role != '队长'
         prompts = self._settle_prompts()
-        handled = self.sweep_prompts(prompts, wait=self.MEMBER_CONFIRM_TIMEOUT if member_side
-                                     else self.SETTLE_PROMPT_WAIT)
+        # 长窗口是给可能晚一点才出现的「默认接受」留的：登记了它才等这么久。自动匹配
+        # 两边的询问都登记（进房前不知道本方是哪一边），设成「每次询问」的队员一个都不会
+        # 被问，照普通的短窗口等
+        wait = self.MEMBER_CONFIRM_TIMEOUT if self._sees_default_accept() else self.SETTLE_PROMPT_WAIT
+        handled = self.sweep_prompts(prompts, wait=wait)
         if prompts and not handled:
             self.log_info("结算后没有出现待处理的弹窗")
 
