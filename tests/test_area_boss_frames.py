@@ -43,22 +43,26 @@ class AreaBossListFrameTest(VisionFrameTest):
             with self.subTest(frame=number):
                 self.assertEqual(self.cards(tab, number)[1], expected)
 
-    def test_todays_beaten_boss_is_the_only_card_with_a_red_challenge(self):
-        beaten = {('悬赏', '348'): {'独山湖'}, ('收藏', '123'): {'少林寺藏经阁'},
-                  ('热门', '补3'): {'击杀449417次'}, ('征服', '122'): {'历史排名:50919'},
-                  ('热门', '349'): set(), ('悬赏', '补2'): set(), ('最新', '121'): set(),
-                  ('收藏', '补1'): {'少林寺藏经阁'}, ('热门', '353'): {'击杀263472次', '击杀206115次'}}
-        for (tab, number), expected in beaten.items():
+    # 「挑战」是金红色的卡片。素材里的列表帧都是当天次数用完之后截的：金红的正好是「今日挑战」面板里
+    # 有头像的那几只（鸟巢、独山湖；更早一天是少林寺藏经阁），其余全是黑灰字
+    VIVID = {('悬赏', '348'): {'独山湖'}, ('收藏', '123'): {'少林寺藏经阁'},
+             ('热门', '补3'): {'击杀449417次'}, ('征服', '122'): {'历史排名:50919'},
+             ('热门', '349'): set(), ('悬赏', '补2'): set(), ('最新', '121'): set(),
+             ('收藏', '补1'): {'少林寺藏经阁'}, ('热门', '353'): {'击杀263472次', '击杀206115次'}}
+
+    def test_only_vivid_challenges_are_enterable(self):
+        """金红色的「挑战」点得进去，黑灰字的今天打不了：九张列表帧逐张卡片对。"""
+        for (tab, number), expected in self.VIVID.items():
             with self.subTest(frame=number):
                 task, _ = self.cards(tab, number)
                 cards = task._list_cards()
                 self.assertTrue(cards)
-                self.assertEqual({title for title, _rule, cy in cards if task._card_done(cy)}, expected)
+                self.assertEqual({title for title, _rule, cy in cards if task._card_ready(cy)}, expected)
 
     @requires_local_frames('353')
-    def test_the_bounty_ribbon_does_not_make_a_black_challenge_look_done(self):
-        """能悬赏的卡片右上角有红色角标。素材里带角标的那张「挑战」恰好也是红字，这里把角标单独抠出来
-        贴到一张黑字卡片上：黑字加角标不能被当成今天打过。"""
+    def test_the_bounty_ribbon_does_not_make_a_dark_challenge_look_enterable(self):
+        """能悬赏的卡片右上角有红色角标。素材里带角标的那张「挑战」恰好也是金红的，这里把角标单独抠出来
+        贴到一张黑灰字卡片上：黑灰字加角标不能被当成点得进去。"""
         task, _ = self.cards('热门', '353')
         rows = {title: cy for title, _rule, cy in task._list_cards()}
         red, ribboned, black = rows['击杀263472次'], rows['击杀206115次'], rows['击杀191846次']
@@ -83,9 +87,30 @@ class AreaBossListFrameTest(VisionFrameTest):
         target[ribbon] = strip(ribboned, frame)[ribbon]
         self.set_image(synthetic)
         task.config["Area Boss"] = "热门"
-        done = {title for title, _rule, cy in task._list_cards() if task._card_done(cy)}
-        self.assertEqual(done, {'击杀263472次', '击杀206115次'})
-        self.assertFalse(task._card_done(black))
+        vivid = {title for title, _rule, cy in task._list_cards() if task._card_ready(cy)}
+        self.assertEqual(vivid, {'击杀263472次', '击杀206115次'})
+        self.assertFalse(task._card_ready(black))
+
+    def test_dark_cards_are_skipped_without_being_clicked(self):
+        """一屏全是黑灰字：一张都不点，滑到底也没有能挑战的。"""
+        task = self.task(AreaBossTask)
+        task.click_rect_random = Mock(side_effect=AssertionError("黑灰字的卡片不该点"))
+        task._swipe = Mock()
+        self.set_frame('121')
+        self.assertIsNone(task._pick_boss())
+        task._swipe.assert_called()
+        task.log_info.assert_any_call("跳过「三味书屋」：「挑战」是黑灰字，今天打不了")
+
+    def test_the_first_vivid_card_is_the_one_opened(self):
+        """金红的卡片才点：从上往下第一张金红的卡片被打开，它下面的黑灰字卡片不碰。"""
+        task = self.task(AreaBossTask)
+        task.config["Area Boss"] = "热门"
+        self.set_frame('353')
+        rows = {title: cy for title, _rule, cy in task._list_cards()}
+        task._open_card = Mock(return_value='鸟巢')
+        task._detail_rule = Mock(return_value='治疗效果下降50%')
+        self.assertEqual(task._pick_boss(), '鸟巢')
+        task._open_card.assert_called_once_with('击杀263472次', rows['击杀263472次'])
 
     @requires_local_frames('123')
     def test_cards_are_found_by_their_titles_wherever_the_list_has_scrolled(self):
@@ -103,8 +128,8 @@ class AreaBossListFrameTest(VisionFrameTest):
                          [(title, rule) for title, rule, _cy in before])
         for (title, _rule, was), (_title, _rule, now) in zip(before, after, strict=True):
             self.assertAlmostEqual(now, was + shift / 1080, delta=0.012, msg=title)
-        # 「挑战」红字跟着卡片走
-        self.assertEqual({title for title, _rule, cy in after if task._card_done(cy)}, {'少林寺藏经阁'})
+        # 「挑战」的金红色跟着卡片走
+        self.assertEqual({title for title, _rule, cy in after if task._card_ready(cy)}, {'少林寺藏经阁'})
 
 
 @requires_local_frames('120', '71', '02', '350', '补1', '348', '349', '66', '67')

@@ -15,6 +15,8 @@ class AreaBossFlowTest(unittest.TestCase):
         self.cls = AreaBossTask
         self.addCleanup(setattr, AreaBossTask, '_capped_day', None)
         AreaBossTask._capped_day = None
+        self.addCleanup(setattr, AreaBossTask, '_fought', None)
+        AreaBossTask._fought = None
         task = AreaBossTask(SimpleNamespace(scene=None), None)
         task.config = task.default_config.copy()
         task.sleep = Mock()
@@ -151,7 +153,7 @@ class AreaBossFlowTest(unittest.TestCase):
             task._list_cards = Mock(return_value=pages)
         else:
             task._list_cards = Mock(side_effect=chain(pages, repeat(pages[-1])))
-        task._card_done = Mock(return_value=False)
+        task._card_ready = Mock(return_value=True)
         task._open_card = Mock(return_value=None)
         task._detail_rule = Mock(return_value='')
         task._list_open = Mock(return_value=True)
@@ -161,15 +163,34 @@ class AreaBossFlowTest(unittest.TestCase):
 
     BOUNTY = [('白尼罗河', None, 0.47), ('莱茵河', None, 0.64)]
 
-    def test_done_and_excluded_cards_are_skipped_without_being_opened(self):
+    def test_dark_and_excluded_cards_are_skipped_without_being_opened(self):
         task = self.picker([('少林寺藏经阁', '治疗效果下降80%', 0.41), ('蝴蝶谷', '治疗效果下降80%', 0.62),
                             ('神农架', '至少2个R卡上阵', 0.84)], **{'Exclude Rules': ['阵容限制']})
-        task._card_done = Mock(side_effect=lambda cy: cy == 0.41)
+        task._card_ready = Mock(side_effect=lambda cy: cy != 0.41)
         task._open_card = Mock(return_value='蝴蝶谷')
         self.assertEqual(task._pick_boss(), '蝴蝶谷')
         task._open_card.assert_called_once_with('蝴蝶谷', 0.62)
         # 选定之后就返回，排在后面的卡片不再看
         self.assertEqual(task._boss_tried, {'少林寺藏经阁'})
+
+    def test_a_boss_fought_today_is_not_fought_again_by_a_later_run(self):
+        """今天打过的鬼王在列表上和没打过的一个样：进程里记下来，同一天再跑不重复打，换一天清空。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        self.assertTrue(task.Battle())
+        self.assertEqual(task._fought_today(), {'甲'})
+        # 同一天再跑：列表上「甲」还是金红的，但不再点，直接打下一只
+        task.config['AttackNumber'] = 1
+        task._pick_boss = self.cls._pick_boss.__get__(task)
+        task._list_cards = Mock(return_value=[('甲', '治疗效果下降80%', 0.41), ('乙', '治疗效果下降80%', 0.62)])
+        task._card_ready = Mock(return_value=True)
+        task._open_card = Mock(return_value='乙')
+        task._detail_rule = Mock(return_value='治疗效果下降80%')
+        self.assertTrue(task.Battle())
+        task._open_card.assert_called_once_with('乙', 0.62)
+        # 换一天清空
+        self.cls._fought = ('2000-01-01', {'甲'})
+        self.assertEqual(task._fought_today(), set())
 
     def test_bounty_rules_are_read_on_the_detail_page_and_excluded_bosses_are_closed(self):
         task = self.picker(self.BOUNTY, **{'Area Boss': '悬赏', 'Exclude Rules': ['阵容限制', '回合限制']})

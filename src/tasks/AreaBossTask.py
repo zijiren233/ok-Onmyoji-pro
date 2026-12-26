@@ -16,13 +16,14 @@ class AreaBossTask(BaseBattleTask):
 地域鬼王每日挑战：先点开左侧「今日挑战」数还剩几个「未选择」的槽位，一个不剩就直接收尾；否则在配置的
 筛选页签（悬赏/热门/最新/征服/收藏）里从上往下挑规则没被「排除规则」筛掉、今天还没打过的鬼王，
 进详情页调好难度，锁定阵容打一场；打完回列表换下一只，直到槽位用完、挑战次数用完，或游戏提示
-今天能挑战的鬼王已经用完（「每日最多挑战N个鬼王」）。每只鬼王当天首次通关才有奖励：卡片上
-「挑战」两个字是红色的表示今天已经打过，直接跳过。建议锁定阵容（打鬼王限定式神）。
+今天能挑战的鬼王已经用完（「每日最多挑战N个鬼王」）。卡片上「挑战」是金红色的才点得进去（没打过的能打，
+今天打过的也能再进）；黑灰色的是今天打不了（次数用完或声望不够），不点。每只鬼王打过一场拿到奖励就换下一只，
+当天再跑也不再打。建议锁定阵容（打鬼王限定式神）。
 ## 要点
 - 筛选页已开时直点配置页签；没开 → 点「筛选」按钮（模板优先、OCR 兜底）再点页签。
-- 挑鬼王：卡片「挑战」是红的（今天打过，奖励已领）、或卡片下方的规则行命中「排除规则」「排除关键词」
-  就跳过；悬赏页签的卡片没有规则行，规则到详情页读，命中就点右上「✕」关掉详情页换下一只。
-  声望不够的鬼王点了只弹「声望达到N开启挑战」、不进详情页，同样跳过。可见的卡片都试过后往上滑动列表接着找。
+- 挑鬼王：「挑战」是黑灰字的卡片不点；卡片下方的规则行命中「排除规则」「排除关键词」的跳过；悬赏页签的卡片
+  没有规则行，规则到详情页读，命中就点右上「✕」关掉详情页换下一只。金红的卡片点了却没进详情页（弹
+  「声望达到N开启挑战」）的也跳过。可见的卡片都试过后往上滑动列表接着找。
 - 难度：详情页「难度选择」的等级不是配置值时，点减号/加号调过去（60 为最高）。
 - 悬赏页签：顶部「每日悬赏奖励」还没领时，进详情页先点「极」入口切到「极」难度再挑战——悬赏奖励只认
   极难度，星级和词条按页面现状不动，没解锁「极」的鬼王跳过；奖励已领（或关掉「悬赏打极难度」）后按普通难度打。
@@ -38,8 +39,8 @@ class AreaBossTask(BaseBattleTask):
                 ("loop", "挑战循环（挑战次数 / 剩余槽位 / 挑战时限）", [
                     ("step", "筛选页已开 → 直点配置的页签", "没开 → 点「筛选」按钮（模板/OCR）再点页签"),
                     ("loop", "自上而下找鬼王，这一屏都试过后上滑列表", [
-                        ("dec", "卡片「挑战」是红的（今天打过），或规则行命中「排除规则 / 排除关键词」?", [
-                            ("是", [("step", "跳过这张卡片")]),
+                        ("dec", "卡片「挑战」是黑灰字（今天打不了），或规则行命中「排除规则 / 排除关键词」?", [
+                            ("是", [("step", "跳过这张卡片，不点")]),
                             ("否", [
                                 ("step", "点卡片的「挑战」"),
                                 ("dec", "进了详情页?", [
@@ -108,7 +109,8 @@ class AreaBossTask(BaseBattleTask):
     _TITLE_RULE_GAP = 0.046                        # 标题行中心到规则行中心
     # 卡片「挑战」两个字：x 范围，标题行上方 0.088 到 0.008。左界避开卡片左上角同样是大红色的「极」徽记
     _CARD_BUTTON = (0.85, 0.088, 0.90, 0.008)
-    # 「挑战」两个字今天的鬼王打过之后由黑转红：黑字在这一格里没有红墨，红字占近一成
+    # 卡片「挑战」两个字：金红色（红焰红描边）的点得进去——没打过的能打，今天打过的也能再进；
+    # 黑灰字的是今天打不了（次数用完或声望不够），点了只弹提示，所以不点。金红字在这一格里红墨占近一成，黑灰字为零
     _CARD_RED_SHARE = 0.04
     _LIST_EDGE = 0.05                               # 距扫描区上沿不足这么远的无规则「标题」是被裁掉的卡片碎片
     # 点卡片后弹在画面中部的提示：声望不够（「声望达到N开启挑战」）、当日鬼王只数用完（「每日最多挑战N个鬼王」）
@@ -149,6 +151,9 @@ class AreaBossTask(BaseBattleTask):
     MAX_STALLS = 3
     # 见过「每日最多挑战N个鬼王」提示的游戏日（进程内跨次启动共享，换日自动失效）：当天再跑直接收尾
     _capped_day = None
+    # 今天打过、拿到奖励的鬼王名 (游戏日, {名字})，进程内跨次启动共享：列表上今天打过的和没打过的一个样，
+    # 只能自己记，同一天再跑不重复打
+    _fought = None
 
     # 「排除规则」的选项值即界面文字；命中任一类别就跳过这只鬼王
     RULE_PATTERNS = {
@@ -422,17 +427,22 @@ class AreaBossTask(BaseBattleTask):
             cards.append((title, rule, cy))
         return cards
 
-    def _card_done(self, cy):
-        """卡片的「挑战」是不是红字：今天已经打过这只鬼王，再打没有奖励。
-        画面是 BGR：红墨 = 红通道明显高过绿、蓝。"""
+    def _card_patch(self, cy):
+        """卡片「挑战」两个字所在的像素块（BGR）；没有画面或这一格落在画面外返回 None。"""
         frame = self.frame
         if not isinstance(frame, np.ndarray):
-            return False
+            return None
         height, width = frame.shape[:2]
         x0, up, x1, down = self._CARD_BUTTON
         patch = frame[int((cy - up) * height):int((cy - down) * height),
                       int(x0 * width):int(x1 * width)].astype(int)
-        if patch.size == 0:
+        return patch if patch.size else None
+
+    def _card_ready(self, cy):
+        """卡片的「挑战」是不是金红色：是才点得进去。黑灰字今天打不了，调用方不点。
+        画面是 BGR：红墨 = 红通道明显高过绿、蓝。"""
+        patch = self._card_patch(cy)
+        if patch is None:
             return False
         blue, green, red = (patch[..., i] for i in range(3))
         red_ink = (red > 130) & (red > green + 70) & (red > blue + 70)
@@ -544,8 +554,9 @@ class AreaBossTask(BaseBattleTask):
 
     def _pick_boss(self):
         """在打开的列表里自上而下找下一只可打的鬼王，停在它的详情页，返回鬼王名；没有可打的返回 None。
-        跳过今天打过的（「挑战」红字）和规则命中排除条件的；悬赏页签的卡片没有规则行，进了详情页
-        再读规则，命中就关掉换下一只。这一屏的卡片都试过后上滑列表接着找，滑到底为止。"""
+        「挑战」是黑灰字的卡片不点（今天打不了），规则命中排除条件的跳过；今天打过、拿到奖励的鬼王
+        记在 _boss_tried 里，同样不再碰。悬赏页签的卡片没有规则行，进了详情页再读规则，命中就关掉换下一只。
+        这一屏的卡片都试过后上滑列表接着找，滑到底为止。"""
         stale = rounds = 0
         while True:
             cards = self._list_cards()
@@ -553,8 +564,8 @@ class AreaBossTask(BaseBattleTask):
             for title, rule, cy in cards:
                 if title in self._boss_tried:
                     continue
-                if self._card_done(cy):
-                    self.log_info(f"跳过「{title}」：今天已经打过")
+                if not self._card_ready(cy):
+                    self.log_info(f"跳过「{title}」：「挑战」是黑灰字，今天打不了")
                     self._boss_tried.add(title)
                     continue
                 if rule and (why := self._rule_excluded(rule)):
@@ -594,7 +605,7 @@ class AreaBossTask(BaseBattleTask):
                 self.log_warning("列表面板打不开")
                 return None
             if stale >= 2 or rounds >= self._scan_rounds():
-                self.log_warning("列表里没有可打的鬼王（都打过或规则被排除）")
+                self.log_warning("列表里没有能挑战的鬼王（「挑战」都是黑灰字，或规则被排除）")
                 return None
             titles = tuple(card[0] for card in cards)
             self._swipe(*self._LIST_SWIPE, 0.8)
@@ -663,6 +674,12 @@ class AreaBossTask(BaseBattleTask):
         self._boss = None
         self._close_detail()
 
+    def _fought_today(self):
+        """今天这个进程里打过、拿到奖励的鬼王名；换一天清空。"""
+        if AreaBossTask._fought is None or AreaBossTask._fought[0] != self._game_day():
+            AreaBossTask._fought = (self._game_day(), set())
+        return AreaBossTask._fought[1]
+
     def Battle(self):
         """每只鬼王打一场：列表里挑下一只可打的 → 详情页调难度 → 锁定阵容点「挑战」→ 结算 → 回列表。
         先看「今日挑战」还剩几个槽位，一场都不剩直接收尾；游戏提示今天能挑战的鬼王已用完、
@@ -671,7 +688,7 @@ class AreaBossTask(BaseBattleTask):
         self.count = 1
         self.trigger_count = 1  # 任务实例跨次启动复用，不重置会在第二次运行首战越界
         self._boss = None
-        self._boss_tried = set()
+        self._boss_tried = set(self._fought_today())     # 今天之前几次启动打过的不再打
         self._bounty_unclaimed = None
         self._ultra_skipped = False
         if AreaBossTask._capped_day == self._game_day():
@@ -697,6 +714,8 @@ class AreaBossTask(BaseBattleTask):
             self.sleep(1)
             self._boss = self._pick_boss()
             if self._boss is None:
+                if self.count == 1 and left:
+                    self.log_info(f"「今日挑战」还有 {left} 个槽位，列表里却没有能挑战的鬼王")
                 break
             self._set_difficulty()
             first = self.count == 1
@@ -769,6 +788,7 @@ class AreaBossTask(BaseBattleTask):
             self.count += 1
             self.trigger_count += 1
             self._boss_tried.add(self._boss)
+            self._fought_today().add(self._boss)
             self._boss = None
         # 一场没打成、全是点了不开战：按失败收尾；悬赏奖励没领却一只极难度都没打成，同样算失败；
         # 其余情况（打过，或被上限提示拒了，或没有可打的）都算完成
