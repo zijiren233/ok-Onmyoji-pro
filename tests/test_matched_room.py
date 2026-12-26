@@ -310,7 +310,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
         """房间存活时按 AttackNumber 打满轮次（进房先上锁），最后统一退房回主页一次。"""
         t = self._room_task(in_room=True)
         rounds = []
-        t.features.append((0.033, 0.92, 'Lock'))
+        t.features += [(0.033, 0.92, 'Lock'), (0.95, 0.89, 'Challenge_Featrue')]   # 已锁的房间、房主视角
         t.Lock_team = Mock(wraps=t.Lock_team)
         # 真身 _matched_round 不自带递增（轮次推进由主循环负责），桩同样只记录
         t._matched_round = lambda page: rounds.append(t.count) or True
@@ -319,9 +319,11 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertEqual(t.in_home_calls, 1)
         t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=True, confirm=2)
 
-    def test_first_match_checks_the_new_room_and_retries_an_unknown_lock(self):
+    def test_first_match_leaves_an_unreadable_lock_alone_and_reads_it_again_next_round(self):
+        """刚进房锁图标还认不出：不碰锁，也不记成已确认——下一场开战前再认一次，认出来才锁。"""
         t = self._room_task(in_room=False)
         t.config['AttackNumber'] = 3
+        t.features.append((0.95, 0.89, 'Challenge_Featrue'))      # 房主视角
         t.Lock_team = Mock(wraps=t.Lock_team)
 
         def match():
@@ -331,12 +333,13 @@ class MatchedRoomBattleTest(unittest.TestCase):
 
         def fight(page):
             if t.count == 1:
+                t.Lock_team.assert_not_called()                  # 头一场图标没认出来：没碰锁
                 t.features.append((0.033, 0.92, 'Lock'))
             return True
 
         t._matched_round = fight
         self.assertTrue(t._matched_room_battle(match))
-        self.assertEqual(t.Lock_team.call_count, 2)
+        t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=True, confirm=2)
 
     def test_first_match_can_land_directly_in_battle_without_a_room_lock(self):
         t = self._room_task(in_room=False)
@@ -635,10 +638,12 @@ class MatchedRoomFramesTest(VisionFrameTest):
         self.assertTrue(task._enter_solo_battle())
         task.Lock_team.assert_called_once_with(task.SOLO_LOCK_BOX, confirm=2)
         self.set_frame('162')
+        task.wait_until = lambda check, **_: check() or None      # 回放不轮询：图标在就是现在
         self.assertTrue(task._lock_team())
         self.assertTrue(task._lock_team())
         self.assertEqual(task.Lock_team.call_count, 2)
         task.click.assert_not_called()
+        self.assertTrue(task.room_host_view())                    # 空房灰键也是房主视角
         self.set_frame('193')
         stone = self.task(SekijiTask)
         stone.Lock_team = Mock()

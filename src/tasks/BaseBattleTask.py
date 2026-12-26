@@ -537,24 +537,35 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             return self.Lock_team(confirm_box, lock=True, confirm=confirm)
         return True
 
+    # 阵容锁两种图标的模板：闭合挂锁=已锁，敞开挂锁=未锁（各玩法各一对，同一次匹配里一起找）
+    LOCK_NAMES = ["Soul_Lock", "Lock", "Areaboss_Lock", "RealmRaid_Lock", "Secret_Lock", "Challenge_Lock"]
+    NOT_LOCK_NAMES = ["Soul_Not_Lock", "Not_Lock", "Areaboss_Not_Lock", "RealmRaid_Not_Lock",
+                      "Secret_Not_Lock", "Challenge_Not_Lock"]
+
+    def lineup_lock_state(self, confirm_box):
+        """当前帧上阵容锁图标的状态：'locked' / 'unlocked'；两种图标都没读到返回 None。
+        只读不点，给调用方在动手前先等图标画出来、或自己决定要不要等翻转用。"""
+        box = self.box_of_screen(*confirm_box)
+        if self.find_one(self.LOCK_NAMES, threshold=0.8, box=box):
+            return 'locked'
+        return 'unlocked' if self.find_one(self.NOT_LOCK_NAMES, threshold=0.8, box=box) else None
+
     def Lock_team(self, confirm_box: tuple, lock: bool = True, confirm: float = 0):
         """切换战斗准备界面的阵容锁：锁定=点挑战直接开打；解锁=出现准备界面（可换预设）。
         所有调用方只在需要改变当前状态时传入 lock，识别不到图标时按原状继续。
         confirm>0：点击后等锁图标真翻到目标态再返回，超时未翻转补点（防截图滞后把
         同一次锁定连点两次翻转回去——爬塔实测定位）；0=旧语义点了即返回。"""
         self.invalidate_lineup_lock()
-        LOCK_NAMES = ["Soul_Lock", "Lock", "Areaboss_Lock", "RealmRaid_Lock","Secret_Lock","Challenge_Lock"]
-        NOT_LOCK_NAMES = ["Soul_Not_Lock", "Not_Lock", "Areaboss_Not_Lock", "RealmRaid_Not_Lock","Secret_Not_Lock","Challenge_Not_Lock"]
         box = self.box_of_screen(*confirm_box)
         for _attempt in range(3):
-            if res := self.find_one(LOCK_NAMES, threshold=0.8, box=box):
+            if res := self.find_one(self.LOCK_NAMES, threshold=0.8, box=box):
                 if lock:
                     self.log_info("检测到阵容已锁定")
                     return True
                 self.click(res)
                 self.log_info("已解锁阵容")
                 return False
-            if res := self.find_one(NOT_LOCK_NAMES, threshold=0.8, box=box):
+            if res := self.find_one(self.NOT_LOCK_NAMES, threshold=0.8, box=box):
                 if not lock:
                     self.log_info("保持解锁阵容")
                     return False
@@ -562,7 +573,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 self.log_info("点击阵容锁")
                 if confirm <= 0:
                     return True
-                if self.wait_until(lambda: self.find_one(LOCK_NAMES, threshold=0.8, box=box),
+                if self.wait_until(lambda: self.find_one(self.LOCK_NAMES, threshold=0.8, box=box),
                                    time_out=confirm, settle_time=0, raise_if_not_found=False):
                     return True
                 self.log_warning("点了阵容锁但没翻到已锁态，再试一次")

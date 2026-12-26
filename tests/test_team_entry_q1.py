@@ -236,7 +236,8 @@ class DungeonRoundTest(unittest.TestCase):
 @_requires_ok
 class PrepPageSwapTest(unittest.TestCase):
     """御魂组队身份的预设：首场先解锁房间阵容（锁定时点挑战直接开打，不出准备页），进战斗
-    准备页在左下「预设」面板换一次出战式神，之后每场开战前再锁定。"""
+    准备页在左下「预设」面板换一次出战式神，之后下一场开战前锁定一次，同一房间不再重检。"""
+    ROOM = [(0.03, 0.92, 'Soul_Not_Lock'), (0.95, 0.89, 'Challenge_Featrue')]   # 未锁的房间、房主视角
 
     def _soul(self, **config):
         from unittest.mock import Mock
@@ -244,6 +245,7 @@ class PrepPageSwapTest(unittest.TestCase):
         t = _make_task(SoulZonesTask, UserStatus='队长',
                        **{'Preset Enable': True, 'Team Name': '魂土', **config})
         t.add_text(0.122, 0.057, '协战队伍')
+        t.features += self.ROOM
         t.Lock_team = Mock(return_value=True)
         t._stamina_recent = lambda: False
         t._battle_clear_time_visible = lambda: False
@@ -259,6 +261,9 @@ class PrepPageSwapTest(unittest.TestCase):
         t._prep_preset_done = True
         t._lock_team()                       # 换过队：下一场开战前锁定
         t.Lock_team.assert_called_with(t.LOCK_BOX, lock=True, confirm=2)
+        self.assertEqual(t.Lock_team.call_count, 3)
+        t._lock_team()                       # 同一房间认过一次：后续每场都不再检测
+        self.assertEqual(t.Lock_team.call_count, 3)
 
     def test_lineup_lock_stays_unless_a_prep_page_swap_is_due(self):
         """预设关着、没填队伍名、或玩法没有这个面板（觉醒）：照旧锁定阵容，不进换队流程。"""
@@ -272,10 +277,53 @@ class PrepPageSwapTest(unittest.TestCase):
                 t = _make_task(cls, UserStatus='队长',
                                **{'Preset Enable': True, 'Team Name': '魂土', **config})
                 t.add_text(0.122, 0.057, '协战队伍')
+                t.features += self.ROOM
                 t.Lock_team = Mock(return_value=True)
                 self.assertEqual(t._prep_swap_pending(), due)
                 t._lock_team()
                 t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=not due, confirm=2)
+
+    def test_a_member_locks_without_waiting_for_the_icon_to_flip(self):
+        """队员视角回锁点了就走：房主随时可能开战，等图标翻转的这两三秒里页面一换，补点会
+        落在准备页左下的「预设」上把面板点开，鼓就点不了了。没点上也只是多走一次准备页。"""
+        t = self._soul()
+        t.features = [t.features[-2]]                 # 右下没有「挑战」：队员视角
+        t._prep_preset_done = True
+        t._lock_team()
+        t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=True, confirm=0)
+
+    def test_the_lock_icon_is_waited_for_when_the_room_has_just_landed(self):
+        """进房刚落位那一拍房间标题先到、锁图标还没画出来：等到图标出来再动手。原先直接报
+        无法识别，首场该解的锁没解开，锁定阵容不出准备页，这一间就再也换不了队。"""
+        t = self._soul()
+        t.features = [t.features[-1]]                 # 房主视角在，锁图标还没画出来
+        windows = []
+
+        def polling(check, **kw):
+            windows.append(kw['time_out'])
+            for poll in range(3):
+                if poll == 2:
+                    t.features += self.ROOM[:1]       # 第三拍图标画出来了
+                if state := check():
+                    return state
+            return None
+
+        t.wait_until = polling
+        t._lock_team()
+        self.assertEqual(windows, [t.LOCK_ICON_WAIT])
+        t.Lock_team.assert_called_once_with(t.LOCK_BOX, lock=False, confirm=2)
+
+    def test_the_lock_is_left_alone_if_the_icon_never_shows_or_the_room_is_gone(self):
+        """等不到图标不碰锁；等的过程中房间没了（房主开战、到点自动开战）立刻收手。"""
+        t = self._soul()
+        t.features = [t.features[-1]]                 # 一直没画出来
+        t.wait_until = lambda check, **kw: None
+        self.assertFalse(t._lock_team())
+        t.wait_until = lambda check, **kw: check() or None
+        t.features += self.ROOM[:1]
+        t.remove_text('协战队伍')                      # 房间没了
+        self.assertFalse(t._lock_team())
+        t.Lock_team.assert_not_called()
 
     def test_prep_page_is_swapped_once_before_the_ready_drum(self):
         from unittest.mock import Mock
@@ -726,12 +774,55 @@ class DefaultInviteTest(unittest.TestCase):
                 t = _make_task(SoulZonesTask, UserStatus='自动匹配', **{'Default Invite': setting})
                 t.add_text(0.5, 0.5, '默认')
                 t.add_text(0.5, 0.62, '确定')
+                t.ready_drum_button = lambda rect=None: None      # 还在房间里：没有准备鼓
                 t._room_fresh = True
                 with self._drive(t):
                     t._after_settle()
                     spent = navigation.time.monotonic()
                 self.assertLess(spent, t.MEMBER_CONFIRM_TIMEOUT)
                 self.assertEqual(t.clicks, clicks)
+
+    def test_a_member_stops_waiting_for_prompts_once_the_host_has_started(self):
+        """队员还在收首场后的弹窗时房主可能已经开战：房间没了、准备页的亮鼓或战斗一出现就
+        收工去点准备，不陪还没来的「默认接受」等满长窗口。房间标题还在就一定没走，哪怕
+        读得到鼓；上一场没散的结算页也不算。单人不会被谁带离页面，不问。"""
+        import src.tasks.mixins.navigation as navigation
+
+        t = _make_task(SoulZonesTask, UserStatus='队员')          # 登记了默认接受：窗口是长的那档
+        drum = [None]
+        t.ready_drum_button = lambda rect=None: drum[0]
+        t.battle_result_visible = lambda: True                     # 上一场的结算页还没散
+        t._room_fresh = True
+        with self._drive(t):
+            t._after_settle()
+            spent = navigation.time.monotonic()
+            self.assertGreaterEqual(spent, t.MEMBER_CONFIRM_TIMEOUT)
+            self.assertEqual(t.clicks, [])
+            drum[0] = object()                                     # 房主开战：准备页亮鼓
+            t._room_fresh = True
+            t._after_settle()
+            self.assertLess(navigation.time.monotonic() - spent, 2)
+        self.assertEqual(t.clicks, [])
+        t.add_text(0.122, 0.057, '协战队伍')                       # 还在房间里：读得到鼓也不算
+        self.assertFalse(t._left_room_for_battle())
+
+        solo = _make_task(SoulZonesTask, UserStatus='单人')
+        solo._left_room_for_battle = lambda: self.fail('单人不会被谁带离页面')
+        solo.count = 1
+        with self._drive(solo):
+            solo._after_settle()
+
+    def test_a_prompt_still_showing_after_the_host_started_is_handled_first(self):
+        """弹窗还压在战斗页上时照常收掉，不因为已经离页就丢下它。"""
+        t = _make_task(SoulZonesTask, UserStatus='队员')
+        t.features += [(0.18, 0.34, 'Member_Confirm'), (0.49, 0.5, 'Leader_Invitation')]
+        t.add_text(0.55, 0.55, '确定')
+        t.battle_controls_visible = lambda: True                   # 战斗已经开打
+        t._room_fresh = True
+        with self._drive(t):
+            t._after_settle()
+        self.assertEqual(t.clicks, [('box', 'Member_Confirm'), ('feature', 'Leader_Invitation'), ('ocr', '确定')])
+        self.assertFalse(t._room_fresh)
 
     def test_the_long_member_window_is_waited_only_for_the_default_accept_prompt(self):
         """长窗口是给晚一点才出现的「默认接受」留的：自动匹配设成「每次询问」时不登记它，

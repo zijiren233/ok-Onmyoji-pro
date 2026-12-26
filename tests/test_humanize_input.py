@@ -1,6 +1,7 @@
 """输入拟人化补丁：二维落点抖动、按压时长、nemu 滑动节拍、PostMessage 按压、
 等待抖动分布、进程伪装换壳。"""
 
+import math
 import re
 import tempfile
 import unittest
@@ -57,11 +58,30 @@ class SleepJitterTest(unittest.TestCase):
     def test_small_waits_pass_through(self):
         self.assertEqual(self._sample(0.04, n=5), [0.04] * 5)
 
+    def _pinned(self, timeout, config=None, team=False, z=2.0, wander=True):
+        """钉死随机源做一次等待：节拍抖动恒取 z 个 σ，走神停顿恒做（wander=False 恒不做）、
+        做了取上限 0.6 秒。返回 (节拍抖动实际用到的 σ 列表, 实际睡的秒数)。"""
+        import src.tasks.mixins.humanize as hm
+        sigmas = []
+        fixed = SimpleNamespace(gauss=lambda mu, sigma: sigmas.append(sigma) or (mu + z * sigma),
+                                random=lambda: 0.0 if wander else 1.0,
+                                uniform=lambda a, b: b)
+        task = self.stub_cls(config, team=team)
+        with patch.object(hm, 'random', fixed):
+            task.sleep(timeout)
+        return sigmas, task.slept[0]
+
     def test_mid_waits_stay_in_band(self):
-        values = self._sample(1.0)
-        self.assertGreaterEqual(min(values), 0.5)
-        self.assertLessEqual(max(values), 2.1)  # 1.0 × e^0.15·上界 + 走神 0.6
-        self.assertGreater(max(values), 1.15)   # 确实抖开了
+        """单人 1 秒等待的两头：节拍抖动取到 +2σ 又走了神是最长的时候，仍在带内；取到
+        −2σ 是最短的时候，不低于下限。"""
+        sigmas, value = self._pinned(1.0)
+        self.assertEqual(sigmas, [0.15])
+        self.assertAlmostEqual(value, math.exp(0.30) + 0.6)        # ≈1.95
+        self.assertGreater(value, 1.15)
+        self.assertLess(value, 2.1)
+        sigmas, value = self._pinned(1.0, z=-2.0, wander=False)
+        self.assertAlmostEqual(value, math.exp(-0.30))            # ≈0.74
+        self.assertGreaterEqual(value, 0.5)
 
     def test_solo_mean_close_to_one(self):
         values = self._sample(2.0, n=200)
@@ -69,12 +89,14 @@ class SleepJitterTest(unittest.TestCase):
         self.assertLess(abs(mean - 2.0), 0.3)
 
     def test_team_session_half_amplitude(self):
-        values = self._sample(1.0, team=True)
-        self.assertGreaterEqual(min(values), 0.75)
-        self.assertLessEqual(max(values), 1.3)   # 只剩 σ=0.08 的节拍抖动，没有走神停顿
-        mean = sum(values) / len(values)
-        self.assertGreater(mean, 0.9)
-        self.assertLess(mean, 1.15)
+        """多人会话只剩 σ=0.08 的节拍抖动，没有走神停顿：同样取到 ±2σ 都落在 0.75~1.3。"""
+        sigmas, value = self._pinned(1.0, team=True)
+        self.assertEqual(sigmas, [0.08])
+        self.assertAlmostEqual(value, math.exp(0.16))             # ≈1.17
+        self.assertLess(value, 1.3)
+        sigmas, value = self._pinned(1.0, team=True, z=-2.0)
+        self.assertAlmostEqual(value, math.exp(-0.16))            # ≈0.85
+        self.assertGreaterEqual(value, 0.75)
 
     def test_long_wait_only_grows(self):
         values = self._sample(40, n=30)
@@ -82,18 +104,16 @@ class SleepJitterTest(unittest.TestCase):
         self.assertLessEqual(max(values), 40 * 1.16)
 
     def test_user_status_team_gets_half(self):
-        values = self._sample(1.0, config={'UserStatus': '队长'})
-        self.assertGreaterEqual(min(values), 0.75)
-        self.assertLessEqual(max(values), 1.3)
+        """身份不是「单人」时与整任务多人同口径：σ 用 0.08。"""
+        for role in ('队长', '队员', '自动匹配', '公开组队'):
+            with self.subTest(role=role):
+                self.assertEqual(self._pinned(1.0, config={'UserStatus': role}), ([0.08], math.exp(0.16)))
+        self.assertEqual(self._pinned(1.0, config={'UserStatus': '单人'})[0], [0.15])
+        self.assertEqual(self._pinned(1.0, config={'UserStatus': '队长'}, team=True)[0], [0.08])
 
     def _pinned_sleep(self, timeout, config=None, team=False):
         """钉死随机源：节拍抖动取中位（高斯 0），走神判定恒成立、停顿取上限 0.6 秒。"""
-        import src.tasks.mixins.humanize as hm
-        fixed = SimpleNamespace(gauss=lambda mu, sigma: 0.0, random=lambda: 0.0, uniform=lambda a, b: b)
-        task = self.stub_cls(config, team=team)
-        with patch.object(hm, 'random', fixed):
-            task.sleep(timeout)
-        return task.slept[0]
+        return self._pinned(timeout, config, team, z=0.0)[1]
 
     def test_mind_wandering_pause_only_without_teammates(self):
         """走神停顿只在没有同队的人时做：多人玩法任务、或身份不是「单人」时，等待就是节拍抖动本身。"""

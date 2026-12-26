@@ -47,7 +47,7 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
             ("单人", [("step", "进入御魂选层页，按设置选队并挑战")]),
         ]),
         ("loop", "按挑战次数和时限连战", [
-            ("step", "开启自动战斗，完成结算，关闭出现的宝藏弹窗"),
+            ("step", "开启自动战斗，完成结算，关闭出现的宠物寻宝奖励弹窗"),
             ("note", "首场进战斗准备页后，在左下「预设」面板换成指定队伍的出战式神，之后锁定阵容续场"),
             ("note", "每个新房间的首场结束后游戏询问是否默认邀请或默认接受这位队友：按「默认邀请」设置勾选或不勾，然后关闭弹窗"),
         ]),
@@ -141,11 +141,13 @@ class SoulZonesTask(TeamHubNavigator, SoulPageSoloMixin, MatchedRoomBattleMixin,
         self.wait_click_ocr(match=re.compile("创建|队伍"), box=self.box_of_screen(0.75, 0.8, 0.93, 0.94),
                             time_out=6, raise_if_not_found=False)
 
-    # 「发现宝藏」弹窗正文区域
+    # 宠物寻宝的奖励弹窗（标题「发现宝藏」）：带着宠物打御魂时结算后弹出，点空白处关掉。
+    # 这是弹窗标题的正文区域
     TREASURE_BOX = (0.36, 0.18, 0.65, 0.33)
 
     def _extra_settle_prompts(self):
-        """新房间首场结算后先收「发现宝藏」弹窗（点空白处关掉），再轮到默认邀请/默认接受。"""
+        """新房间首场结算后先收「发现宝藏」（宠物寻宝的奖励弹窗，点空白处关掉），再轮到
+        默认邀请/默认接受。"""
         return [('发现宝藏', lambda frame: self._text_on(frame, '发现宝藏', self.TREASURE_BOX),
                  lambda _hit, _frame: self.click_relative(0.1, 0.1, after_sleep=1))]
 

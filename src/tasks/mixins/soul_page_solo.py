@@ -1,7 +1,7 @@
 """御魂页副本的单人挑战流程 Mixin（SoulPageSoloMixin）：八岐大蛇与业原火共用。
 
 探索底栏「御魂」进御魂页（_enter_soul_page）、选层页点「挑战」进战（_alone_round）、
-结算识别（_solo_result：发现宝藏弹窗 / 结算按钮 / 通用胜负画面）与退出回庭院
+结算识别（_solo_result：宠物寻宝的「发现宝藏」奖励弹窗 / 结算按钮 / 通用胜负画面）与退出回庭院
 （_alone_exit）。副本差异经类属性与钩子表达：
 - SOLO_CHALLENGE_BOX：选层页右下「挑战」钮（有无「组队」钮时位置不同）；
 - _solo_entry_veto：进战等待期间的否决钩子（业原火入场券不足 toast）。
@@ -51,7 +51,7 @@ class SoulPageSoloMixin:
     # ---------- 单人挑战与结算 ----------
 
     def _solo_result(self):
-        """首场先找结算按钮，续场先找宝藏。通用胜负画面交给结算流程。"""
+        """首场先找结算按钮，续场先找宠物寻宝的「发现宝藏」奖励弹窗。通用胜负画面交给结算流程。"""
         def finished():
             return self.find_one('Battle_Finish', threshold=0.7, box=self.B('Battle_Finish'))
 
@@ -102,7 +102,7 @@ class SoulPageSoloMixin:
             return 'done'
         if result == 'treasure':
             self.click_relative(0.1, 0.1, after_sleep=0.5)
-            self.log_info("战斗结算：发现宝藏")
+            self.log_info("战斗结算：宠物寻宝的「发现宝藏」奖励弹窗已关掉")
             return True
         if result == 'settled':
             return self._wait_battle_result()

@@ -103,6 +103,11 @@ class TeamRoomMixin:
             return True
         return patch[..., 2].mean() - patch[..., 0].mean() >= self.CHALLENGE_GOLD_MIN
 
+    def room_host_view(self):
+        """本方是不是房主视角：右下有「挑战」键，金键灰键都算（队员视角没有这个键）。"""
+        return bool(self.find_one('Challenge_Featrue', threshold=0.7,
+                                  box=self.box_of_screen(*self.ROOM_CHALLENGE_BOX)))
+
     def room_challenge_button(self):
         """房主视角右下角可点的「挑战」，返回命中框；灰键（点了只弹提示）和队员视角
         （没有该按钮）都返回 None。"""

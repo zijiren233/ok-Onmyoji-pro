@@ -65,7 +65,8 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
     DEFAULT_INVITE_ROLES = ("队长", "队员")
     # 组队身份在战斗准备页左下「预设」面板换出战式神（与妖气/秘闻同一个面板，御魂有、真蛇
     # 准备页没有）。锁定阵容时点「挑战」直接开打、不出准备页，所以每轮任务的首场先解锁，
-    # 准备页换过一次之后每场开战前再锁定
+    # 准备页换过一次之后下一场开战前再看一眼锁态、没锁才锁：实测打完一场回到房间，游戏
+    # 已经自己把锁锁回去了，这一眼通常只是确认；一间房只认一次，之后不再重检
     PREP_PRESET_SWAP: bool = False
     _prep_preset_done = False     # 本次运行已在准备页换过队（面板出战后阵容在本玩法内持续生效）
 
@@ -293,9 +294,18 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
         # 两边的询问都登记（进房前不知道本方是哪一边），设成「每次询问」的队员一个都不会
         # 被问，照普通的短窗口等
         wait = self.MEMBER_CONFIRM_TIMEOUT if self._sees_default_accept() else self.SETTLE_PROMPT_WAIT
-        handled = self.sweep_prompts(prompts, wait=wait)
+        # 队员还在收弹窗时房主可能已经开战：准备页或战斗一出现就不等了，赶紧去点准备
+        handled = self.sweep_prompts(prompts, wait=wait, gone=None if solo else self._left_room_for_battle)
         if prompts and not handled:
             self.log_info("结算后没有出现待处理的弹窗")
+
+    def _left_room_for_battle(self):
+        """别人开的战已经把本方带离房间的判据：房间标题不在了，并且准备页的亮「准备」鼓
+        或战斗中的操作按钮读得到。标题还在就一定没走，房间里的东西一律不算；被弹窗压暗
+        的鼓、上一场没散的结算页也不算。"""
+        if self._room_title_on():
+            return False
+        return bool(self.battle_controls_visible() or self.ready_drum_button(self.READY_BOX))
 
     def _alone_round(self):
         """单人模式单场战斗：进场（钩子）→ 首场检测自动/后续绿标 → 结算 →
@@ -371,16 +381,32 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             self.log_warning('未确认进入组队副本战斗或结算')
         return state
 
+    # 进房刚落位时房间标题先到、左下阵容锁图标晚一拍才画出来：等它画出来的上限（秒）
+    LOCK_ICON_WAIT = 3
+
     def _lock_team(self, lock: bool = True):
-        """同一房间续场时沿用已确认的阵容锁。首场要在准备页换队时反过来先解锁：
-        锁定状态下点「挑战」直接开打，不出准备页。"""
+        """同一房间续场时沿用已确认的阵容锁，一间房只认一次。首场要在准备页换队时反过来
+        先解锁：锁定状态下点「挑战」直接开打，不出准备页。"""
         if not self.LOCK_BOX:
             return
         if lock and self._prep_swap_pending():
             lock = False
 
+        def room_lock_state():
+            # 等图标画出来的这段时间里房间没了（房主开战、到点自动开战）就不碰锁
+            if not self._still_in_room():
+                return 'gone'
+            return self.lineup_lock_state(self.LOCK_BOX)
+
         def check_room():
-            return self._still_in_room() and self.Lock_team(self.LOCK_BOX, lock=lock, confirm=2)
+            state = self.wait_until(room_lock_state, time_out=self.LOCK_ICON_WAIT, settle_time=0,
+                                    raise_if_not_found=False, post_action=lambda: self.sleep(0.3))
+            if not state or state == 'gone':
+                return False
+            # 房主视角何时开战自己说了算：点完锁等图标真翻过去，没翻到补点。队员视角房主
+            # 随时可能开战：点了就走，不等翻转——没点上也只是后面多走一次准备页
+            confirm = 2 if not lock or self.room_host_view() else 0
+            return self.Lock_team(self.LOCK_BOX, lock=lock, confirm=confirm)
 
         if lock:
             return self.ensure_lineup_locked(self.LOCK_BOX, scope='room', check=check_room)

@@ -3,7 +3,7 @@
 不启动窗口、不截图、不连接游戏：识别器/处理函数都是可编程桩，断言同帧识别（一轮里所有
 识别器读的是同一张新帧）、按登记顺序定优先、每个弹窗只处理一次、连续两张新帧读到才动手
 （弹窗展开动画中途文字可读而按钮未注册点击）、迟到的弹窗仍能收到、都没有时等满窗口收工、
-收掉一个之后其余的只再留一小段。
+收掉一个之后其余的只再留一小段、调用方报这一页已经离开就收工。
 需 ok-script 框架环境运行（缺失时整模块跳过）。
 """
 import os
@@ -42,9 +42,9 @@ class SweepPromptsTest(unittest.TestCase):
         t.sleep = lambda seconds: setattr(t, 'frame', FakeFrame())   # 每次轮询换一张新帧
         return t
 
-    def _sweep(self, t, prompts, wait=6):
+    def _sweep(self, t, prompts, wait=6, **kw):
         with patch('src.tasks.mixins.navigation.time', self.clock):
-            return t.sweep_prompts(prompts, wait=wait)
+            return t.sweep_prompts(prompts, wait=wait, **kw)
 
     def test_every_detector_reads_the_same_frame_and_registration_order_wins(self):
         t = self._task()
@@ -133,6 +133,27 @@ class SweepPromptsTest(unittest.TestCase):
         t = self._task()
         t.sleep = lambda seconds: None
         self.assertEqual(self._sweep(t, [('不出', lambda frame: None, lambda *a: None)], wait=1.5), [])
+
+    def test_the_sweep_ends_once_the_page_is_gone(self):
+        """调用方说这一页已经离开（队员还在收弹窗，房主已经开战）：同样连两帧成立才收工，
+        不陪还没来的弹窗等满窗口；只在一帧上闪一下的不算。弹窗压在战斗页上、或离页之后
+        才露出来的，照常收掉，不因为已经离页就丢下它。"""
+        prompts = [('不会来了', lambda frame: None, lambda *a: self.fail('离页后不该再处理'))]
+        t = self._task()
+        self.assertEqual(self._sweep(t, prompts, wait=30, gone=lambda: self.clock.now >= 3), [])
+        self.assertGreaterEqual(self.clock.now, 3)
+        self.assertLess(self.clock.now, 6)
+        t = self._task()
+        flashes = iter([True])
+        self.assertEqual(self._sweep(t, prompts, wait=1.5, gone=lambda: next(flashes, False)), [])
+        self.assertGreaterEqual(self.clock.now, 1.5)
+        t = self._task()
+        self.assertEqual(self._sweep(t, [('压在战斗上的弹窗', lambda frame: 'x', lambda *a: None)],
+                                     wait=1.5, gone=lambda: True), ['压在战斗上的弹窗'])
+        t = self._task()
+        late = iter([None])                         # 离页之后才露出来的弹窗同样照常收掉
+        self.assertEqual(self._sweep(t, [('晚来一步的弹窗', lambda frame: next(late, 'x'), lambda *a: None)],
+                                     wait=1.5, gone=lambda: True), ['晚来一步的弹窗'])
 
 
 if __name__ == "__main__":
