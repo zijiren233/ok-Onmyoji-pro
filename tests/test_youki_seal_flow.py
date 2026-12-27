@@ -125,6 +125,32 @@ class YoukiSealMatchTest(unittest.TestCase):
         self.assertFalse(t._match_seal_room())
         self.assertEqual(len(calls), 1)
 
+    def test_a_cancel_that_races_into_a_room_is_taken_as_matched(self):
+        """排队超时去取消匹配、点了叉叉人却进了房：这一趟按进了房算（不再排，也不记成取消）；
+        点了叉叉横幅确认消失了的才照旧重排。"""
+        for lands in (True, False):
+            with self.subTest(lands=lands):
+                t = _make_task()
+                _courtyard(t)
+                t.add_text(0.401, 0.099, '前方约有0排队......')
+                calls = []
+
+                def auto_match(item, sub_item, wait=None, **kw):
+                    calls.append(1)
+                    return t._cancel_match()                # 真身的超时出口：点 X、看落位、复核横幅
+
+                def on_click(kind, key):
+                    if kind == 'rel':                        # 点了横幅 X：横幅消失
+                        t.texts = []
+                        if lands:
+                            t.add_text(0.122, 0.057, '协战队伍')
+
+                t.on_click = on_click
+                t.auto_match = auto_match
+                self.assertEqual(t._match_seal_room(), lands)
+                self.assertEqual(len(calls), 1 if lands else t.MATCH_ATTEMPTS)
+                self.assertEqual(t._match_cancelled, not lands)
+
     def _hub(self, *, at_top=True, submenu_open=True):
         """组队大厅：左列「妖气封印」、标题和二级列的两页；点主项展开/收起二级列，点妖灵改标题，
         翻页换两页。返回 (任务, 状态)。"""

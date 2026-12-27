@@ -143,7 +143,9 @@ class MatchedRoomBattleMixin:
         self._late_reinvite = False
         self.log_info("重新匹配的路上房主又发来了邀请，接邀请回他的房" + ("（先取消排队）" if queued else ""))
         if queued:
-            self._cancel_match()
+            if self._cancel_match():
+                # 取消的路上匹配成功了：人已经在队里，不必再接邀请（auto_match 接着就认出进了房）
+                return None
             if not self._match_cancel_confirmed or not self._reinvite_card(target):
                 self.log_info("取消匹配后邀请条已经不见了，照常匹配" if self._match_cancel_confirmed
                               else "匹配取消不了，不接邀请")

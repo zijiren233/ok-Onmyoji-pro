@@ -151,6 +151,92 @@ class BackHomeCancelXTest(unittest.TestCase):
 
 
 @_requires_ok
+class ScenePageReturnHomeTest(unittest.TestCase):
+    """场景页（闲庭的庭院、战斗准备页、战斗中）的回主页：探测主页时不再把它们当「闲庭模式」去点，
+    统一由 Back_Home 的「左上角的返回键」退出；战斗里先按战斗内退出走。"""
+
+    KEY = (0.027, 0.045)        # 左上角返回键的中心（闲庭、准备页、战斗中同一颗）
+
+    def _task(self):
+        task = _make_fake(HomeNavMixin)
+        task.frame = _Frame()
+        task.texts = []
+        task.infos = []
+        task.log_info = lambda msg, **kw: task.infos.append(msg)
+        task.log_warning = lambda msg, **kw: task.infos.append(msg)
+        task._stat_dict = {}
+        task._bump = lambda key: None
+        task.remember_frame = lambda: None
+        return task
+
+    def test_probing_home_on_a_scene_page_clicks_nothing(self):
+        """探测主页只认主页特征：场景页上见到那排按钮不当「闲庭模式」，也不点。"""
+        task = self._task()
+        task.features = [(self.KEY[0], self.KEY[1], 'Home_Idle_Back'), (0.14, 0.046, 'Home_Idle_Chat')]
+        _stub_home_probe(task, [False])
+        self.assertFalse(task.In_Home())
+        self.assertEqual(task.clicks, [])
+        self.assertFalse(any('闲庭' in m for m in task.infos))
+
+    def test_an_idle_courtyard_is_left_through_its_topleft_key(self):
+        """闲庭的庭院没有主页按钮和灯笼返回键：回主页点左上角的返回键退出来，日志不再说「闲庭模式」。"""
+        task = self._task()
+        task.features = [(self.KEY[0], self.KEY[1], 'Home_Idle_Back')]
+        left = [False]
+        _stub_home_probe(task, left)
+
+        def on_click(kind, key):
+            if kind == 'rel':
+                task.features = [DOCK]
+                left[0] = True
+        task.on_click = on_click
+        self.assertTrue(task.Back_Home())
+        clicks = [c for c in task.clicks if c[0] == 'rel']
+        self.assertEqual(len(clicks), 1)
+        x, y = clicks[0][1]
+        self.assertTrue(0.01 <= x <= 0.10 and 0.02 <= y <= 0.11)
+        self.assertIn('点击左上角的返回键', task.infos)
+        self.assertFalse(any('闲庭' in m for m in task.infos))
+
+    def test_a_running_battle_is_left_the_way_battles_are_left(self):
+        """人还在战斗里：回主页先按战斗内退出走（弹窗正文写着退出战斗才点确定），不再靠那颗键
+        加通用确认；退出确认没弹出来的（战斗刚好打完）照旧走后面的通用步骤。"""
+        task = self._task()
+        task.features = [(self.KEY[0], self.KEY[1], 'Home_Idle_Back')]
+        left = [False]
+        _stub_home_probe(task, left)
+        task.battle_controls_visible = lambda: True
+        exits = []
+
+        def exit_battle():
+            exits.append(1)
+            task.features = [DOCK]
+            left[0] = True
+            return True
+
+        task._exit_via_topleft_confirm = exit_battle
+        self.assertTrue(task.Back_Home())
+        self.assertEqual(exits, [1])
+        self.assertEqual(task.clicks, [])
+        self.assertTrue(any('先退出战斗' in m for m in task.infos))
+
+        task = self._task()
+        task.features = [(self.KEY[0], self.KEY[1], 'Home_Idle_Back')]
+        left = [False]
+        _stub_home_probe(task, left)
+        task.battle_controls_visible = lambda: True
+        task._exit_via_topleft_confirm = lambda: False
+
+        def on_click(kind, key):
+            if kind == 'rel':
+                task.features = [DOCK]
+                left[0] = True
+        task.on_click = on_click
+        self.assertTrue(task.Back_Home())
+        self.assertEqual([c[0] for c in task.clicks], ['rel'])
+
+
+@_requires_ok
 class EventPageSettleLoopTest(unittest.TestCase):
     def setUp(self):
         class FakeEvent(FakePrimitives, GameEventsBattleTask):

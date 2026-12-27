@@ -288,8 +288,8 @@ class TeamHubNavigator(TeamRoomMixin):
                 # 挑战时限到了：横幅还挂着就先取消，别让匹配在后台继续；按没排到收尾，
                 # 调用方按时限收工，不再重排
                 self.log_info("挑战时限已到，不再等待匹配")
-                if banner:
-                    self._cancel_match()
+                if banner and self._cancel_match():
+                    return True     # 取消的路上匹配成功了：人已经在队里，这一场照打
                 return False
             now = time.monotonic()
             if banner and queue_deadline is None:
@@ -302,8 +302,7 @@ class TeamHubNavigator(TeamRoomMixin):
                     return True
                 if banner and self.ocr(match=banner_pattern, box=banner_box):
                     self.log_warning(f'匹配等待 {wait:g} 秒超时，取消匹配')
-                    self._cancel_match()
-                    return False
+                    return self._cancel_match()
                 if landing_deadline is None:
                     landing_deadline = now + self.BANNER_GONE_GRACE
                 elif now >= landing_deadline:
@@ -313,31 +312,52 @@ class TeamHubNavigator(TeamRoomMixin):
                     return False
             self.sleep(0.5)
 
+    def _match_landed(self):
+        """这一帧上匹配有没有把人送进去：房间标题画出来了，或者房主手快、人一进房战就开了
+        （准备页 / 战斗 / 结算）；都没有返回 None。"""
+        return 'room' if self._room_title_on() else self._match_fight_page()
+
     def _cancel_match(self):
-        """点匹配横幅 X 取消匹配，容错确认弹窗并复核横幅消失。返回 False（取消=没进房）；
+        """点匹配横幅 X 取消匹配，容错确认弹窗并复核横幅消失。返回 True=取消的路上匹配已经成功、
+        人进了房（或房主手快已经开战），调用方按匹配成功接着走；False=没进房。
         横幅是不是确认消失了记在 _match_cancel_confirmed 上——要再排一次的调用方得看它，
-        横幅还在说明匹配可能仍在后台进行，再点「自动匹配」会打架。"""
+        横幅还在说明匹配可能仍在后台进行，再点「自动匹配」会打架。
+        点 X 到点「确定」之间隔着一两秒，正好撞上匹配成功也不奇怪：横幅自己没了、人进了房，
+        叉叉点了白点，弹窗里那个「确定」也未必是取消匹配的。所以点 X 前后、点了「确定」之后
+        都先看人落在哪，进了房就不再当取消成功——原先只看横幅在不在，进了房横幅一样消失，
+        任务当自己取消成功又去排队，人在房里打完了一整场它都不知道。"""
         self._match_cancel_confirmed = False
+        if page := self._match_landed():
+            return self._match_raced(page)
         self.click_rect_random(self.MATCH_BANNER_CLOSE_RECT, after_sleep=1)
-        # 全游戏确认弹窗同版式（§1 定论）：出现「确定/确认」才点，未弹直接过（NEEDS LIVE）
+        if page := self._match_landed():
+            return self._match_raced(page)
+        # 全游戏确认弹窗同版式（§1 定论）：出现「确定/确认」才点，未弹直接过
         if self.ocr_and_click(['确定', '确认'], box=self.box_of_screen(*self.MATCH_CONFIRM_BAND),
                               time_out=2, after_sleep=0.8):
             self.log_info('取消匹配确认弹窗已确认')
-        if self.wait_until(lambda: not self.ocr(match=re.compile(self.MATCH_BANNER_PATTERN),
-                                                box=self.box_of_screen(*self.MATCH_BANNER_BOX)),
+        if page := self._match_landed():
+            return self._match_raced(page)
+        if self.wait_until(lambda: not self._match_banner_on(),
                            time_out=3, settle_time=0, raise_if_not_found=False):
             self.log_info('已取消匹配（横幅消失）')
             self._match_cancel_confirmed = True
             return False
         self.click_rect_random(self.MATCH_BANNER_CLOSE_RECT, after_sleep=1)
-        if not self.ocr(match=re.compile(self.MATCH_BANNER_PATTERN),
-                        box=self.box_of_screen(*self.MATCH_BANNER_BOX)):
+        if page := self._match_landed():
+            return self._match_raced(page)
+        if not self._match_banner_on():
             self.log_info('补点一次后取消匹配（横幅消失）')
             self._match_cancel_confirmed = True
             return False
         self.snapshot('自动匹配-取消后横幅仍在')
         self.log_warning('取消匹配后横幅仍未消失，匹配可能仍在后台进行')
         return False
+
+    def _match_raced(self, page):
+        self.log_info("取消匹配的时候匹配已经成功了，"
+                      + ("房主已经开战，接着打" if page != 'room' else "不取消了，进房接着打"))
+        return True
 
     # ---------- 内部步骤 ----------
 

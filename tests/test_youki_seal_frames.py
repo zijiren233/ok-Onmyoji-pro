@@ -142,6 +142,38 @@ class YoukiSealRoomFrameTest(VisionFrameTest):
         self.assertTrue(task._left_room_for_battle())
         self.assertIsNone(task.battle_entry_state())
 
+    @requires_local_frames('391', '343', '211')
+    def test_battle_and_prep_pages_are_not_taken_for_the_idle_courtyard(self):
+        """战斗中和准备页左上角那排按钮和闲庭的庭院一个样（回转箭头、聊天泡）：探测主页时不再把它们
+        当「闲庭模式」去点——战斗里点到的是退出战斗；这几页左上角的返回键认得出，回主页时统一从它退出，
+        战斗里先按战斗内退出走（弹窗正文写着退出战斗才点确定）。"""
+        task = self.task(YoukiSealTask)
+        task.click_box = Mock()
+        task.click_rect_random = Mock()
+        task.wait_click_feature = Mock(return_value=False)
+        task.wait_until = lambda condition, **_: condition()
+        task.log_info = Mock()
+        task.log_warning = Mock()
+        for number in ('391', '359', '375', '343', '211'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertFalse(task.In_Home())
+                self.assertIsNotNone(task.find_one('Home_Idle_Back', threshold=0.7,
+                                                   box=task.box_of_screen(*task.SCENE_BACK_BOX)))
+        task.click_rect_random.assert_not_called()
+        task.wait_click_feature.assert_not_called()
+        self.assertFalse(any('闲庭' in str(c) for c in task.log_info.call_args_list))
+
+        self.set_frame('391')
+        task._bump = lambda key: None
+        task.remember_frame = Mock()
+        task._exit_via_topleft_confirm = Mock(return_value=True)
+        task.Back_Home_loop = Mock(return_value=False)
+        task._wait_for_login = Mock(return_value=True)
+        self.assertFalse(task.Back_Home())                  # 画面停在战斗里不动，自然回不去
+        task._exit_via_topleft_confirm.assert_called_once()
+        self.assertTrue(any('先退出战斗' in str(c) for c in task.log_info.call_args_list))
+
 
 @requires_local_frames('360', '346', '383', '354', '357', '358', '359')
 class YoukiSealInviteFrameTest(VisionFrameTest):

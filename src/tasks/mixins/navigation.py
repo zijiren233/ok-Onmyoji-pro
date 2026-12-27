@@ -688,6 +688,10 @@ class HomeNavMixin:
         return True
 
     def In_Home(self):
+        """在不在主页的探测：只认主页特征，不点场景里的任何键（右上角红叉弹窗除外，它盖着主页特征）。
+        闲庭的庭院、战斗准备页、战斗中左上角是同一排按钮，原先在这里见到就当「闲庭模式」去点它的
+        返回键——战斗里点到的是退出战斗，点完再被回主页流程确认掉；这些页面的退出统一交给
+        Back_Home 的「左上角返回键」那一步（_click_scene_back）。"""
         # 右上角红叉弹窗（悬赏封印关闭钮实测 (0.927-0.971,0.121-0.182)；归席补给 X 中心
         # (0.856,0.197)、左缘 0.829——旧框 x≥0.85 会把它裁掉漏检，透明弹窗页庭院特征被盖、
         # 不关 X 永远判不在主页），右上角框才罩得住（更旧框 0.57-0.66 是死分支）
@@ -699,15 +703,6 @@ class HomeNavMixin:
                                        box=self.box_of_screen(0.80, 0.05, 1.0, 0.28),
                                        raise_if_not_found=False, time_out=3, after_sleep=1):
                 self.log_info("关闭右上角红叉弹窗")
-                self.sleep(1)
-        idle = self.find_one(["Home_Idle_setting", "Home_Idle_Chat"], threshold=0.75,
-                             box=self.box_of_screen(0.01, 0.02, 0.26, 0.15))
-        if idle:
-            self.log_info("闲庭模式")
-            if self.wait_click_feature('Home_Idle_Back', threshold=0.7,
-                                       box=self.box_of_screen(0.01, 0.02, 0.26, 0.15),
-                                       raise_if_not_found=False, time_out=3, after_sleep=1):
-                self.log_info("退出闲庭模式")
                 self.sleep(1)
         self.log_info("寻找町中")
         # 以狐栖归处静态装饰 Fox_Home_Feature 与经典庭院特征做单次全屏多模板扫描，首帧命中即返回
@@ -918,16 +913,42 @@ class HomeNavMixin:
         if away:
             self._back_home_after_task()
 
+    # 场景页左上角的返回/退出键：闲庭的庭院、战斗准备页、战斗中、集结页是同一颗米色回转箭头
+    # （模板 Home_Idle_Back，中心 (0.027,0.045)）。主页、大厅、探索地图和各个列表上都没有它
+    SCENE_BACK_BOX = (0.01, 0.02, 0.10, 0.11)
+
+    def _click_scene_back(self):
+        """人停在没有主页按钮的场景页上（闲庭的庭院、战斗准备页、战斗中、集结页）时点左上角的
+        返回/退出键，读到才点。准备页和闲庭点了直接回庭院；战斗中会弹退出确认，由调用方按退出问法收。"""
+        button = self.find_one('Home_Idle_Back', threshold=0.7, box=self.box_of_screen(*self.SCENE_BACK_BOX))
+        if not button:
+            return False
+        self.click_rect_random(button, after_sleep=1)
+        self.log_info('点击左上角的返回键')
+        return True
+
+    def _exit_running_battle(self):
+        """回主页时人还在战斗里：点左上角的退出键，弹窗正文写着退出战斗/挑战才点确定（口径同战斗内
+        退出，见 BattleEntryMixin._exit_via_topleft_confirm）。不在战斗里、或没弹退出确认（战斗刚好
+        打完了、正文对不上）的返回 False，交给后面的通用步骤。"""
+        in_battle = getattr(self, 'battle_controls_visible', None)
+        if not in_battle or not in_battle():
+            return False
+        self.log_info("战斗还没打完，先退出战斗再回主页")
+        return bool(self._exit_via_topleft_confirm())
+
     def Back_Home(self):
         """返回主页：先试关右上红叉弹窗（透明背景弹窗页左上按钮点了无效，见
-        `_dismiss_top_right_cancel`），再依次主页按钮（连点两次防死点击）、返回按钮，
-        每阶段失败后补试红叉；仍失败进入循环消弹窗，最后等待重连或重启游戏，
-        返回是否成功。"""
+        `_dismiss_top_right_cancel`）；人还在战斗里的先退出战斗；再依次主页按钮（连点两次防死点击）、
+        返回按钮、场景页左上角的返回键，每阶段失败后补试红叉；仍失败进入循环消弹窗，最后等待重连或
+        重启游戏，返回是否成功。"""
         self.log_info('开始返回主页')
         # 记录回主页次数并缓存当前帧留证
         self._bump('home')
         self.remember_frame()
         if self._dismiss_top_right_cancel() and self.In_Home():
+            return True
+        if self._exit_running_battle() and self.In_Home():
             return True
         if btns := self.find_feature('Home_Button', box=self.B('Home_Button'), threshold=0.8):
             # 主页按钮连点两次（转场/首帧会吞 PostMessage 点击，实机偶发「点了没反应」，
@@ -956,6 +977,13 @@ class HomeNavMixin:
                 return True
             if self._dismiss_top_right_cancel() and self.In_Home():
                 return True
+            self._dismiss_exit_confirm()
+        self.sleep(0.3)
+        if self._click_scene_back():
+            self._dismiss_exit_confirm()
+            if self.In_Home():
+                return True
+            self._dismiss_top_right_cancel()
             self._dismiss_exit_confirm()
         self.sleep(0.3)
         if btns := self.find_feature('Home_Button', box=self.B('Home_Button'), threshold=0.8):
@@ -998,6 +1026,8 @@ class HomeNavMixin:
             elif btns := self.find_feature('Back', box=self.B('Back'), threshold=0.8):
                 self.click_rect_random(btns[0])
                 self.log_info('点击返回按钮')
+            elif self._click_scene_back():
+                pass                                     # 场景页（闲庭、准备页、战斗中）左上角的返回键，日志在里头
             else:
                 # 结算停靠页救援：tip 在场先盲点点掉（该页主页/返回钮全 MISS）
                 if self.ocr(match=self.CONTINUE_TIP_RE,

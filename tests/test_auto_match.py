@@ -298,6 +298,50 @@ class AutoMatchTest(unittest.TestCase):
         self.assertEqual(len(self._banner_x_clicks(task)), 2)
         self.assertTrue(any('取消后横幅仍在' in s for s in task.snapshots))
 
+    def test_a_match_that_lands_while_cancelling_counts_as_matched(self):
+        """取消匹配撞上匹配成功：点了叉叉人进了房、点了叉叉弹窗里的「确定」一点人进了房、点了叉叉人直接
+        落进战斗——都按匹配成功接着走（auto_match 返回 True），不再当取消成功去排队；排到点的那一拍
+        人已经进了房的，叉叉不用点。"""
+        room = (0.122, 0.057, '协战队伍')
+        dialog = (0.55, 0.62, '确定')
+        x_rect = TeamHubNavigator.MATCH_BANNER_CLOSE_RECT
+
+        def racing(moment):
+            def hook(task, kind, key):
+                if (kind, key) == ('ocr', '自动匹配'):
+                    task.texts = _banner_texts()
+                elif kind == 'rel' and x_rect[0] <= key[0] <= x_rect[2] and x_rect[1] <= key[1] <= x_rect[3]:
+                    task.texts = {'after_x': [room], 'after_confirm': _banner_texts() + [dialog], 'battle': []}[moment]
+                    if moment == 'battle':
+                        task.battle_entry_state.return_value = 'battle'
+                elif kind in ('box', 'ocr') and key == '确定':     # 弹窗里的「确定」：人这时才进房
+                    task.texts = [room]
+            return hook
+
+        for moment in ('after_x', 'after_confirm', 'battle'):
+            with self.subTest(moment=moment):
+                task = self._task(hook=racing(moment))
+                self.assertTrue(task.auto_match('石距', wait=0.3))
+                self.assertEqual(len(self._banner_x_clicks(task)), 1)
+                self.assertFalse(task._match_cancel_confirmed)     # 不记成「取消成功」
+
+        task = self._task()
+        task.texts = [room]
+        self.assertTrue(task._cancel_match())
+        self.assertEqual([c for c in task.clicks if c[0] == 'rel'], [])
+
+    def test_the_time_limit_cannot_cancel_a_match_that_already_landed(self):
+        """挑战时限到了去取消匹配，取消的路上匹配成功了：人已经在队里，这一场照打，不按收尾处理。"""
+        def hook(task, kind, key):
+            if (kind, key) == ('ocr', '自动匹配'):
+                task.texts = _banner_texts()
+                task._time_up = Mock(return_value=True)
+            elif kind == 'rel':                                 # 点了叉叉，人却进了房
+                task.texts = [(0.122, 0.057, '协战队伍')]
+
+        task = self._task(hook=hook)
+        self.assertTrue(task.auto_match('石距', wait=30))
+
 
 class MatchLandingFramesTest(VisionFrameTest):
     def test_hub_match_hands_fast_landings_to_the_fight_without_clicking(self):

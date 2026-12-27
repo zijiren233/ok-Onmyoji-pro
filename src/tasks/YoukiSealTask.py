@@ -28,7 +28,8 @@ class YoukiSealTask(TeamHubNavigator, MatchedRoomBattleMixin, BaseTeamDungeonTas
 在组队大厅的「妖气封印」里选一个妖灵，用「自动匹配」加入队伍（这个玩法不能创建队伍）。匹配进队后是队员，
 跟着房主开战；房主中途退出时本方接任房主，能开战就开战。每场消耗 3 点体力。
 ## 匹配和连战
-- 「匹配等待上限」默认 120 秒。排队超时会取消匹配再排，连续 3 次没排到才结束任务；挑战时限到了不再排。
+- 「匹配等待上限」默认 120 秒。排队超时会取消匹配再排（取消的时候刚好匹配成功的照常进房），连续 3 次没排到才结束任务；
+  挑战时限到了不再排。
 - 进房后等房主开战。房主一直不开时，游戏会在房间倒计时结束后自动开战，所以房里最多等一个房间的时间；
   实在没开战就退房重新匹配，连续三间房都没能开战就结束任务。
 - 接任房主后：挑战键能点就开战。房里还有上一场的队友时先等他们都回房（最多 30 秒）；只剩自己也不干等，
@@ -42,7 +43,7 @@ class YoukiSealTask(TeamHubNavigator, MatchedRoomBattleMixin, BaseTeamDungeonTas
     FLOW_CHART = [
         ("start", "在庭院开启加成，按设置应用御魂"),
         ("step", "组队大厅选「妖气封印」和妖灵，点击「自动匹配」", "这个玩法不能创建队伍"),
-        ("step", "等待匹配进房", "排队超时：取消后再排，连续三次没排到或时限到了结束任务"),
+        ("step", "等待匹配进房", "排队超时：取消后再排（取消时刚好匹配上就照常进房），连续三次没排到或时限到了结束任务"),
         ("loop", "按次数和时限连战", [
             ("dec", "右下有「挑战」键（本方是房主）?", [
                 ("有", [("step", "挑战键能点就开战", "上一场的队友没回房先等一等；只剩自己过几秒就独自开战")]),
@@ -122,10 +123,10 @@ class YoukiSealTask(TeamHubNavigator, MatchedRoomBattleMixin, BaseTeamDungeonTas
     def _cancel_match(self):
         """排队超时、或挑战时限到了而横幅还挂着时走到这里。横幅确认消失了才算取消成功，记在
         _match_cancelled 上，重试据此决定再排一次；点了 X 横幅还在的不重排（匹配可能还在后台
-        进行，再点「自动匹配」会打架），按失败收尾。"""
-        super()._cancel_match()
+        进行，再点「自动匹配」会打架），按失败收尾。取消的路上匹配成功的照基类返回 True。"""
+        matched = super()._cancel_match()
         self._match_cancelled = self._match_cancel_confirmed
-        return False
+        return matched
 
     # ---------- 大厅二级列选妖灵 ----------
 

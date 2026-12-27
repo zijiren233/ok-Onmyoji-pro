@@ -563,6 +563,15 @@ class MatchedRoomBattleTest(unittest.TestCase):
                 self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')] if expected else [])
                 self.assertFalse(t._late_reinvite)         # 见了条就只接这一次
 
+    def test_an_invite_seen_while_queued_is_moot_if_the_cancel_races_into_a_room(self):
+        """排队中见到房主的邀请、取消匹配时却刚好匹配成功：人已经在队里，邀请不接，匹配循环自己认出进了房。"""
+        t, _ = self._followed_task()
+        t._late_reinvite = True
+        self.show_invite(t)
+        t._cancel_match = Mock(return_value=True)
+        self.assertIsNone(t._match_interrupt(queued=True))
+        self.assertEqual(t.clicks, [])
+
     def test_a_late_invite_that_does_not_land_is_tried_once_and_the_match_goes_on(self):
         """接了邀请却没回到房间（条消失了、房间没画出来）：告警留证，不再留这一眼，照常去匹配。"""
         t, fought = self._followed_task()
