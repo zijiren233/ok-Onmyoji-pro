@@ -102,6 +102,9 @@ msgstr "默认邀请"
 msgid "Difficulty"
 msgstr "挑战难度"
 
+msgid "Difficulty Mode"
+msgstr "难度"
+
 msgid "Duel"
 msgstr "斗技"
 
@@ -623,6 +626,9 @@ msgstr "难"
 
 msgid "极"
 msgstr "极"
+
+msgid "普通"
+msgstr "普通"
 
 msgid "奖励挡位"
 msgstr "奖励挡位"

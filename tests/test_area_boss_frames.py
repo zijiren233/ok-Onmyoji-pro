@@ -309,6 +309,61 @@ class AreaBossTodayPanelFrameTest(VisionFrameTest):
                 self.assertEqual(task._ultra_mode(), ultra)
 
 
+@requires_local_frames('386', '387', '384', '389', '385', '03', '120', '376', '350', '66', '67', '68')
+class AreaBossDifficultyModeFrameTest(VisionFrameTest):
+    """普通 / 极两种详情页的入口文字与等级；「极」打完停在的「分享」页。"""
+
+    def test_both_kinds_of_detail_page_tell_which_mode_the_entry_switches_to(self):
+        """普通难度页的入口是「极」，等级读得出；「极」页的入口是「普」，没有等级数字，星级徽记「伍星」。
+        刚弹过「星级未解锁」的页面一样。"""
+        cases = {'386': ('极', 60, False), '03': ('极', 60, False), '120': ('极', 60, False), '376': ('', 40, False),
+                 '387': ('普', None, True), '384': ('普', None, True), '389': ('普', None, True), '350': ('普', None, True)}
+        for number, (entry, level, ultra) in cases.items():
+            with self.subTest(frame=number):
+                task = self.task(AreaBossTask)
+                self.set_frame(number)
+                self.assertTrue(task._detail_open())
+                self.assertEqual(task._ultra_mode(), ultra)
+                self.assertEqual(task._judge_text(), '难度选择' + entry)
+                self.assertEqual(task._read_level(), level)
+        task = self.task(AreaBossTask)
+        self.set_frame('389')
+        self.assertTrue(task.ocr(match=re.compile('星级未解锁'), box=task.box_of_screen(0.40, 0.28, 0.62, 0.36)))
+        for number in ('387', '384', '350'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertTrue(task.ocr(match=re.compile('^伍星$'), box=task.box_of_screen(0.25, 0.14, 0.40, 0.24)))
+
+    def test_the_share_page_after_an_ultra_fight_is_told_from_its_title_and_nothing_else_is(self):
+        """「分享」页右上写着「当前选择结果」；详情页（两种难度）、列表、结算页、别的弹窗都不算。"""
+        task = self.task(AreaBossTask)
+        self.set_frame('385')
+        self.assertTrue(task._share_page_open())
+        self.assertFalse(task._detail_open())
+        for number in ('386', '387', '384', '389', '350', '03', '120', '376', '66', '67', '68'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertFalse(task._share_page_open())
+
+    def test_leaving_the_share_page_clicks_the_back_orb_once(self):
+        """分享页只点左上角的返回珠一下：之后落到详情页就收手，哪儿都没回到（返回珠没点动）就告警留证，
+        不再点。"""
+        clicks = []
+        task = self.task(AreaBossTask)
+        task.click_rect_random = lambda rect, **kwargs: clicks.append(rect)
+        task.wait_until = lambda condition, **_: condition()
+        task._settlement_page = Mock(return_value=None)
+        task._detail_open = Mock(side_effect=[True])
+        self.set_frame('385')
+        self.assertTrue(task._leave_share_page())
+        self.assertEqual(clicks, [task._SHARE_BACK_RECT])
+
+        task._detail_open = Mock(return_value=False)
+        self.assertTrue(task._leave_share_page())
+        self.assertEqual(clicks, [task._SHARE_BACK_RECT] * 2)
+        self.assertTrue(any(c.kwargs.get('screenshot') for c in task.log_warning.call_args_list))
+
+
 @requires_local_frames('384', '376', '120', '03')
 class AreaBossPresetPanelFrameTest(VisionFrameTest):
     """详情页右侧「队伍预设」面板。未通关的详情页右缘少一个「分享战绩」，入口和面板整体上移一截：

@@ -30,9 +30,13 @@ class AreaBossTask(BaseBattleTask):
   没有规则行，规则到详情页读，命中就点右上「✕」关掉详情页换下一只。金红的卡片点了却没进详情页（弹
   「声望达到N开启挑战」）的也跳过。「挑战」被页签栏压住一截的卡片，先把列表往下挪一点再判，不当成黑灰字。
   可见的卡片都试过后往上滑动列表接着找。
-- 难度：详情页「难度选择」的等级不是配置值时，点减号/加号调过去（60 为最高）。
-- 悬赏页签：顶部「每日悬赏奖励」还没领时，进详情页先点「极」入口切到「极」难度再挑战——悬赏奖励只认
-  极难度，星级和词条按页面现状不动，没解锁「极」的鬼王跳过；奖励已领（或关掉「悬赏打极难度」）后按普通难度打。
+- 难度：「难度」选「普通」（默认）时按「挑战难度」的等级打（默认 1，60 为最高）。游戏记着上次选的难度，
+  详情页停在「极」就先点「普」切回来，再把等级调到配置值：差得多先拖一下滑条，再用减号/加号细调。
+  选「极」时按页面当前的星级和词条打，星级和词条不动，这只鬼王没解锁「极」就跳过；「极」打完会停在
+  「分享」页，点左上角的返回珠回胜利页领奖励。
+- 悬赏页签（难度选「普通」时）：顶部「每日悬赏奖励」还没领时，进详情页先点「极」入口切到「极」难度再挑战——
+  悬赏奖励只认极难度，星级和词条按页面现状不动，没解锁「极」的鬼王跳过；奖励已领（或关掉「悬赏打极难度」）
+  后按普通难度打。
 - 预设换队：开启后首场在右侧「队伍预设」面板按「队伍名」选队出战（同时替换御魂和队伍，
   可选先切「分组名」）；换队失败直接结束任务，不按当前阵容硬打；之后的鬼王直接锁定阵容点「挑战」。"""
     FLOW_CHART = [
@@ -59,9 +63,12 @@ class AreaBossTask(BaseBattleTask):
                                                 ("dec", "评分读不到时，底部有亮着的挑战奖励?", [
                                                     ("有", [("step", "领掉奖励，关掉详情页换下一只", "这只今天打过，不再打")]),
                                                     ("没有", [
-                                                        ("dec", "悬赏奖励没领、要打极难度?", [
+                                                        ("dec", "要打「极」难度（难度选了「极」，或悬赏奖励没领）?", [
                                                             ("是", [("step", "点「极」入口切到「极」难度", "没解锁「极」或没切过去：关掉详情页，跳过这只")]),
-                                                            ("否", [("step", "读鬼王名和规则")]),
+                                                            ("否", [
+                                                                ("step", "详情页停在「极」就点「普」切回「普通」", "切不回去：跳过这只"),
+                                                                ("step", "读鬼王名和规则"),
+                                                            ]),
                                                         ]),
                                                         ("dec", "规则命中排除条件?", [
                                                             ("是", [("step", "点右上「✕」关掉详情页，接着找")]),
@@ -77,7 +84,7 @@ class AreaBossTask(BaseBattleTask):
                         ]),
                     ]),
                     ("step", "没有可打的鬼王 → 按已完成场次收尾"),
-                    ("step", "把「难度选择」调到配置的等级", "「极」难度的详情页没有等级可调，原样挑战"),
+                    ("step", "把「难度选择」调到配置的等级", "差得多先拖滑条再点减号/加号；要打「极」时不调"),
                     ("dec", "首场且开启「预设换队」?", [
                         ("是", [
                             ("step", "右侧「队伍预设」面板换队出战",
@@ -94,6 +101,7 @@ class AreaBossTask(BaseBattleTask):
                                 ("开战", [
                                     ("step", "首场检测自动战斗，后续点绿标"),
                                     ("step", "等待战斗结算", "失败或超时直接结束"),
+                                    ("step", "「极」难度打完停在「分享」页：点返回珠回胜利页", "普通难度没有这一页"),
                                     ("step", "领取详情页底部亮着的挑战奖励", "没亮的跳过"),
                                     ("step", "关掉详情页回列表，换下一只鬼王"),
                                 ]),
@@ -171,6 +179,18 @@ class AreaBossTask(BaseBattleTask):
     _LEVEL_UP_BOX = (0.330, 0.244, 0.377, 0.327)       # 等级右边的加号
     _ULTRA_ENTRY_BOX = (0.206, 0.163, 0.249, 0.216)    # 「难度选择」右侧的「极 / 普」入口
     LEVEL_MAX = 60
+    MODE_NORMAL, MODE_ULTRA = "普通", "极"
+    # 「难度选择」下面的等级滑条：滑块中心在 1 级、60 级时的 x（按 40 级、60 级两帧的滑块右沿减去半径折算）
+    # 和滑条中心的 y。等级差得多时先拖一下滑条，再用减号/加号细调
+    _LEVEL_SLIDER_X = (0.143, 0.4156)
+    _LEVEL_SLIDER_Y = 0.3935
+    _LEVEL_DRAG_GAP = 3                            # 和配置值差这么多级以上，先拖滑条
+    _LEVEL_DRAG_TRIES = 2                          # 滑条最多拖几次，拖不动就交给减号/加号
+    # 「极」难度打完、胜利页点掉之后游戏停到这一场的「分享」页：右上「当前选择结果」，左上角是返回珠，
+    # 点它回到胜利页领奖励
+    _SHARE_TITLE_BOX = (0.60, 0.11, 0.80, 0.17)
+    _SHARE_TITLE_RE = re.compile('^当前选择结果$')
+    _SHARE_BACK_RECT = (0.015, 0.057, 0.061, 0.103)
     # 详情页底部三档挑战奖励位（6000/12000/20000）的中心与半宽半高。档位看的是全服通关人数，自己打赢了也不一定有得领：
     # 亮着的达摩（有奖励没领）外圈有一圈青色光晕；没到档位的达摩和今天没打过时一样是白脸、没有光晕，点了没有反应；
     # 领过的是福盆，左肩挂一串蓝珠链、没有白脸
@@ -225,11 +245,13 @@ class AreaBossTask(BaseBattleTask):
 
         self.default_config.update({
             "Area Boss": "悬赏",
-            # 悬赏奖励只认「极」难度：没领时在悬赏页签切到极难度再打
+            "Difficulty Mode": self.MODE_NORMAL,
+            # 悬赏奖励只认「极」难度：难度选「普通」时，没领就在悬赏页签切到极难度再打
             "Bounty Ultra": True,
+            # 普通难度的挑战等级
+            "Difficulty": 1,
             # 最多打几只鬼王，每只打一场
             "AttackNumber": 3,
-            "Difficulty": self.LEVEL_MAX,
             "Exclude Rules": [],
             "Exclude Keywords": "",
             "Preset Enable": False,
@@ -239,11 +261,12 @@ class AreaBossTask(BaseBattleTask):
         self.config_description.update({
             "Area Boss": "要挑战的鬼王筛选页签：悬赏/热门/最新/征服/收藏；页内从上往下挑规则没被排除、"
                          "今天还没打过的鬼王，每只打一场",
-            "Bounty Ultra": "悬赏打极难度：悬赏页签里今天的悬赏奖励还没领时，进鬼王详情页先切到「极」难度再挑战"
-                            "（悬赏奖励只认极难度，星级和词条按页面现状不动）；没解锁「极」的鬼王跳过。"
+            "Difficulty Mode": "难度：「普通」按下面的等级打，详情页停在「极」会先切回普通；「极」按页面当前的星级和"
+                               "词条打（星级、词条不动），这只鬼王没解锁「极」就跳过",
+            "Bounty Ultra": "悬赏打极难度：难度选「普通」时，悬赏页签里今天的悬赏奖励还没领的话，进鬼王详情页先切到"
+                            "「极」难度再挑战（悬赏奖励只认极难度，星级和词条按页面现状不动）；没解锁「极」的鬼王跳过。"
                             "奖励已领或关掉此项后按普通难度打",
-            "Difficulty": "挑战难度（1 到 60，60 最高）：进鬼王详情页后用「难度选择」的减号/加号调到此等级；"
-                          "「极」入口不点",
+            "Difficulty": "普通难度的挑战等级（1 到 60，60 最高）：进鬼王详情页后把「难度选择」调到此等级",
             "Exclude Rules": "排除规则：勾选的类别一旦出现在鬼王的规则里（如阵容限制对应「至少2个R卡上阵」"
                              "「限定晴明出战」），这只鬼王就跳过，换列表里的下一只；全都不勾则不排除",
             "Exclude Keywords": "排除关键词（可选）：多个用逗号或空格隔开，鬼王规则里含有任意一个就跳过，"
@@ -259,6 +282,10 @@ class AreaBossTask(BaseBattleTask):
                 "type": "drop_down",
                 "options": ["悬赏", "热门", "最新", "征服", "收藏"],
             },
+            "Difficulty Mode": {
+                "type": "drop_down",
+                "options": [self.MODE_NORMAL, self.MODE_ULTRA],
+            },
             "Difficulty": {"min": 1, "max": self.LEVEL_MAX},
             "Exclude Rules": {
                 "type": "multi_selection",
@@ -266,12 +293,16 @@ class AreaBossTask(BaseBattleTask):
             },
         })
         configure_preset_settings(self.config_type)
-        show_when(self.config_type, "Bounty Ultra", "Area Boss",
-                  condition=lambda config: config.get("Area Boss") == "悬赏")
-        # 显示顺序：打哪类鬼王 → 场数/时限 → 难度与排除 → 战斗/拟人参数 → 换队预设
+        normal = lambda config: config.get("Difficulty Mode") != self.MODE_ULTRA   # noqa: E731
+        # 「悬赏打极难度」只跟着悬赏页签出现，且难度选的是「普通」；等级只对普通难度有意义
+        show_when(self.config_type, "Bounty Ultra", "Area Boss", "Difficulty Mode",
+                  condition=lambda config: config.get("Area Boss") == "悬赏" and normal(config))
+        show_when(self.config_type, "Difficulty", "Difficulty Mode", condition=normal)
+        # 显示顺序：打哪类鬼王 → 难度 → 场数/时限 → 排除 → 战斗/拟人参数 → 换队预设
         order_settings(self.default_config,
                        "Area Boss",
-                       "Bounty Ultra", "AttackNumber", "Time Limit", "Difficulty", "Exclude Rules", "Exclude Keywords",
+                       "Difficulty Mode", "Bounty Ultra", "Difficulty", "AttackNumber", "Time Limit",
+                       "Exclude Rules", "Exclude Keywords",
                        "BattleTime", "Green Enable",
                        "Humanize Enable", "Humanize Min", "Humanize Max", "Evidence Shots",
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
@@ -350,7 +381,7 @@ class AreaBossTask(BaseBattleTask):
             return False
         self._bounty_unclaimed = self._read_bounty_header()
         if self._bounty_unclaimed is None:
-            self.log_info("没读到悬赏奖励领没领，按普通难度打")
+            self.log_info("没读到悬赏奖励领没领，不为悬赏切极难度")
         else:
             self.log_info("今天的悬赏奖励还没领" if self._bounty_unclaimed else "今天的悬赏奖励已经领过")
         return True
@@ -388,9 +419,15 @@ class AreaBossTask(BaseBattleTask):
         return None
 
     def _bounty_ultra_pending(self):
-        """这一次要不要打「极」难度：在悬赏页签、开着「悬赏打极难度」、且今天的悬赏奖励还没领。"""
+        """这一次要不要为悬赏奖励打「极」难度：在悬赏页签、难度选的是「普通」、开着「悬赏打极难度」、
+        且今天的悬赏奖励还没领。"""
         return (self.config["Area Boss"] == "悬赏" and bool(self.config.get("Bounty Ultra"))
-                and self._bounty_unclaimed is True)
+                and self.config.get("Difficulty Mode") != self.MODE_ULTRA and self._bounty_unclaimed is True)
+
+    def _ultra_wanted(self):
+        """这一次要不要打「极」难度：难度配置选了「极」，或者要为悬赏奖励打极（见 _bounty_ultra_pending）。
+        游戏记着上一次选的难度，详情页可能停在「极」——不要打极时得先切回「普通」。"""
+        return self.config.get("Difficulty Mode") == self.MODE_ULTRA or self._bounty_ultra_pending()
 
     # ---------- 「今日挑战」面板 ----------
 
@@ -546,20 +583,27 @@ class AreaBossTask(BaseBattleTask):
         return '普' in self._judge_text()
 
     def _ensure_ultra(self, name):
-        """把详情页切到「极」难度。已经在「极」、或点了「难度选择」旁的「极」入口后入口变成「普」，返回 True；
-        这只鬼王没解锁「极」（没有入口）、或点了没切过去，返回 False。星级和词条按页面现状不动。"""
-        if self._ultra_mode():
+        """把详情页切到「极」难度：已经在「极」、或点了入口后切过去返回 True；没解锁（没有入口）、
+        或点了没切过去返回 False。星级和词条按页面现状不动。"""
+        return self._ensure_mode(name, ultra=True)
+
+    def _ensure_mode(self, name, ultra):
+        """把详情页切到配置的难度。「难度选择」旁的入口写着能切过去的那一边：普通页是「极」、
+        「极」页是「普」。已在目标难度、或点了入口后切过去返回 True；没有入口（这只鬼王没解锁
+        「极」）、或点了没切过去返回 False。星级和词条按页面现状不动。"""
+        if self._ultra_mode() == ultra:
             return True
-        if '极' not in self._judge_text():
+        mode = self.MODE_ULTRA if ultra else self.MODE_NORMAL
+        if ('极' if ultra else '普') not in self._judge_text():
             self.log_info(f"「{name}」没有解锁「极」难度，拿不到悬赏奖励")
             return False
         self.click_rect_random(self._ULTRA_ENTRY_BOX, after_sleep=1)
         for _ in range(2):
-            if self._ultra_mode():
-                self.log_info(f"「{name}」已切到「极」难度")
+            if self._ultra_mode() == ultra:
+                self.log_info(f"「{name}」已切到「{mode}」难度")
                 return True
             self.sleep(0.5)
-        self.log_warning(f"点了「{name}」的「极」入口，页面没有切到「极」难度", screenshot=True)
+        self.log_warning(f"点了「{name}」的「{mode}」入口，页面没有切到「{mode}」难度", screenshot=True)
         return False
 
     def _detail_name(self):
@@ -669,10 +713,19 @@ class AreaBossTask(BaseBattleTask):
                     self._close_detail()
                     rescan = True      # 关掉详情页后列表停在哪不确定，重新扫这一屏
                     break
-                if self._bounty_ultra_pending() and not self._ensure_ultra(name):
-                    # 悬赏奖励只认极难度，这只打不了极：换下一只
+                if self._ultra_wanted():
+                    if not self._ensure_ultra(name):
+                        # 要打极难度（配置选了「极」，或悬赏奖励只认极），这只打不了极：换下一只
+                        self._boss_tried.update((name, title))
+                        self._ultra_skipped = True
+                        self._close_detail()
+                        rescan = True
+                        break
+                elif self._ultra_mode() and not self._ensure_mode(name, ultra=False):
+                    # 难度选的是「普通」，详情页却记着上次的「极」：先切回普通再读规则——「极」页上的
+                    # 规则行写的是进阶说明，不是这只鬼王自己的规则；切不回去就不打这只
+                    self.log_warning(f"「{name}」的详情页切不回「普通」难度，换下一只", screenshot=True)
                     self._boss_tried.update((name, title))
-                    self._ultra_skipped = True
                     self._close_detail()
                     rescan = True
                     break
@@ -721,7 +774,7 @@ class AreaBossTask(BaseBattleTask):
         try:
             return max(1, min(self.LEVEL_MAX, int(self.config.get("Difficulty"))))
         except (TypeError, ValueError):
-            return self.LEVEL_MAX
+            return 1
 
     def _read_level(self):
         """详情页「难度选择」当前显示的等级数字；读不到返回 None。"""
@@ -729,15 +782,34 @@ class AreaBossTask(BaseBattleTask):
                         threshold=0.9) or []
         return int(hits[0].name) if hits else None
 
+    def _level_slider_x(self, level):
+        """等级滑条的滑块停在某个等级时的中心 x：1 级和 60 级之间线性分布。"""
+        x0, x1 = self._LEVEL_SLIDER_X
+        return x0 + (level - 1) * (x1 - x0) / (self.LEVEL_MAX - 1)
+
+    def _drag_level(self, level, target):
+        """按滑块现在的位置捏住它，拖到目标等级的位置。两端各多拖出去一点，滑条自己会停在尽头。
+        直接发像素坐标：相对坐标的滑动带随机偏差，比滑块本身还大。"""
+        height, width = self.frame.shape[:2]
+        step = (self._LEVEL_SLIDER_X[1] - self._LEVEL_SLIDER_X[0]) / (self.LEVEL_MAX - 1)
+        stop = self._level_slider_x(target)
+        stop = stop - step if target == 1 else stop + step if target == self.LEVEL_MAX else stop
+        y = int(self._LEVEL_SLIDER_Y * height)
+        self.swipe(int(self._level_slider_x(level) * width), y, int(stop * width), y, duration=0.6)
+
     def _set_difficulty(self):
-        """把详情页的难度调到配置值：读等级数字，偏高点减号、偏低点加号，读到配置值为止。
-        「极」难度页没有等级可调，原样挑战；等级连续读不到、或连点几次数字都不动，也停手，
-        按页面上的难度挑战。返回是否不用再调。"""
-        if self._ultra_mode():
-            self.log_info("详情页停在「极」难度，不调等级")
+        """把详情页调到配置的难度，返回这只鬼王能不能就此开打。要打「极」：星级和词条不动，不调等级。
+        要打「普通」而页面还停在「极」（挑鬼王时切过一次，这里只是兜底）：返回 False，调用方换下一只。
+        然后把等级调到配置值：读等级数字，和配置值差得多就先拖一下滑条，再用减号/加号细调到配置值为止。
+        等级连续读不到、或连点几次数字都不动，也停手：告警之后仍按页面上的等级打，返回 True。"""
+        if self._ultra_wanted():
+            self.log_info("打「极」难度：星级和词条按页面现状，不调等级")
             return True
+        if self._ultra_mode():
+            self.log_warning(f"「{self._boss}」的详情页停在「极」难度，切不回「普通」", screenshot=True)
+            return False
         target = self._difficulty()
-        unreadable = stuck = 0
+        unreadable = stuck = drags = 0
         previous = None
         for _ in range(self.LEVEL_MAX * 2):
             level = self._read_level()
@@ -750,6 +822,13 @@ class AreaBossTask(BaseBattleTask):
             unreadable = 0
             if level == target:
                 return True
+            if abs(level - target) >= self._LEVEL_DRAG_GAP and drags < self._LEVEL_DRAG_TRIES:
+                # 差得多：先拖滑条，一下跨过大半，再交给减号/加号细调（拖不动就还按加减号一格一格来）
+                drags += 1
+                self.log_info(f"难度 {level} → {target}，先把滑条拖过去")
+                self._drag_level(level, target)
+                self.sleep(0.8)
+                continue
             stuck = stuck + 1 if level == previous else 0
             if stuck >= 6:
                 break
@@ -758,7 +837,7 @@ class AreaBossTask(BaseBattleTask):
             box = self._LEVEL_DOWN_BOX if level > target else self._LEVEL_UP_BOX
             self.click_box(self.box_of_screen(*box), after_sleep=0.3)
         self.log_warning(f"难度没调到 {target}，按页面上的难度挑战")
-        return False
+        return True
 
     # ---------- 挑战 ----------
 
@@ -875,6 +954,37 @@ class AreaBossTask(BaseBattleTask):
             return 0.0
         return (hits[0].y + hits[0].height / 2) / self.frame.shape[0] - self._PRESET_ENTRY_Y
 
+    def _share_page_open(self):
+        """停在「极」难度这一场的「分享」页：右上写着「当前选择结果」。"""
+        return bool(self.ocr(match=self._SHARE_TITLE_RE, box=self.box_of_screen(*self._SHARE_TITLE_BOX),
+                             threshold=self._LIST_TEXT_CONF))
+
+    def _leave_share_page(self):
+        """结算点穿之后，等页面落到鬼王详情页或「分享」页（最多三秒）。落在「分享」页就点左上角的
+        返回珠回胜利页，胜利页照常点穿领奖励；回到详情页就交给后面的流程。返回是否见过分享页。"""
+        def landing():
+            if self._share_page_open():
+                return 'share'
+            return 'detail' if self._detail_open() else None
+
+        if self.wait_until(landing, time_out=3, settle_time=0, raise_if_not_found=False) != 'share':
+            return False
+        self.log_info("打完停在「分享」页，点左上角的返回珠回胜利页领奖励", screenshot=True)
+        self.click_rect_random(self._SHARE_BACK_RECT, after_sleep=1.5)
+
+        def back():
+            if page := self._settlement_page(read_tip=True, read_time=True, after_settlement=True):
+                return page
+            return 'detail' if self._detail_open() else None
+
+        state = self.wait_until(back, time_out=6, settle_time=0, raise_if_not_found=False)
+        if state is None:
+            self.log_warning("分享页点了返回，既没回到胜利页也不在鬼王详情页", screenshot=True)
+        elif state != 'detail':
+            self.log_info("已回到胜利页，接着领奖励")
+            self._close_battle_settlement(state)
+        return True
+
     def Battle(self):
         """每只鬼王打一场：列表里挑下一只可打的 → 详情页调难度 → 锁定阵容点「挑战」→ 结算 → 回列表。
         先看「今日挑战」还剩几个槽位，一场都不剩直接收尾；游戏提示今天能挑战的鬼王已用完、
@@ -915,7 +1025,13 @@ class AreaBossTask(BaseBattleTask):
                 if self.count == 1 and left:
                     self.log_info(f"「今日挑战」还有 {left} 个槽位，列表里却没有能挑战的鬼王")
                 break
-            self._set_difficulty()
+            if not self._set_difficulty():
+                # 要打「普通」却回不到普通（已告警留证）：不按「极」硬打，换下一只
+                self._skip_boss()
+                stalled += 1
+                if stalled >= self.MAX_STALLS:
+                    break
+                continue
             first = self.count == 1
             clicked = True
             if first and (team_name := self._preset_swap_team()):
@@ -978,7 +1094,9 @@ class AreaBossTask(BaseBattleTask):
                 return False
 
             # 胜利后收尾：胜利 → 奖励掉落 → 回详情页，没有「开启礼包」弹窗；
-            # 弹窗出现（部分账号有日常弹窗）则顺手关掉
+            # 弹窗出现（部分账号有日常弹窗）则顺手关掉。「极」难度打完会多停一页「分享」，
+            # 点返回珠回胜利页把奖励领掉
+            self._leave_share_page()
             self.wait_click_feature('Daily_New_Cancel', threshold=0.7,
                                     box=self.B('Daily_New_Cancel'),
                                     raise_if_not_found=False, time_out=2, after_sleep=1)
@@ -990,9 +1108,10 @@ class AreaBossTask(BaseBattleTask):
             self._boss_tried.add(self._boss)
             self._remember_fought(self._boss)
             self._boss = None
-        # 一场没打成、全是点了不开战：按失败收尾；悬赏奖励没领却一只极难度都没打成，同样算失败；
+        # 一场没打成、全是点了不开战：按失败收尾；要打「极」难度却一只都没打成（没解锁，或切不过去），同样算失败；
         # 其余情况（打过，或被上限提示拒了，或没有可打的）都算完成
-        if self.count == 1 and self._ultra_skipped and self._bounty_ultra_pending():
-            self.log_warning("悬赏奖励还没领，但没有能打「极」难度的悬赏鬼王")
+        if self.count == 1 and self._ultra_skipped and self._ultra_wanted():
+            self.log_warning("悬赏奖励还没领，但没有能打「极」难度的悬赏鬼王" if self._bounty_ultra_pending()
+                             else "难度选了「极」，但没有能打「极」难度的鬼王")
             return False
         return self.count > 1 or bool(capped) or not stalled

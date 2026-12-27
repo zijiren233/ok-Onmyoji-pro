@@ -4,7 +4,9 @@ import unittest
 from itertools import chain, repeat
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, call, patch
+
+import numpy as np
 
 from tests._support import requires_ok
 
@@ -36,6 +38,8 @@ class AreaBossFlowTest(unittest.TestCase):
         task._time_up = Mock(return_value=False)
         task._close_detail = Mock(return_value=True)
         task._detail_open = Mock(return_value=False)
+        # 详情页默认停在「普通」难度
+        task._ultra_mode = Mock(return_value=False)
         task._open_list = Mock(return_value=True)
         task._today_left = Mock(return_value=None)
         task._set_difficulty = Mock(return_value=True)
@@ -46,6 +50,7 @@ class AreaBossFlowTest(unittest.TestCase):
         task._boss_daily_cap_toast = Mock(return_value=False)
         task.prepare_battle = Mock(return_value='battle')
         task.Find_finish = Mock(return_value=1)
+        task._leave_share_page = Mock(return_value=False)
         task.wait_click_feature = Mock(return_value=False)
         # 详情页底部亮着的奖励位（桩里没有画面）与点它、等卷轴的动作；详情页上自己的评分读不到
         task._glowing_chests = Mock(return_value=[])
@@ -523,13 +528,17 @@ class AreaBossFlowTest(unittest.TestCase):
 
     # ---------- 难度 ----------
 
-    def stepper(self, levels, difficulty=60, ultra=False):
+    # ---------- 难度 ----------
+
+    def stepper(self, levels, difficulty=60, ultra=False, **config):
         task = self.task
+        task.config.update(config)
         task._set_difficulty = self.cls._set_difficulty.__get__(task)
         task.config['Difficulty'] = difficulty
         task._read_level = Mock(side_effect=levels)
         task._ultra_mode = Mock(return_value=ultra)
         task.click_box = Mock()
+        task._drag_level = Mock()
         return task
 
     # ---------- 「今日挑战」预检 ----------
@@ -565,12 +574,15 @@ class AreaBossFlowTest(unittest.TestCase):
         self.assertTrue(task.Battle())
         task._today_left.assert_not_called()
 
-    # ---------- 悬赏打极难度 ----------
+    # ---------- 难度：普通 / 极、悬赏打极 ----------
 
     def test_an_unclaimed_bounty_reward_switches_the_detail_page_to_ultra(self):
+        """悬赏页签、难度选「普通」、奖励没领：进了详情页先切到「极」；难度直接选了「极」时不挑页签，每只都切。"""
         cases = (({'Area Boss': '悬赏'}, True, 1), ({'Area Boss': '悬赏'}, False, 0),
                  ({'Area Boss': '悬赏'}, None, 0), ({'Area Boss': '悬赏', 'Bounty Ultra': False}, True, 0),
-                 ({'Area Boss': '热门'}, True, 0))
+                 ({'Area Boss': '热门'}, True, 0),
+                 ({'Area Boss': '悬赏', 'Difficulty Mode': '极', 'Bounty Ultra': False}, None, 1),
+                 ({'Area Boss': '热门', 'Difficulty Mode': '极'}, None, 1))
         for config, unclaimed, expected in cases:
             with self.subTest(config=config, unclaimed=unclaimed):
                 task = self.picker(self.BOUNTY, **config)
@@ -614,6 +626,64 @@ class AreaBossFlowTest(unittest.TestCase):
         self.assertFalse(task._ensure_ultra('甲'))
         task.click_rect_random.assert_called_once()
 
+        # 切回普通：「极」页上的入口写着「普」，点了之后入口变回「极」才算切过去
+        task = prepared('难度选择普', [True, False])
+        self.assertTrue(task._ensure_mode('甲', ultra=False))
+        task.click_rect_random.assert_called_once_with(task._ULTRA_ENTRY_BOX, after_sleep=1)
+
+        task = prepared('难度选择普', [True, True, True])
+        self.assertFalse(task._ensure_mode('甲', ultra=False))
+        task.click_rect_random.assert_called_once()
+
+        task = prepared('难度选择极', [False])
+        self.assertTrue(task._ensure_mode('甲', ultra=False))
+        task.click_rect_random.assert_not_called()
+
+    def test_a_page_left_on_ultra_is_switched_back_to_normal_before_the_rule_is_read(self):
+        """难度选「普通」（默认）、详情页却记着上次的「极」：先点「普」切回普通，再读这只鬼王自己的规则
+        （「极」页上的规则行写的是进阶说明）；切不回去就不打这只，不按「极」硬打，关掉详情页换下一只。"""
+        pages = [[('甲', None, 0.41)], [('甲', None, 0.41), ('乙', None, 0.62)]]
+        task = self.picker(pages, **{'Exclude Rules': ['阵容限制']})
+        opened = []
+        task._open_card = Mock(side_effect=lambda title, cy: opened.append(title) or title)
+        task._ultra_mode = Mock(side_effect=[True, False])
+        task._ensure_mode = Mock(return_value=True)
+        # 切回普通之后才读到甲自己的规则（命中排除）；「极」页上读到的是进阶说明，不会命中
+        task._detail_rule = Mock(side_effect=lambda: {'甲': '至少2个R卡上阵', '乙': '治疗效果下降80%'}[opened[-1]])
+        order = Mock()
+        order.attach_mock(task._ensure_mode, 'switch')
+        order.attach_mock(task._detail_rule, 'rule')
+        self.assertEqual(task._pick_boss(), '乙')
+        self.assertEqual(order.mock_calls, [call.switch('甲', ultra=False), call.rule(), call.rule()])
+        self.assertEqual(task._boss_tried, {'甲'})
+
+        task = self.picker(pages)
+        task._open_card = Mock(side_effect=['甲', '乙'])
+        task._ultra_mode = Mock(side_effect=[True, False])
+        task._ensure_mode = Mock(return_value=False)
+        self.assertEqual(task._pick_boss(), '乙')
+        task._close_detail.assert_called_once()
+        self.assertIn('甲', task._boss_tried)
+        self.assertNotIn('乙', task._boss_tried)
+        # 不是「要打极却打不了极」：不计进极难度一只没打成的失败口径
+        self.assertFalse(task._ultra_skipped)
+
+    def test_a_page_that_will_not_go_back_to_normal_is_never_fought_on_ultra(self):
+        """挑鬼王时已切回普通，开打前页面又停在「极」：不按「极」硬打，换下一只；连续都这样按失败收尾。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', '乙', '丙', '丁'])
+        task._set_difficulty = Mock(return_value=False)
+        self.assertFalse(task.Battle())
+        self.assertEqual(task._pick_boss.call_count, self.cls.MAX_STALLS)
+        self.assertEqual(task._boss_tried, {'甲', '乙', '丙'})
+        task.prepare_battle.assert_not_called()
+
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', '乙', None])
+        task._set_difficulty = Mock(side_effect=[False, True])
+        self.assertTrue(task.Battle())
+        task.Find_finish.assert_called_once()
+
     def test_unclaimed_bounty_with_no_ultra_boss_fails_the_run(self):
         task = self.task
         task._open_list = Mock(side_effect=lambda: setattr(task, '_bounty_unclaimed', True) or True)
@@ -626,41 +696,147 @@ class AreaBossFlowTest(unittest.TestCase):
         task._pick_boss = Mock(return_value='鸟巢')
         self.assertTrue(task.Battle())
 
-    def test_difficulty_is_stepped_down_or_up_to_the_configured_level(self):
-        task = self.stepper([60, 59, 58, 57, 56, 55], difficulty=55)
-        self.assertTrue(task._set_difficulty())
-        self.assertEqual([call.args[0] for call in task.click_box.call_args_list], [task._LEVEL_DOWN_BOX] * 5)
+    def test_ultra_mode_with_no_ultra_boss_fails_the_run(self):
+        """难度选了「极」、列表里的鬼王都没解锁「极」：一只都没打成按失败收尾；切不过去的（普通切不回去）
+        不算在这个口径里。"""
+        task = self.task
+        task.config['Difficulty Mode'] = '极'
+        task._pick_boss = Mock(side_effect=lambda: (setattr(task, '_ultra_skipped', True), None)[1])
+        self.assertFalse(task.Battle())
+        task.log_warning.assert_any_call("难度选了「极」，但没有能打「极」难度的鬼王")
 
-        task = self.stepper([1, 2, 3], difficulty=3)
+        task = self.task
+        task.config['Difficulty Mode'] = '极'
+        task._pick_boss = Mock(return_value='鸟巢')
+        self.assertTrue(task.Battle())
+
+    def test_difficulty_is_stepped_down_or_up_to_the_configured_level(self):
+        """等级和配置值差得多：先按滑块位置捏住它拖到目标附近，剩下的几级再用减号/加号细调；
+        只差一两级直接点，不拖。"""
+        task = self.stepper([60, 3, 2, 1], difficulty=1)
         self.assertTrue(task._set_difficulty())
+        task._drag_level.assert_called_once_with(60, 1)
+        self.assertEqual([call.args[0] for call in task.click_box.call_args_list], [task._LEVEL_DOWN_BOX] * 2)
+
+        task = self.stepper([1, 58, 59, 60], difficulty=60)
+        self.assertTrue(task._set_difficulty())
+        task._drag_level.assert_called_once_with(1, 60)
         self.assertEqual([call.args[0] for call in task.click_box.call_args_list], [task._LEVEL_UP_BOX] * 2)
 
-        task = self.stepper([60])
+        task = self.stepper([60, 59, 58], difficulty=58)
+        self.assertTrue(task._set_difficulty())
+        task._drag_level.assert_not_called()
+        self.assertEqual([call.args[0] for call in task.click_box.call_args_list], [task._LEVEL_DOWN_BOX] * 2)
+
+        task = self.stepper([60], difficulty=60)
         task.click_box.assert_not_called()
+        task._drag_level.assert_not_called()
         self.assertTrue(task._set_difficulty())
 
     def test_unreadable_or_frozen_level_keeps_the_page_difficulty(self):
-        task = self.stepper([None, None, None])
-        self.assertFalse(task._set_difficulty())
+        """等级读不到、点了不动、滑条拖不动：告警之后仍按页面上的等级开打（返回 True）。"""
+        def warned(task, level):
+            return any(f"难度没调到 {level}，按页面上的难度挑战" in str(c) for c in task.log_warning.call_args_list)
+
+        task = self.stepper([None, None, None], difficulty=1)
+        self.assertTrue(task._set_difficulty())
         task.click_box.assert_not_called()
+        self.assertTrue(warned(task, 1))
 
         task = self.stepper([40] * 10, difficulty=50)
-        self.assertFalse(task._set_difficulty())
+        self.assertTrue(task._set_difficulty())
         self.assertEqual(task.click_box.call_count, 6)
+        self.assertTrue(warned(task, 50))
 
         task = self.stepper([40, None, None, None], difficulty=50)
-        self.assertFalse(task._set_difficulty())
-        self.assertEqual(task.click_box.call_count, 1)
+        self.assertTrue(task._set_difficulty())
+        task._drag_level.assert_called_once()
+        task.click_box.assert_not_called()
+        self.assertTrue(warned(task, 50))
+
+        # 滑条拖不动（拖完等级没变）：拖两次就罢手，剩下的交给加号
+        task = self.stepper([40] * 12, difficulty=55)
+        self.assertTrue(task._set_difficulty())
+        self.assertEqual(task._drag_level.call_count, 2)
+        self.assertEqual(task.click_box.call_count, 6)
+
+    def test_the_slider_is_dragged_from_the_knob_to_the_target_level(self):
+        """拖滑条直接发像素坐标：从滑块现在等级的位置捏住，拖到目标等级的位置；两端各多拖一格，
+        滑条自己停在尽头。"""
+        task = self.task
+        task.swipe = Mock()
+        frame = np.zeros((810, 1440, 3), dtype=np.uint8)
+        with patch.object(self.cls, 'frame', new_callable=PropertyMock) as prop:
+            prop.return_value = frame
+            task._drag_level(60, 1)
+            task.swipe.assert_called_once_with(598, 318, 199, 318, duration=0.6)
+            task._drag_level(20, 30)
+            task.swipe.assert_called_with(332, 318, 398, 318, duration=0.6)
+            task._drag_level(1, 60)
+            task.swipe.assert_called_with(205, 318, 605, 318, duration=0.6)
 
     def test_ultra_page_and_out_of_range_settings(self):
-        task = self.stepper([], ultra=True)
+        """难度选「极」：页面停在「极」就原样开打，不读等级；难度选「普通」而页面还停在「极」：不打。"""
+        task = self.stepper([], ultra=True, **{'Difficulty Mode': '极'})
         self.assertTrue(task._set_difficulty())
         task._read_level.assert_not_called()
 
-        for value, expected in (('abc', 60), (99, 60), (0, 1), ('40', 40)):
+        task = self.stepper([], ultra=True, **{'Difficulty Mode': '普通'})
+        self.assertFalse(task._set_difficulty())
+        task._read_level.assert_not_called()
+
+        for value, expected in (('abc', 1), (99, 60), (0, 1), ('40', 40)):
             with self.subTest(value=value):
                 task = self.stepper([], difficulty=value)
                 self.assertEqual(task._difficulty(), expected)
+
+    # ---------- 「极」打完的分享页 ----------
+
+    def share_page(self, share, back, detail=True):
+        """结算点穿后的落点：share 时停在「分享」页，否则看 detail（是否落在详情页）；
+        back 是点返回珠之后的落点：结算页元组、'detail' 或 None（哪儿都不是）。"""
+        task = self.task
+        task._leave_share_page = self.cls._leave_share_page.__get__(task)
+        task._share_page_open = Mock(return_value=share)
+        task._detail_open = Mock(return_value=(back == 'detail') if share else detail)
+        task._settlement_page = Mock(return_value=back if isinstance(back, tuple) else None)
+        task.wait_until = Mock(side_effect=lambda cond, **kw: cond())
+        task.click_rect_random = Mock()
+        task._close_battle_settlement = Mock(return_value=True)
+        return task
+
+    def test_the_share_page_after_an_ultra_fight_is_left_through_the_back_orb(self):
+        """打完停在「分享」页：点左上角的返回珠；回到胜利页就照常点穿领奖励，回到详情页就不再点；
+        点了返回哪儿都没回到，告警留证。"""
+        page = ('Battle_Success', 'hit')
+        task = self.share_page(True, back=page)
+        self.assertTrue(task._leave_share_page())
+        task.click_rect_random.assert_called_once_with(task._SHARE_BACK_RECT, after_sleep=1.5)
+        task._close_battle_settlement.assert_called_once_with(page)
+
+        task = self.share_page(True, back='detail')
+        self.assertTrue(task._leave_share_page())
+        task.click_rect_random.assert_called_once()
+        task._close_battle_settlement.assert_not_called()
+
+        task = self.share_page(True, back=None)
+        self.assertTrue(task._leave_share_page())
+        self.assertTrue(any(c.kwargs.get('screenshot') for c in task.log_warning.call_args_list))
+
+    def test_no_share_page_after_a_normal_fight_clicks_nothing(self):
+        task = self.share_page(False, back=None, detail=True)
+        self.assertFalse(task._leave_share_page())
+        task.click_rect_random.assert_not_called()
+
+        task = self.share_page(False, back=None, detail=False)
+        self.assertFalse(task._leave_share_page())
+        task.click_rect_random.assert_not_called()
+
+    def test_the_share_page_is_checked_after_every_settlement(self):
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', '乙', None])
+        self.assertTrue(task.Battle())
+        self.assertEqual(task._leave_share_page.call_count, 2)
 
     # ---------- 「今日挑战」面板 ----------
 

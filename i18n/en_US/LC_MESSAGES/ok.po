@@ -549,6 +549,9 @@ msgstr "Hard"
 msgid "极"
 msgstr "Extreme"
 
+msgid "普通"
+msgstr "Normal"
+
 msgid "奖励挡位"
 msgstr "Reward tier"
 

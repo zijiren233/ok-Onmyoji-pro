@@ -92,23 +92,37 @@ class DailyConfigVisibilityTest(unittest.TestCase):
             self.assertTrue(self.visible(form, "Confirm Dialog"))
         self.assertEqual(form.config["Refresh Limit"], 11)
 
-    def test_area_boss_rule_exclusion_is_a_multi_select_right_after_the_difficulty(self):
+    def test_area_boss_difficulty_defaults_to_normal_level_one_and_hides_what_does_not_apply(self):
         from src.tasks.AreaBossTask import AreaBossTask
 
         form = self.form(AreaBossTask, **{"Exclude Rules": ["阵容限制"], "Difficulty": 40})
         keys = list(form.config_widget_by_key)
         start = keys.index("Area Boss")
-        self.assertEqual(keys[start:start + 7],
-                         ["Area Boss", "Bounty Ultra", "AttackNumber", "Time Limit", "Difficulty",
+        self.assertEqual(keys[start:start + 8],
+                         ["Area Boss", "Difficulty Mode", "Bounty Ultra", "Difficulty", "AttackNumber", "Time Limit",
                           "Exclude Rules", "Exclude Keywords"])
-        # 「悬赏打极难度」只跟着悬赏页签出现
+        # 「悬赏打极难度」只跟着悬赏页签出现；难度选「极」时没有等级可调，也不再为悬赏切极
         self.assertTrue(self.visible(form, "Bounty Ultra"))
         self.select(form, "Area Boss", "热门")
         self.assertFalse(self.visible(form, "Bounty Ultra"))
+        self.assertTrue(self.visible(form, "Difficulty"))
         self.select(form, "Area Boss", "悬赏")
         self.assertTrue(self.visible(form, "Bounty Ultra"))
+        mode = form.config_widget_by_key["Difficulty Mode"]
+        self.assertEqual(mode.options, ["普通", "极"])
+        self.select(form, "Difficulty Mode", "极")
+        self.assertEqual(form.config["Difficulty Mode"], "极")
+        self.assertFalse(self.visible(form, "Bounty Ultra"))
+        self.assertFalse(self.visible(form, "Difficulty"))
+        self.select(form, "Difficulty Mode", "普通")
+        self.assertTrue(self.visible(form, "Bounty Ultra"))
+        self.assertTrue(self.visible(form, "Difficulty"))
         form.config_widget_by_key["Bounty Ultra"].switch_button.setChecked(False)
         self.assertEqual(form.config["Bounty Ultra"], False)
+        # 默认：普通难度、1 级
+        defaults = self.form(AreaBossTask)
+        self.assertEqual(defaults.config["Difficulty Mode"], "普通")
+        self.assertEqual(defaults.config["Difficulty"], 1)
         chooser = form.config_widget_by_key["Exclude Rules"]
         self.assertEqual(chooser.options, list(AreaBossTask.RULE_PATTERNS))
         self.assertEqual([box.text() for box in chooser.check_boxes], list(AreaBossTask.RULE_PATTERNS))
