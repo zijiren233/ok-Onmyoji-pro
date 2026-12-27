@@ -389,8 +389,24 @@ class TeamHubNavigator(TeamRoomMixin):
 
     def _match_banner_on(self):
         """这一帧上匹配横幅在不在（庭院顶部「前方约有N排队」那一条）。"""
+        return self._match_banner_on_frame(self.frame)
+
+    def _match_banner_on_frame(self, frame):
         return bool(self.ocr(match=re.compile(self.MATCH_BANNER_PATTERN),
-                             box=self.box_of_screen(*self.MATCH_BANNER_BOX)))
+                             box=self.box_of_screen(*self.MATCH_BANNER_BOX), frame=frame))
+
+    def _stop_cancel_button(self, frame):
+        """手动停止后的退场识别来问：庭院里还挂着匹配横幅就先取消匹配——第一拍点横幅的叉叉，
+        确认弹窗出来再点「确定」。不取消的话匹配在后台继续，人会被拉进别人的队。返回该点的键，
+        没有横幅返回 None。"""
+        if not self._match_banner_on_frame(frame):
+            return None
+        hits = self.ocr(match=re.compile('^(确定|确认)$'), box=self.box_of_screen(*self.MATCH_CONFIRM_BAND),
+                        frame=frame)
+        if hits:
+            return hits[0]
+        self.log_info('已停止，匹配还在排队，先取消匹配')
+        return self.box_of_screen(*self.MATCH_BANNER_CLOSE_RECT)
 
     def _open_create_dialog(self):
         return self.wait_click_ocr(match=re.compile('创建队伍'), box=self.box_of_screen(*self.CREATE_TEAM_BOX),

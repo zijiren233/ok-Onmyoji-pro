@@ -8,13 +8,17 @@ from src.tasks.mixins.navigation import _get_kicked_offline
 
 
 def default_return_action(task, frame):
-    """手动停止后的通用退场识别（契灵/悬赏另有细粒度版本）：退出弹窗确定
+    """手动停止后的通用退场识别（契灵/悬赏另有细粒度版本）：组队类任务先取消还在排队的匹配
+    （任务自己给键，见 TeamHubNavigator._stop_cancel_button）、退出弹窗确定
     （退出游戏/消费类点取消）、其他确认取消、结算拍掉、战斗页退出、
     庭院到位，其余按 Back/Home_Button/右上红叉退。"""
     def read(pattern, rect):
         hits = task.ocr(match=pattern, box=task.box_of_screen(*rect), frame=frame)
         return hits[0] if hits else None
 
+    cancel = getattr(task, '_stop_cancel_button', None)
+    if cancel and (button := cancel(frame)):
+        return 'cancel_match', button
     if confirm := read(re.compile('^(确认|确定)$'), task.POPUP_OK_BOX):
         prompt = ''.join(hit.name for hit in
                          task.ocr(box=task.box_of_screen(0.25, 0.28, 0.77, 0.58), frame=frame))

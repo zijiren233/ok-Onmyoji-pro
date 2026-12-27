@@ -101,6 +101,46 @@ class DefaultReturnActionTest(unittest.TestCase):
 
 
 @requires_ok
+class HubStopCancelsMatchingTest(unittest.TestCase):
+    """组队类任务在排队中手动停止：退场识别先取消匹配（横幅的叉叉 → 弹窗的「确定」），横幅没了才算
+    回到庭院；取消匹配弹窗上的「确定」不能让通用规则点成「取消」。"""
+
+    def _task(self):
+        from src.tasks.BuffBattleTask import BuffBattleTask
+        from src.tasks.mixins.team_hub import TeamHubNavigator
+        from tests.test_team_hub import FakeFrame, _make_fake
+
+        task = _make_fake(TeamHubNavigator, BuffBattleTask)
+        task.frame = FakeFrame()
+        task._find_home_features = Mock(return_value=True)   # 庭院特征在，横幅也挂着
+        return task
+
+    def _action(self, task):
+        from src.tasks.stop_navigation import default_return_action
+
+        return default_return_action(task, task.frame)
+
+    def test_the_banner_is_cancelled_before_the_courtyard_counts_as_home(self):
+        task = self._task()
+        task.add_text(0.5, 0.07, '前方约有0排队')
+        action, button = self._action(task)
+        self.assertEqual(action, 'cancel_match')
+        self.assertEqual(button, task.box_of_screen(*task.MATCH_BANNER_CLOSE_RECT))
+
+    def test_the_cancel_dialog_is_confirmed_not_cancelled(self):
+        task = self._task()
+        task.add_text(0.5, 0.07, '前方约有0排队')
+        task.add_text(0.62, 0.72, '确定')            # 确认弹窗压在庭院上，横幅还在
+        task.add_text(0.38, 0.72, '取消')
+        action, button = self._action(task)
+        self.assertEqual((action, button.name), ('cancel_match', '确定'))
+
+    def test_a_courtyard_without_a_banner_is_home(self):
+        task = self._task()
+        self.assertEqual(self._action(task), ('home', None))
+
+
+@requires_ok
 class BattleTaskStopWiringTest(unittest.TestCase):
     """BuffBattleTask.run 捕获手动停止异常 → 排队共享回庭院动作 → 原样上抛。"""
 
@@ -168,3 +208,58 @@ class StopScreenReplayTest(VisionFrameTest):
                     expect = task.box_of_screen(*(task.BATTLE_EXIT_RECT if action == 'leave'
                                                   else task.CONTINUE_TAP_RECT))
                     self.assertEqual((button.x, button.y), (expect.x, expect.y))
+
+
+@requires_ok
+@requires_local_frames('190', '229', '357', '79', '175')
+class HubStopReplayTest(VisionFrameTest):
+    """组队类任务停止时的退场识别：庭院里挂着匹配横幅（御魂智能匹配、石距、妖气封印）先取消匹配，
+    没有横幅的庭院才算到位；停止后的整段收尾从横幅开始，先点叉叉，横幅没了报回到庭院。"""
+
+    def test_a_courtyard_with_a_matching_banner_cancels_first(self):
+        from src.tasks.YoukiSealTask import YoukiSealTask
+        from src.tasks.stop_navigation import default_return_action
+
+        task = self.task(YoukiSealTask)
+        for number in ('190', '229', '357'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                action, button = default_return_action(task, self.executor.frame)
+                self.assertEqual(action, 'cancel_match')
+                self.assertEqual(button, task.box_of_screen(*task.MATCH_BANNER_CLOSE_RECT))
+        for number in ('79', '175'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertEqual(default_return_action(task, self.executor.frame), ('home', None))
+
+    def test_the_stopped_job_cancels_the_queue_before_reporting_home(self):
+        from src.tasks.YoukiSealTask import YoukiSealTask
+        from src.tasks.stop_navigation import _return_home, default_return_action
+
+        task = self.task(YoukiSealTask)
+        pages = iter(('357', '79'))                 # 点了叉叉横幅就没了（弹窗由识别的单测覆盖）
+        capture = Mock()
+
+        def get_frame():
+            self.set_frame(next(pages))
+            self.executor.method = capture
+            return self.executor.frame
+
+        capture.get_frame.side_effect = get_frame
+        capture.width, capture.height = 1920, 1080
+        self.executor.method = capture
+        self.executor.current_job = SimpleNamespace(cancel_requested=False)
+        self.executor.current_task = self.executor.exclusive_owner = None
+        self.executor.interaction = object()
+        self.executor.paused = False
+        self.executor.exit_event = Mock()
+        self.executor.exit_event.is_set.return_value = False
+        self.executor.can_capture = Mock(return_value=True)
+        task.click_box = Mock()
+        owner = SimpleNamespace(enabled=False)
+        self.assertTrue(_return_home(task, owner, capture, self.executor.interaction,
+                                     default_return_action, '妖气封印'))
+        task.click_box.assert_called_once()
+        clicked = task.click_box.call_args.args[0]
+        expect = task.box_of_screen(*task.MATCH_BANNER_CLOSE_RECT)
+        self.assertEqual((clicked.x, clicked.y), (expect.x, expect.y))
