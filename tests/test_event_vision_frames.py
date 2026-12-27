@@ -411,6 +411,51 @@ class EventVisionFrameTest(VisionFrameTest):
         self.assertIsNone(polls[0])
         self.assertAlmostEqual(hit[0] * 1920, 128, delta=3)       # 120 + 末屏自带的 8
 
+    def test_wanted_list_cards_hold_their_shape_at_either_end_of_the_grid_travel(self):
+        """列表拖着还没停稳时，网格会经过半格的尽头：边上的卡位有几列落在画面外。缩略图
+        按画面边界裁、缺的列用边缘像素补齐，四个卡位照样是同样大小的缩略图，尽头处
+        每个卡位看到的仍是原来那张卡。"""
+        import numpy as np
+
+        task = self.task(WantedQuestsTask)
+        for number in ('80', '146', '297', '85'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                base = self.executor.frame.copy()
+                resting = task._list_cards(base)
+                for dx in (-201, -199, 199, 201):
+                    with self.subTest(dx=dx):
+                        self.set_image(np.roll(base, dx, axis=1))
+                        shift = task._list_grid_shift(self.executor.frame)
+                        self.assertAlmostEqual(shift * 1920, dx, delta=2)
+                        moved = task._list_cards(self.executor.frame, shift)
+                        self.assertEqual([card.shape for card in moved], [(90, 80)] * 4)
+                        for rest, now in zip(resting, moved, strict=True):
+                            self.assertTrue(task._same_card(rest, now))
+
+    def test_wanted_turn_survives_a_frame_caught_mid_scroll_at_the_edge_of_the_grid(self):
+        """拖完列表的第一拍常还在回弹动画里，网格可能正停在半格的尽头（边上的卡位有几列
+        落在画面外）：这一拍只记下卡面（网格没对上、也还没停稳，不收），下一拍吸附回卡位
+        照常翻页，不能因为裁到画面外的列让整个任务抛错。"""
+        import numpy as np
+
+        task = self.task(WantedQuestsTask)
+        self.set_frame('148')
+        landing = self.executor.frame.copy()
+        self.set_frame('147')                                     # 末屏自带的偏移 +8：横移 -209 后落在尽头 -201
+        task._swipe = Mock(side_effect=lambda *a, **k: self.set_image(np.roll(landing, -209, axis=1)))
+        polls = []
+
+        def settle_on_second_poll(condition, **_):
+            polls.append(condition())
+            self.set_image(landing)
+            return condition()
+
+        task.wait_until = settle_on_second_poll
+        self.assertEqual(task._turn_list_page(right=True), 4)
+        self.assertEqual(polls, [None])
+        self.assertAlmostEqual(task._list_shift * 1920, 8, delta=3)
+
     def test_wanted_turn_accepts_an_unsnapped_landing_at_its_measured_offset(self):
         """列表拖完没吸附回卡位（停在网格外）：等卡面不再变化后按实测偏移处理，
         重叠的卡照样认得出，之后的卡位几何跟着偏移。"""

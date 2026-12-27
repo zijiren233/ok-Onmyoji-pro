@@ -592,13 +592,18 @@ class WantedQuestsTask(ShardPageMixin, BaseBattleTask):
         return self.Back_Home() and self.wanted_page() and self._restore_list_page() and (not claim or self._claim_ready())
 
     def _list_cards(self, frame, shift=0.0):
-        """四个卡位的缩略图（shift=卡片网格相对固定卡位的横移，见 _list_grid_shift）。"""
+        """四个卡位的缩略图（shift=卡片网格相对固定卡位的横移，见 _list_grid_shift）。
+        拖动还没停稳时网格会经过半格的尽头，边上的卡位有几列落在画面外：裁框按画面边界
+        收住，缺的列用边缘像素补齐，缩略图的几何不随偏移变。"""
         height, width = frame.shape[:2]
         cards = []
         for center in (0.190, 0.399, 0.608, 0.817):
             center += shift
-            card = frame[int(height * .26):int(height * .72),
-                         int(width * (center - .087)):int(width * (center + .087))]
+            x1, x2 = int(width * (center - .087)), int(width * (center + .087))
+            card = frame[int(height * .26):int(height * .72), max(x1, 0):min(x2, width)]
+            if card.shape[1] < x2 - x1:
+                card = cv2.copyMakeBorder(card, 0, 0, max(-x1, 0), max(x2 - width, 0),
+                                          cv2.BORDER_REPLICATE)
             cards.append(cv2.resize(cv2.cvtColor(card, cv2.COLOR_BGR2GRAY), (80, 90),
                                     interpolation=cv2.INTER_AREA))
         return cards
