@@ -468,6 +468,146 @@ class MatchedRoomBattleTest(unittest.TestCase):
         match.assert_called_once()
         self.assertEqual(t.clicks, [])
 
+    # ---------- 等满才来的重新邀请：重新匹配的路上接 ----------
+
+    def _followed_task(self):
+        """跟着房主打过一场的年兽任务：打完即散，人在庭院，正要回主页重新匹配。
+        返回 (task, 单场记录)；接邀请时的点击会让房间画出来。"""
+        t = self._room_task(in_room=True)
+        t.config["AttackNumber"] = 2
+        t.frame = FakeFrame()
+        t.ready_drum_button = lambda rect=None: None
+        t.battle_controls_visible = lambda: False
+        t._round_host = False                            # 上一场是队员视角
+        t._lock_team = Mock()
+        t.log_info = Mock()
+        t.log_warning = Mock()
+        rounds = []
+
+        def fake_round(page):
+            rounds.append(page)
+            t.remove_text('协战队伍')                    # 打完即散，人回庭院
+            t.features = [(0.5, 0.4, 'Home_Town')]
+            return True
+
+        t._matched_round = fake_round
+        t.on_click = lambda kind, key: (t.features.clear(), t.add_text(0.122, 0.057, '协战队伍'))
+        return t, rounds
+
+    @staticmethod
+    def show_invite(t, card='年兽'):
+        t.features.append((0.11, 0.505, 'Invitation_Confirm'))
+        t.add_text(0.33, 0.55, card)
+
+    def test_an_invite_that_comes_after_the_wait_is_taken_on_the_way_back_home(self):
+        """等满 20 秒没等到房主的重新邀请，回主页的路上条才弹出来：直接接它回房续打，不去匹配；
+        条上写的是别的副本的照旧去匹配。"""
+        for card, matches, rounds in (('年兽', 0, ['room', 'room']), ('石距', 1, ['room'])):
+            with self.subTest(card=card):
+                t, fought = self._followed_task()
+                t._member_room_or_reinvite = Mock(return_value=None)        # 等满没等到
+                t.in_home_and_back = lambda: self.show_invite(t, card) or True
+                match = Mock(return_value=False)
+                self.assertEqual(t._matched_room_battle(match), card == '年兽')
+                self.assertEqual(match.call_count, matches)
+                self.assertEqual(fought, rounds)
+                self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')] if card == '年兽' else [])
+                self.assertIs(t._round_host, False)                         # 还是跟着房主打
+
+    def test_an_invite_waiting_in_the_lobby_is_taken_before_matching(self):
+        """回主页时还没有、进大厅后条已经压在那里（匹配途中每一拍都会问）：接它回房，不再点匹配；
+        接到时房主已经开战的，人直接落在准备页，不碰阵容锁，按已开战接手。"""
+        for landing in ('room', 'prep'):
+            with self.subTest(landing=landing):
+                t, fought = self._followed_task()
+                t._member_room_or_reinvite = Mock(return_value=None)
+                asked = []
+
+                def fake_match():
+                    asked.append(t._match_interrupt())      # auto_match 进大厅后问的那一拍
+                    self.show_invite(t)
+                    asked.append(t._match_interrupt())      # 选好目标后又问的一拍
+                    return bool(asked[-1])
+
+                if landing != 'room':
+                    # 接到时房主手快、人一进房战就开了：没有房间标题，准备鼓亮着
+                    def on_accept(kind, key):
+                        t.features.clear()
+                        t._match_fight_page = lambda: 'prep'
+
+                    t.on_click = on_accept
+                self.assertTrue(t._matched_room_battle(fake_match))
+                self.assertEqual(asked, [None, landing])
+                self.assertEqual(fought, ['room', landing])
+                self.assertEqual(t._lock_team.call_count, 2 if landing == 'room' else 1)
+                self.assertIs(t._round_host, False)
+
+    def test_an_invite_that_comes_while_queued_cancels_the_match_first(self):
+        """排着队等匹配时房主才邀请：先取消匹配，横幅确认消失了再接。取消不了的、取消后条已经不见了的，
+        都不接，照常去匹配。"""
+        cases = ((True, '年兽', 'room'), (False, '年兽', None), (True, None, None))
+        for confirmed, card_after, expected in cases:
+            with self.subTest(confirmed=confirmed, card_after=card_after):
+                t, _ = self._followed_task()
+                t._late_reinvite = True
+                self.show_invite(t)
+
+                def cancel():
+                    t._match_cancel_confirmed = confirmed
+                    if card_after is None:
+                        t.features.clear()                 # 取消匹配的动作把邀请条带走了
+
+                t._cancel_match = Mock(side_effect=cancel)
+                self.assertEqual(t._match_interrupt(queued=True), expected)
+                t._cancel_match.assert_called_once()
+                self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')] if expected else [])
+                self.assertFalse(t._late_reinvite)         # 见了条就只接这一次
+
+    def test_a_late_invite_that_does_not_land_is_tried_once_and_the_match_goes_on(self):
+        """接了邀请却没回到房间（条消失了、房间没画出来）：告警留证，不再留这一眼，照常去匹配。"""
+        t, fought = self._followed_task()
+        t._member_room_or_reinvite = Mock(return_value=None)
+        t.in_home_and_back = lambda: self.show_invite(t) or True
+        t.on_click = lambda kind, key: t.features.clear()               # 点了「接受」，房间却没来
+        asked = []
+
+        def fake_match():
+            asked.append(t._match_interrupt())
+            return False
+
+        self.assertFalse(t._matched_room_battle(fake_match))
+        self.assertEqual(asked, [None])
+        self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
+        self.assertEqual(t.snapshots, ['重新邀请-没回到房间'])
+        t.log_warning.assert_called_once()
+        self.assertEqual(fought, ['room'])
+
+    def test_the_watch_is_armed_by_an_empty_wait_and_taken_down_by_a_new_room(self):
+        """留这一眼的开关：等满没等到才打开；之后匹配进了新房就收起，下一场散了若还是跟着房主打的才再打开。"""
+        t, fought = self._followed_task()
+        armed = []
+        t._member_room_or_reinvite = Mock(side_effect=lambda: (armed.append(t._late_reinvite), None)[1])
+
+        def fake_match():
+            armed.append(t._late_reinvite)              # 去匹配的时候开着
+            t.add_text(0.122, 0.057, '协战队伍')        # 匹配进了一间新房
+            return True
+
+        self.assertTrue(t._matched_room_battle(fake_match))
+        self.assertEqual(armed, [False, True])
+        self.assertEqual(fought, ['room', 'rejoin'])
+        self.assertEqual(t.clicks, [])
+
+    def test_no_invite_is_taken_once_the_time_limit_is_up(self):
+        """挑战时限到了：路上见到房主的邀请也不接（接了就得再打一场），照常收尾。"""
+        t, _ = self._followed_task()
+        t._late_reinvite = True
+        t._time_up = lambda: True
+        self.show_invite(t)
+        self.assertIsNone(t._match_interrupt())
+        self.assertEqual(t.clicks, [])
+        self.assertTrue(t._late_reinvite)
+
     def test_a_fresh_run_matches_at_once_whatever_the_last_run_left_behind(self):
         """任务实例复用时，上一次运行跟着房主打的那场身份还留着：新一轮开头还没打过，第一场靠匹配
         进房，不等重新邀请。"""

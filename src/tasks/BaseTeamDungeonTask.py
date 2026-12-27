@@ -534,39 +534,46 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             else:
                 self.log_info(f"{self.MEMBER_REINVITE_WAIT} 秒内没有等到房主的重新邀请")
         elif page not in ('room', 'battle', 'settled', 'prep'):
-            # 设了「勾选默认」就先确认条上的齿轮。确认过一次的房主之后游戏自动接受、不会再出条；
-            # 条上还带着齿轮的是换了房主（或者上一回确认没做成），同样先替他确认
-            if self._default_invite_on():
-                gear = self.find_one('Member_Confirm', threshold=0.7, box=self.B('Member_Confirm'))
-                if gear:
-                    self._confirm_default_accept(gear, self.frame)
-            box = self.B('Invitation_Confirm')
-            clicked = False
-            for _ in range(2):
-                # 确认过默认接受的游戏可能已经把人放进了房间，邀请条不在了；还在就点「接受」
-                hit = self.find_one('Invitation_Confirm', threshold=0.7, box=box)
-                if hit:
-                    clicked = True
-                    self.click_box(hit, after_sleep=1)
-                    self.log_info("已接受房主的重新邀请")
-                # 点了「接受」后落到了哪：房间画出来了，或者房主手快、人一进房战就开了——来不及锁
-                # 阵容，直接落在准备页（还没点准备）、战斗或结算。只认房间标题会把这种落位当成没回到房间
-                page = self._invite_landing(self.MEMBER_LANDING_WAIT)
-                if page:
-                    break
-            else:
-                self.snapshot('重新邀请-没回到房间')
-                self.log_warning('接受了房主的重新邀请却没有回到房间' if clicked
-                                 else '邀请条已经不见了，人却没有进入房间')
-                return None
-            # 经邀请条进的房，不管落在哪一页都算新房间
-            self._mark_room_entered()
-            self.log_info("已回到房间" if page == 'room' else
-                          "接到邀请时房主已经开战" + ("，直接落在准备页" if page == 'prep' else ""))
-            return page
+            return self._accept_reinvite()
         if page == 'room':
             self._mark_room_entered()
             self.log_info("已回到房间")
+        return page
+
+    def _accept_reinvite(self):
+        """房主的邀请条已经弹出来：点「接受」回他的房，返回落在哪一页——'room' 房间画出来了，
+        或者房主手快、人一进房战就开了的 'prep'（还没点准备）/ 'battle' / 'settled'；点了却没回到
+        房间返回 None（告警留证）。庭院里、组队大厅里弹出来的条都从这里接。设了「勾选默认」而条上
+        带着「默认接受」齿轮的，先把齿轮连同它引出的确认做完——之后游戏自动接受这位房主的邀请。"""
+        # 设了「勾选默认」就先确认条上的齿轮。确认过一次的房主之后游戏自动接受、不会再出条；
+        # 条上还带着齿轮的是换了房主（或者上一回确认没做成），同样先替他确认
+        if self._default_invite_on():
+            gear = self.find_one('Member_Confirm', threshold=0.7, box=self.B('Member_Confirm'))
+            if gear:
+                self._confirm_default_accept(gear, self.frame)
+        box = self.B('Invitation_Confirm')
+        clicked = False
+        for _ in range(2):
+            # 确认过默认接受的游戏可能已经把人放进了房间，邀请条不在了；还在就点「接受」
+            hit = self.find_one('Invitation_Confirm', threshold=0.7, box=box)
+            if hit:
+                clicked = True
+                self.click_box(hit, after_sleep=1)
+                self.log_info("已接受房主的重新邀请")
+            # 点了「接受」后落到了哪：房间画出来了，或者房主手快、人一进房战就开了——来不及锁
+            # 阵容，直接落在准备页（还没点准备）、战斗或结算。只认房间标题会把这种落位当成没回到房间
+            page = self._invite_landing(self.MEMBER_LANDING_WAIT)
+            if page:
+                break
+        else:
+            self.snapshot('重新邀请-没回到房间')
+            self.log_warning('接受了房主的重新邀请却没有回到房间' if clicked
+                             else '邀请条已经不见了，人却没有进入房间')
+            return None
+        # 经邀请条进的房，不管落在哪一页都算新房间
+        self._mark_room_entered()
+        self.log_info("已回到房间" if page == 'room' else
+                      "接到邀请时房主已经开战" + ("，直接落在准备页" if page == 'prep' else ""))
         return page
 
     def _lock_team(self, lock: bool = True):

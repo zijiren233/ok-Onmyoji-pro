@@ -244,13 +244,20 @@ class TeamHubNavigator(TeamRoomMixin):
         return page
 
     def auto_match(self, item, sub_item=None, wait=None, on_selected=None):
-        """在大厅匹配目标。确认已进房或开战后返回，排队超时则取消。"""
+        """在大厅匹配目标。确认已进房或开战后返回，排队超时则取消。
+        途中的每一拍（进了大厅、选好目标、排队等待里）都会问一次 _match_interrupt（有这一手的玩法
+        自己定义，见 MatchedRoomBattleMixin）：它有话就说，返回什么这里就原样返回什么，不再匹配。"""
         if wait is None:
             wait = self.AUTO_MATCH_TIMEOUT
+        interrupt = getattr(self, '_match_interrupt', None)
         if not self.open_hub():
             return False
+        if interrupt and (page := interrupt()) is not None:
+            return page
         if not self.select_target(item, sub_item):
             return False
+        if interrupt and (page := interrupt()) is not None:
+            return page
         if on_selected is not None:
             on_selected()
             # 入场幂等否决：钩子置位收工标记=今日已打完，
@@ -273,6 +280,8 @@ class TeamHubNavigator(TeamRoomMixin):
         queue_deadline = None
         while True:
             banner = bool(self.ocr(match=banner_pattern, box=banner_box))
+            if interrupt and (page := interrupt(queued=banner)) is not None:
+                return page
             if toast_veto and toast_veto():
                 return False
             if self._time_up():
@@ -331,6 +340,11 @@ class TeamHubNavigator(TeamRoomMixin):
         return False
 
     # ---------- 内部步骤 ----------
+
+    def _match_banner_on(self):
+        """这一帧上匹配横幅在不在（庭院顶部「前方约有N排队」那一条）。"""
+        return bool(self.ocr(match=re.compile(self.MATCH_BANNER_PATTERN),
+                             box=self.box_of_screen(*self.MATCH_BANNER_BOX)))
 
     def _open_create_dialog(self):
         return self.wait_click_ocr(match=re.compile('创建队伍'), box=self.box_of_screen(*self.CREATE_TEAM_BOX),

@@ -141,6 +141,25 @@ class AutoMatchTest(unittest.TestCase):
         task._match_fight_page.assert_not_called()
         task._cancel_match.assert_not_called()
 
+    def test_an_interrupt_hook_is_asked_along_the_way_and_its_answer_is_returned_as_is(self):
+        """匹配途中的插话钩子（匹配骨架靠它在路上接房主的重新邀请）：进了大厅、选好目标、排队等待的
+        每一拍都会问一次，它返回什么 auto_match 就原样返回什么、不再往下匹配——大厅里就说有事的
+        连匹配键都不点；排队里说有事的，那一拍带着「正在排队」。"""
+        def queued(task, kind, key):
+            if (kind, key) == ('ocr', '自动匹配'):
+                task.texts = _banner_texts()      # 排上了队，横幅挂着
+
+        cases = ((['room'], False, False), ([None, 'room'], False, False), ([None, None, 'prep'], True, True))
+        for answers, clicked, was_queued in cases:
+            with self.subTest(answers=answers):
+                task = self._task(hook=queued)
+                interrupt = Mock(side_effect=answers + [AssertionError('已经不匹配了，不再问')])
+                task._match_interrupt = interrupt
+                self.assertEqual(task.auto_match('石距'), answers[-1])
+                self.assertEqual(interrupt.call_count, len(answers))
+                self.assertEqual(('ocr', '自动匹配') in task.clicks, clicked)
+                self.assertEqual(interrupt.call_args.kwargs.get('queued', False), was_queued)
+
     def test_expired_banner_checks_for_room_or_battle_before_cancelling(self):
         for page in ('room', 'battle'):
             with self.subTest(page=page):

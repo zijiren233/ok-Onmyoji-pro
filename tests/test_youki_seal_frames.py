@@ -223,3 +223,43 @@ class YoukiSealInviteFrameTest(VisionFrameTest):
             with self.subTest(frame=number):
                 self.set_frame(number)
                 self.assertFalse(task._reinvite_waiting())
+
+    @requires_local_frames('390', '355', '356', '166', '155')
+    def test_an_invite_that_comes_up_over_the_lobby_is_read_there_too(self):
+        """等满没等到、回大厅重新匹配时房主才邀请：邀请条压在大厅上（绿勾在 y≈0.36，比庭院里的那一行高），
+        同一副判据认得出它、也核得出妖灵名；没有邀请条的大厅（入口页、御魂二级展开、妖气封印的几种选态）
+        不误认，御魂的任务不接妖气封印的条。"""
+        from src.tasks.SoulZonesTask import SoulZonesTask
+
+        task = self.task(YoukiSealTask)
+        task.config["Seal Boss"] = "日和坊"
+        self.set_frame('390')
+        self.assertTrue(task._hub_page_visible())               # 条压着二级列，大厅照样认得出
+        accept = task._reinvite_card('日和坊')
+        height = task.frame.shape[0]
+        self.assertGreater(accept.y / height, 0.31)             # 落在「接受」绿勾的搜索框里
+        self.assertLess((accept.y + accept.height) / height, 0.40)
+        self.assertFalse(task._reinvite_card('跳跳哥哥'))       # 别的妖灵的邀请不接
+        self.assertIsNone(task.find_one('Member_Confirm', threshold=0.7, box=task.B('Member_Confirm')))
+        for number in ('354', '355', '356', '166', '155'):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertTrue(task._hub_page_visible())
+                self.assertFalse(task._reinvite_card('日和坊'))
+        self.set_frame('390')
+        self.assertFalse(self.task(SoulZonesTask)._reinvite_card('悲鸣'))
+
+    @requires_local_frames('390')
+    def test_taking_the_invite_over_the_lobby_clicks_its_check_once(self):
+        """重新匹配的路上接邀请：只点邀请条上的绿勾一下，房间画出来就收手；留的这一眼也就收起。"""
+        task = self.task(YoukiSealTask)
+        task.config["Seal Boss"] = "日和坊"
+        task.click_box = Mock()
+        task.wait_until = lambda condition, **_: condition()
+        task._room_title_on = lambda: bool(task.click_box.call_count)   # 点了「接受」房间才画出来
+        task._late_reinvite = True
+        self.set_frame('390')
+        self.assertEqual(task._match_interrupt(queued=False), 'room')
+        self.assertEqual(task.click_box.call_count, 1)
+        self.assertEqual(task.click_box.call_args.args[0].name, 'Invitation_Confirm')
+        self.assertFalse(task._late_reinvite)
