@@ -39,6 +39,11 @@ class TeamHubNavigator(TeamRoomMixin):
     CREATE_TEAM_BOX = (0.60, 0.80, 0.95, 0.94)
     LEFT_COL_BOX = (0.12, 0.17, 0.29, 0.97)       # 左玩法列（x0 0.12 避开左下「同心队」贴纸）
     SUB_COL_BOX = (0.30, 0.23, 0.48, 0.81)        # 二级列（158/166 御魂六层 y 0.273-0.741）
+    # 二级列的子项文字在列里水平居中；列的位置随客户端版本略有出入（御魂选层比其余靠右一格字）
+    SUB_COL_CENTER_BAND = (0.365, 0.42)
+    # 队伍列表一行的「副本名」下面紧跟「等级」一行，行距不到子项行距的一半
+    SUB_ROW_LEVEL_GAP = 0.07
+    _SUB_ENTRY_RE = re.compile(r'[\u4e00-\u9fff]{2,6}')
     TITLE_BOX = (0.28, 0.16, 0.62, 0.245)         # 选中标题（0.379,0.214；y1 0.245 避开二级首项 y0.268）
     # ── 智能匹配 ──
     AUTO_MATCH_TIMEOUT = 120                      # 默认匹配等待上限（秒），调用方可用 wait= 覆盖
@@ -117,11 +122,16 @@ class TeamHubNavigator(TeamRoomMixin):
         标题判据（158/164/165/166/167 五态实测）：标题=当前选中「主项+子项」
         （如「御魂悲鸣」，无分隔空格），收起态仍在 → 目标项选中复核以标题为准；
         选中态暖黄背景 r-b 实测 96-129、未选中 30-39 可作备用色判据。
+        大厅记着上一次的选择：标题已经是目标就直接返回，一下都不点——二级列开着的时候
+        点主项是把它收起，白点一下，后面的子项也就没处点了。点完主项标题已经是目标
+        （子项沿用上次的）时同样不再点子项。
         首次点击后复核失败=多半只是收起了别的二级，再点一次；
         目标不在第一屏时滚动查找（SELECT_MAX_SWIPES 滑或到底为止）。
         列表可能被上一次任务留在中段：先回顶（途中顺手识别，见到目标即停）再从上往下找，
         否则上方的项目永远滚不进视野。失败留证返回 False。
         """
+        if self._target_confirmed(item, sub_item):
+            return True
         swipes = 0
         self._return_column_to_top(item)
         for _attempt in range(self.SELECT_ATTEMPTS):
@@ -132,11 +142,12 @@ class TeamHubNavigator(TeamRoomMixin):
                 swipes += 1
                 continue
             self.click_box(hit, after_sleep=0.8)
+            if self._target_confirmed(item, sub_item):
+                return True
             if not self._target_confirmed(item, None):
                 continue  # 首击可能只收起了其他二级，复核失败就再点
-            if sub_item is None:
-                return True
-            if self._click_sub_item(sub_item) and self._target_confirmed(item, sub_item):
+            if sub_item is None or (self._click_sub_item(sub_item)
+                                    and self._target_confirmed(item, sub_item)):
                 return True
         self.snapshot(f'组队大厅-选不中目标{item}{sub_item or ""}')
         return False
@@ -194,10 +205,25 @@ class TeamHubNavigator(TeamRoomMixin):
         return spotted()
 
     def _submenu_open(self):
-        """二级列是否展开：列出 ≥2 行子项才算开。收起态该列只剩贴边噪声单行
-        （收起帧与金币妖怪「暂无队伍」失败留证同口径均为 1 行），开态均为六行。"""
-        hits = self.ocr(box=self.box_of_screen(*self.SUB_COL_BOX)) or []
-        return len(hits) >= 2
+        """二级列是否展开：列里至少两行子项才算开。子项是在列里水平居中的纯汉字短行，一行一项。
+        收起态这块区域是队伍列表，一行队伍的「副本名」下面紧跟着「等级」一行；弹窗上的选项
+        偏在左侧、带着标点或数字——都不算子项。只数文字行数不行的：列表里有队伍时收起态
+        也有两三行文字，会被当成二级列还开着，该展开的不展开、在队伍列表上空翻。"""
+        frame = getattr(self, 'frame', None)
+        h, w = frame.shape[:2] if frame is not None else (1, 1)
+        rows = [(hit, self._norm(hit.name or ''), (hit.y + hit.height / 2) / h)
+                for hit in self.ocr(box=self.box_of_screen(*self.SUB_COL_BOX)) or []]
+        entries = 0
+        for hit, text, cy in rows:
+            cx = (hit.x + hit.width / 2) / w
+            if not self._SUB_ENTRY_RE.fullmatch(text) \
+                    or not self.SUB_COL_CENTER_BAND[0] <= cx <= self.SUB_COL_CENTER_BAND[1]:
+                continue
+            if any(0 < other_cy - cy <= self.SUB_ROW_LEVEL_GAP and '等级' in other_text
+                   for _hit, other_text, other_cy in rows):
+                continue  # 队伍行的「副本名」
+            entries += 1
+        return entries >= 2
 
     def create_team(self, item, sub_item=None):
         """点「创建队伍」→ 校验弹窗继承预选（156 默认值 vs 159 继承实证）→ 复核
@@ -396,10 +422,14 @@ class TeamHubNavigator(TeamRoomMixin):
         return hits[0] if hits else None
 
     def _click_sub_item(self, sub_item, retries=2):
-        """在二级列点选子项；列未展开/子项未出现时短暂重试（面板展开动画）。"""
+        """在二级列点选子项：只点整行就是子项名的那一行（层名、妖灵名都是整行的）。按名字搜
+        会搜到队伍列表里的「主项+子项」，点到的是别人的队伍。列未展开/子项未出现时短暂
+        重试（面板展开动画）。"""
         hit = None
+        wanted = self._name_regex(sub_item)
         for _ in range(retries):
-            hit = self._find_column_item(sub_item, self.SUB_COL_BOX)
+            hit = next((box for box in self.ocr(box=self.box_of_screen(*self.SUB_COL_BOX)) or []
+                        if wanted.fullmatch(self._norm(box.name or ''))), None)
             if hit is not None:
                 break
             self.sleep(0.5)

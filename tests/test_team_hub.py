@@ -316,6 +316,66 @@ class TeamHubSelectTargetTest(unittest.TestCase):
         self.assertTrue(task.select_target('御魂', '悲鸣'))
         self.assertEqual(len(clicks), 2)
 
+    def test_an_already_selected_target_is_not_clicked_again(self):
+        """大厅记着上一次的选择：标题已经是目标时一下都不点、一下都不滑——二级列开着时点主项
+        是把它收起。只选主项的同样不点；「石距」和「愤怒的石距」是大厅里同一个位置的两副面孔，
+        不会同时出现，标题写着「愤怒的石距」时它就是石距、已经选中。"""
+        task = self._task()
+        set_title(task, '御魂悲鸣')
+        task.on_swipe = lambda: self.fail('目标已选中，不应滑动')
+        self.assertTrue(task.select_target('御魂', '悲鸣'))
+        self.assertEqual(task.clicks, [])
+        for title in ('石距', '愤怒的石距'):
+            with self.subTest(title=title):
+                task2 = self._task()
+                set_title(task2, title)
+                task2.on_swipe = task.on_swipe
+                self.assertTrue(task2.select_target('石距'))
+                self.assertEqual(task2.clicks, [])
+
+    def test_a_main_item_click_that_lands_on_the_target_needs_no_sub_click(self):
+        """点主项后二级沿用上次选的子项、标题已经是目标：不再点子项。"""
+        task = self._task()
+
+        def on_click(kind, key):
+            if key == '御魂':
+                set_title(task, '御魂悲鸣')
+
+        task.on_click = on_click
+        self.assertTrue(task.select_target('御魂', '悲鸣'))
+        self.assertEqual(task.clicks, [('box', '御魂')])
+
+    def test_sub_item_click_only_lands_on_an_entry_row(self):
+        """按子项名搜会搜到队伍列表里的「御魂悲鸣」：只点整行就是子项名的那一行。"""
+        task = self._task()
+        task.texts.extend([(0.4, 0.292, '御魂悲鸣'), (0.4, 0.337, '等级:1—60'), (0.4, 0.552, '悲鸣')])
+        self.assertTrue(task._click_sub_item('悲鸣'))
+        self.assertEqual(task.clicks, [('box', '悲鸣')])
+        task2 = self._task()
+        task2.texts.extend([(0.4, 0.292, '御魂悲鸣'), (0.4, 0.337, '等级:1—60')])
+        self.assertFalse(task2._click_sub_item('悲鸣'))
+        self.assertEqual(task2.clicks, [])
+
+    def test_room_rows_do_not_pass_for_an_open_submenu(self):
+        """二级列收起、右边列表里有队伍：「副本名」下面紧跟「等级」一行，不是子项，不算展开。
+        这时左列一滑没动就直接补滑，不会去点主项（收起态点主项是把二级列展开）。"""
+        task = self._task()
+        set_title(task, '御魂悲鸣')
+        task.remove_text('御魂')
+        task.add_text(0.2, 0.307, '御魂')
+        task.texts.extend([(0.408, 0.292, '御魂悲鸣'), (0.395, 0.337, '等级:1—60'),
+                           (0.408, 0.572, '金币妖怪'), (0.395, 0.617, '等级:15—60')])
+        self.assertFalse(task._submenu_open())
+
+        def on_swipe():
+            if task.swipes >= 2:
+                task.add_text(0.2, 0.409, '日轮之陨')
+
+        task.on_swipe = on_swipe
+        self.assertTrue(task.scroll_column())
+        self.assertEqual(task.swipes, 2)
+        self.assertEqual(task.clicks, [])
+
     def test_scroll_reaches_lower_item_then_bottom_fail_is_safe(self):
         """目标在列下方：先滑后收，滚动后选中；滚到底仍无目标=留证失败不误点。"""
         task = self._task()

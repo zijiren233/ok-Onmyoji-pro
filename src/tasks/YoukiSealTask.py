@@ -131,14 +131,18 @@ class YoukiSealTask(TeamHubNavigator, MatchedRoomBattleMixin, BaseTeamDungeonTas
     # ---------- 大厅二级列选妖灵 ----------
 
     def select_target(self, item, sub_item=None):
-        """选中大厅主项后，在妖气封印的二级列里翻着找妖灵（列比一屏长）。"""
+        """选中大厅主项后，在妖气封印的二级列里翻着找妖灵（列比一屏长）。大厅记着上一次的选择：
+        主项已经选中基类就不再点它（二级列开着时一点就收起），妖灵已经是目标则一下都不点。"""
         if not super().select_target(item):
             return False
         return self._select_seal_boss(sub_item) if sub_item else True
 
     def _select_seal_boss(self, boss):
-        """二级列自上而下找妖灵，点中后以标题（「妖气封印 妖灵名」）复核。先翻回顶，找不到再一页页
-        往下翻，翻到底还没有就失败留证。"""
+        """二级列自上而下找妖灵，点中后以标题（「妖气封印 妖灵名」）复核。大厅记着上一次选的
+        妖灵：标题已经是这一只就不用动，二级列开着关着都不管。否则二级列没开就点主项展开，
+        先翻回顶，找不到再一页页往下翻，翻到底还没有就失败留证。"""
+        if self._target_confirmed(self.HUB_ITEM, boss):
+            return True
         if not self._submenu_open():
             hit = self._find_column_item(self.HUB_ITEM, self.LEFT_COL_BOX)
             if not hit:

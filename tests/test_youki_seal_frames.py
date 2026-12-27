@@ -74,7 +74,35 @@ class YoukiSealHubFrameTest(VisionFrameTest):
         task.snapshot = Mock()
         self.assertFalse(task.select_target('妖气封印', '不存在'))
         self.assertEqual(task._swipe.call_count, 2)          # 翻到第二页，再翻不动
+        self.assertEqual(task.click_box.call_args_list, [])  # 妖气封印本就选中：主项一下都不点
+        task.snapshot.assert_called_once()
+
+    @requires_local_frames('392')
+    def test_a_remembered_boss_needs_no_click_even_over_a_room_list(self):
+        """第二次进大厅：游戏记着「妖气封印 · 日和坊」，二级列收着、右边列表里有队伍。标题已经是
+        目标就一下都不点、一下都不滑——原先照例点一下主项，把队伍列表的「妖气封印 日和坊」
+        「等级」两行当成展开的二级列，在列表上空翻两下按「选不中妖灵」收尾。"""
+        task = self.task(YoukiSealTask)
+        task.click_box = Mock()
+        task._swipe = Mock()
+        self.set_frame('392')
+        self.assertFalse(task._submenu_open())
+        self.assertTrue(task.select_target('妖气封印', '日和坊'))
+        task.click_box.assert_not_called()
+        task._swipe.assert_not_called()
+
+    @requires_local_frames('393')
+    def test_a_collapsed_column_over_a_room_list_is_reopened_first(self):
+        """二级列收起、列表里是别的妖灵的队伍：队伍行的「妖气封印 跳跳哥哥」「等级」不是子项，
+        先点主项把二级列展开，不在队伍列表上翻（回放帧点不出展开，按「二级列没有展开」留证）。"""
+        task = self.task(YoukiSealTask)
+        task.click_box = Mock()
+        task._swipe = Mock()
+        task.snapshot = Mock()
+        self.set_frame('393')
+        self.assertFalse(task.select_target('妖气封印', '日和坊'))
         self.assertEqual([call.args[0].name for call in task.click_box.call_args_list], ['妖气封印'])
+        task._swipe.assert_not_called()
         task.snapshot.assert_called_once()
 
 

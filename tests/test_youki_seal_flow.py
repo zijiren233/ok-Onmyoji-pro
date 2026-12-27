@@ -151,17 +151,22 @@ class YoukiSealMatchTest(unittest.TestCase):
                 self.assertEqual(len(calls), 1 if lands else t.MATCH_ATTEMPTS)
                 self.assertEqual(t._match_cancelled, not lands)
 
-    def _hub(self, *, at_top=True, submenu_open=True):
+    def _hub(self, *, at_top=True, submenu_open=True, title='妖气封印', rooms=False):
         """组队大厅：左列「妖气封印」、标题和二级列的两页；点主项展开/收起二级列，点妖灵改标题，
-        翻页换两页。返回 (任务, 状态)。"""
+        翻页换两页。大厅记着上一次的选择（title），二级列收起时右边是队伍列表（rooms：列表里
+        有队伍）。返回 (任务, 状态)。"""
         t = _make_task()
+        t.frame = FakeFrame()                                  # 二级列判据要按帧几何算居中
         pages = {True: ['全部', '跳跳哥哥', '椒图'], False: ['海坊主', '鬼使黑', '日和坊']}
-        state = {'top': at_top, 'open': submenu_open, 'title': '妖气封印'}
+        state = {'top': at_top, 'open': submenu_open, 'title': title}
 
         def render():
             subs = [(0.39, 0.30 + 0.1 * i, name) for i, name in enumerate(pages[state['top']])] \
                 if state['open'] else []
-            t.texts = [(0.2, 0.56, '妖气封印'), (0.41, 0.214, state['title']), *subs]
+            listed = [(0.408, 0.292, '妖气封印跳跳'), (0.395, 0.337, '等级:1—60'),
+                      (0.408, 0.572, '妖气封印日和'), (0.395, 0.617, '等级:1—60')] \
+                if rooms and not state['open'] else []
+            t.texts = [(0.2, 0.56, '妖气封印'), (0.41, 0.214, state['title']), *subs, *listed]
 
         def on_click(kind, key):
             if key == '妖气封印':
@@ -205,6 +210,28 @@ class YoukiSealMatchTest(unittest.TestCase):
         self.assertFalse(t.select_target('妖气封印', '不存在'))
         self.assertEqual(t._swipe.call_count, 2)                                     # 翻到第二页，再翻不动
         t.snapshot.assert_called_once()
+
+    def test_a_remembered_boss_is_left_alone(self):
+        """大厅记着上一次选的妖灵（标题已是「妖气封印日和坊」）：一下都不点、一下都不滑，直接算选中。
+        二级列开着时点主项是把它收起，收起后右边是队伍列表，再找妖灵就找不到了。"""
+        for submenu_open in (True, False):
+            with self.subTest(submenu_open=submenu_open):
+                t, state = self._hub(submenu_open=submenu_open, title='妖气封印日和坊',
+                                     rooms=not submenu_open)
+                self.assertTrue(t.select_target('妖气封印', '日和坊'))
+                self.assertEqual(t.clicks, [])
+                self.assertEqual(state['open'], submenu_open)
+                t._swipe.assert_not_called()
+
+    def test_a_collapsed_column_over_a_room_list_is_reopened_before_searching(self):
+        """二级列收起、右边列表里有队伍：「副本名」「等级」两行不是子项，先点主项把二级列展开再找
+        妖灵，不在队伍列表上空翻（实机：第二次进大厅就这样翻了两下、按「选不中妖灵」收尾）。"""
+        t, state = self._hub(submenu_open=False, title='妖气封印跳跳哥哥', rooms=True)
+        self.assertFalse(t._submenu_open())
+        self.assertTrue(t.select_target('妖气封印', '日和坊'))
+        self.assertEqual(state['title'], '妖气封印日和坊')
+        self.assertEqual([key for kind, key in t.clicks if key == '妖气封印'], ['妖气封印'])  # 只为展开点一下
+        t._swipe.assert_called_once()                                                       # 翻到第二页才有的妖灵
 
 
 @_requires_ok

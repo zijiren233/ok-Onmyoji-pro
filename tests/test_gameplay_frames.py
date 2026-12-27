@@ -330,10 +330,10 @@ class GameplayFrameTest(VisionFrameTest):
 
         task.click_box = click_box
         self.assertTrue(task._hub_room())
-        self.assertEqual(len(clicked), 3)
-        self.assertIn('经验妖怪', clicked[0])
-        self.assertIn('创建队伍', clicked[1])
-        self.assertIn('创建', clicked[2])
+        # 大厅记着「经验妖怪」已选中：目标项不再点，直接建队
+        self.assertEqual(len(clicked), 2)
+        self.assertIn('创建队伍', clicked[0])
+        self.assertIn('创建', clicked[1])
         self.assertTrue(task._still_in_room())
         self.assert_ocr(task, '188', '创建队伍', task.CREATE_TEAM_BOX)
 
