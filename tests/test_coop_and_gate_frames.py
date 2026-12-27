@@ -52,6 +52,7 @@ class GateAndRestartFrameTest(VisionFrameTest):
                 task.enter_lodge = Mock()
                 task.log_summary = Mock()
                 task._back_home_after_task = Mock()
+                task._home_visible = Mock(return_value=True)     # 打完流程已回主页：基类的收尾兜底只看一眼
                 task.change_auto = Mock()
                 task._watch_target = Mock(return_value=True)
                 task.wait_until = self.poll_entry

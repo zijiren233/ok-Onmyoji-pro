@@ -163,14 +163,27 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             self.log_info("开启了预设换队但未填队伍名，跳过换队，按当前阵容战斗")
         return name
 
+    def _preset_panel_shift(self):
+        """页面「队伍预设」面板相对量取位置的纵向偏移，默认不动。入口位置随页面版式漂移的玩法
+        覆盖它：面板跟着入口整体平移，分组列、队名区、「出战」和滚动条轨道一起挪。"""
+        return 0.0
+
     def switch_team_by_page_preset(self, team_name, group_name="", *, scrollbar=None):
-        """使用任务定义的入口和面板位置，选择队伍及其御魂。"""
+        """使用任务定义的入口和面板位置，选择队伍及其御魂。面板各框按 _preset_panel_shift 上下平移
+        （入口搜索框不挪，由玩法自己罩住各种版式）。"""
+        dy = self._preset_panel_shift()
+
+        def shifted(box):
+            return (box[0], box[1] + dy, box[2], box[3] + dy)
+
+        if scrollbar is not None:
+            scrollbar = (scrollbar[0], scrollbar[1], scrollbar[2] + dy, scrollbar[3] + dy, *scrollbar[4:])
         return self.switch_team_by_page_panel(
             team_name, group_name,
             entry_box=self._PRESET_ENTRY_BOX,
             entry_point=getattr(self, "_PRESET_ENTRY_POINT", None),
-            group_box=self._PRESET_GROUP_BOX, name_box=self._PRESET_NAME_BOX,
-            go_box=self._PRESET_GO_BOX, scrollbar=scrollbar)
+            group_box=shifted(self._PRESET_GROUP_BOX), name_box=shifted(self._PRESET_NAME_BOX),
+            go_box=shifted(self._PRESET_GO_BOX), scrollbar=scrollbar)
 
     def switch_team_by_page_panel(self, team_name, group_name="", *,
                                   entry_box, entry_point=None, group_box, name_box, go_box=None,

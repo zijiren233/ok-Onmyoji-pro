@@ -1,10 +1,11 @@
 """阴阳师任务公共基类：组合主页导航/门禁、拟人化/留证、后台消息滑动、统计小结、每日上限记账与
-按日状态文件，提供安全执行与通用工具。"""
+按日状态文件，提供安全执行与通用工具；任务的收尾回主页也在这里统一保证。"""
 import random
 import re
 import time
+from functools import wraps
 
-from ok import BaseTask, og, TaskDisabledException
+from ok import BaseTask, TaskDisabledException, TriggerTask, og
 
 from src.tasks.mixins import (
     DailyCapMixin,
@@ -16,6 +17,19 @@ from src.tasks.mixins import (
 )
 
 
+def _finish_at_home(run):
+    """包住任务的 run()：每轮开头清掉「保留现场」标记，返回或抛错之后走一遍收尾回主页。"""
+    @wraps(run)
+    def wrapper(self, *args, **kwargs):
+        self._keep_scene = False
+        try:
+            return run(self, *args, **kwargs)
+        finally:
+            self._finish_at_home()
+    wrapper._returns_home = True
+    return wrapper
+
+
 class BaseOmjTask(HomeNavMixin, StatsMixin, DailyCapMixin, DailyStateMixin, HumanizeMixin, SwipeBackendMixin,
                   BaseTask):
     """阴阳师所有业务任务的统一基类。
@@ -23,7 +37,27 @@ class BaseOmjTask(HomeNavMixin, StatsMixin, DailyCapMixin, DailyStateMixin, Huma
     能力构成见 mixins/：导航与门禁 HomeNavMixin、运行统计 StatsMixin（_bump/超时记账/
     log_summary）、每日上限记账 DailyCapMixin、按日状态文件 DailyStateMixin、拟人化与留证
     HumanizeMixin、后台消息滑动 SwipeBackendMixin；本类只保留安全执行包装、全局对象代理与
-    通用工具。"""
+    通用工具。
+
+    收尾回主页由基类统一保证：自己写了 run() 的任务一经定义就被包上 _finish_at_home，打完、
+    中途 return False、抛错，结束时人不在主页就回主页（_back_home_if_away，已在主页不动作），
+    流程里不必再各写一遍 try/finally。要留在当前画面的收尾在流程里把 _keep_scene 置 True。"""
+
+    # 任务结束后不在主页就回主页。结束时不该回主页的任务（重启游戏）设 False，校验类另有自己的收尾
+    RETURN_HOME_AFTER: bool = True
+    # 这一轮的收尾要留在当前画面（转场/结算待下次核对、战斗中失去画面）：收尾不回主页
+    _keep_scene = False
+
+    def __init_subclass__(cls, **kwargs):
+        """给每个自己写 run() 的任务包上收尾回主页；后台触发任务一轮一轮地跑，不包。"""
+        super().__init_subclass__(**kwargs)
+        run = cls.__dict__.get('run')
+        if run is not None and not issubclass(cls, TriggerTask) and not getattr(run, '_returns_home', False):
+            cls.run = _finish_at_home(run)
+
+    def _finish_at_home(self):
+        if self.RETURN_HOME_AFTER and not self._keep_scene:
+            self._back_home_if_away()
 
     @staticmethod
     def _first_int(text, default=None):

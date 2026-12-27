@@ -491,6 +491,7 @@ class RaidLineupTest(unittest.TestCase):
                 task = self.task(config={'Ryou First': first})
                 task._humanize_reset = task.in_home_and_back = task.log_summary = mock.Mock()
                 task._back_home_after_task = mock.Mock()
+                task._home_visible = mock.Mock(return_value=True)     # 流程已回主页：基类的收尾兜底只看一眼
                 task._ryou_card_name = lambda _: '对手'
                 task._apply_raid_team.return_value = False
                 self.assertFalse(task.run())

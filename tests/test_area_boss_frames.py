@@ -1,4 +1,5 @@
 """地域鬼王：用应用的 OCR 回放列表、详情页、提示与「今日挑战」面板的真实帧，检查挑鬼王用到的识别区域。"""
+import re
 from unittest.mock import Mock
 
 import numpy as np
@@ -306,3 +307,80 @@ class AreaBossTodayPanelFrameTest(VisionFrameTest):
                 self.set_frame(number)
                 self.assertEqual(task._judge_text(), '难度选择' + entry)
                 self.assertEqual(task._ultra_mode(), ultra)
+
+
+@requires_local_frames('384', '376', '120', '03')
+class AreaBossPresetPanelFrameTest(VisionFrameTest):
+    """详情页右侧「队伍预设」面板。未通关的详情页右缘少一个「分享战绩」，入口和面板整体上移一截：
+    面板各框跟着入口文字挪；已通关的页面照量取的位置。"""
+
+    def replay(self, task, closed, opened):
+        """回放一次换队（不真点）：点入口换到面板开着的帧，点「出战」换回关着的帧。
+        返回点击落点 [(是哪个, x, y)]，「出战」记的是搜索框的上下沿。"""
+        clicks = []
+        task.wait_until = lambda condition, **_: condition()
+
+        def on_click_box(box, **kwargs):
+            x, y = box.x / 1920, (box.y + box.height / 2) / 1080
+            clicks.append(('入口' if x > 0.89 else '卡片', round(x, 3), round(y, 3)))
+            if x > 0.89:
+                self.set_frame(opened)
+
+        def on_wait_click(match, box=None, **kwargs):
+            hit = task.ocr(match=match, box=box)
+            if hit and match.pattern == '^出战$':
+                clicks.append(('出战', round(box.y / 1080, 3), round((box.y + box.height) / 1080, 3)))
+                self.set_frame(closed)
+            return hit
+
+        task.click_box = on_click_box
+        task.wait_click_ocr = on_wait_click
+        return clicks
+
+    @staticmethod
+    def go_text(task, dy=0.0):
+        """面板底部「出战」在（按偏移 dy 挪过的）搜索框里读不读得到，读到返回它的中心 y。"""
+        x0, y0, x1, y1 = task._PRESET_GO_BOX
+        hits = task.ocr(match=re.compile('^出战$'), box=task.box_of_screen(x0, y0 + dy, x1, y1 + dy)) or []
+        return round((hits[0].y + hits[0].height / 2) / 1080, 3) if hits else None
+
+    def test_the_panel_follows_the_entry_button(self):
+        """未通关的详情页（右缘三个按钮）「队伍预设」文字高出一截，面板同样上移：按原来的框读不到
+        「出战」，按入口文字的偏移挪过框就读得到；已通关的页面（四个按钮）不挪。"""
+        task = self.task(AreaBossTask)
+        for number, shift in (('376', -0.118), ('384', -0.118), ('120', 0.0), ('03', 0.0)):
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertAlmostEqual(task._preset_panel_shift(), shift, delta=0.01)
+        self.set_frame('384')
+        self.assertIsNone(self.go_text(task))                    # 面板开着，原来的「出战」框罩不到
+        self.assertAlmostEqual(self.go_text(task, task._preset_panel_shift()), 0.69, delta=0.01)
+        self.set_frame('376')
+        self.assertIsNone(self.go_text(task, task._preset_panel_shift()))   # 面板关着怎么都读不到
+        self.set_frame('03')
+        self.assertAlmostEqual(self.go_text(task), 0.809, delta=0.01)
+        self.set_frame('120')
+        self.assertIsNone(self.go_text(task))
+
+    def test_a_team_is_picked_and_deployed_on_both_kinds_of_detail_page(self):
+        """从关着的面板走完一遍：点入口、点队名卡片、点「出战」后面板收起。未通关的页面（乌巢，
+        目标在列表第一行）与已通关的页面（少林寺藏经阁，目标在列表最后一行）都选得中。"""
+        for closed, opened, team, card_y, go_top, go_bottom in (
+                ('376', '384', '卑食挖土', 0.277, 0.66, 0.724), ('120', '03', '雪长线', 0.753, 0.778, 0.842)):
+            with self.subTest(opened=opened):
+                task = self.task(AreaBossTask)
+                clicks = self.replay(task, closed, opened)
+                self.set_frame(closed)
+                self.assertTrue(task.switch_team_by_page_preset(team, scrollbar=task._PRESET_SCROLLBAR))
+                self.assertEqual([c[0] for c in clicks], ['入口', '卡片', '出战'])
+                self.assertAlmostEqual(clicks[1][2], card_y, delta=0.01)       # 点在这张卡片的名字上
+                self.assertEqual((clicks[2][1], clicks[2][2]), (go_top, go_bottom))
+                task.log_warning.assert_not_called()
+
+    def test_a_panel_that_is_already_open_is_not_clicked_shut(self):
+        """面板已经开着就直接选队，不再点入口（入口点了会把面板收起来）。"""
+        task = self.task(AreaBossTask)
+        clicks = self.replay(task, '376', '384')
+        self.set_frame('384')
+        self.assertTrue(task.switch_team_by_page_preset('卑食挖土', scrollbar=task._PRESET_SCROLLBAR))
+        self.assertEqual([c[0] for c in clicks], ['卡片', '出战'])

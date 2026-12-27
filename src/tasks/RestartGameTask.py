@@ -17,6 +17,8 @@ class RestartGameTask(BaseOmjTask):
         ]),
         ("end", "结束"),
     ]
+    # 重启失败时游戏可能还没起来，起来也可能停在探索场景：收尾不去碰回主页（见 README）
+    RETURN_HOME_AFTER = False
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

@@ -662,6 +662,78 @@ class AreaBossFlowTest(unittest.TestCase):
                 task = self.stepper([], difficulty=value)
                 self.assertEqual(task._difficulty(), expected)
 
+    # ---------- 「今日挑战」面板 ----------
+
+    def today_panel(self, opens_after, already_open=False):
+        """「今日挑战」面板：opens_after 是第几下点击之后展开（None=点不开）；already_open 时一上来就开着。
+        槽位都读作「未选择」。返回 (task, 点击记录)。"""
+        task = self.task
+        clicks = []
+        task._today_left = self.cls._today_left.__get__(task)      # setUp 里换成桩了，这里走真的
+        task.click_rect_random = lambda *args, **kwargs: clicks.append(1)
+
+        def opened():
+            return already_open or (opens_after is not None and len(clicks) >= opens_after)
+
+        task._today_panel_open = Mock(side_effect=opened)
+        task._today_slot = Mock(return_value='left')
+        return task, clicks
+
+    def test_the_today_panel_is_clicked_again_when_the_first_click_does_nothing(self):
+        """刚进鬼王页的第一下没展开：再点一下展开，照常数槽位。"""
+        task, clicks = self.today_panel(opens_after=2)
+        self.assertEqual(task._today_left(), 3)
+        self.assertEqual(clicks, [1, 1])
+
+    def test_an_open_today_panel_is_not_clicked_shut(self):
+        """面板是点一下展开、再点一下收起的：已经开着就不点。"""
+        task, clicks = self.today_panel(opens_after=1, already_open=True)
+        self.assertEqual(task._today_left(), 3)
+        self.assertEqual(clicks, [])
+
+    def test_a_today_panel_that_will_not_open_is_reported_with_a_frame(self):
+        """两下都没展开：留一张截图写明原因，按不知道处理（返回 None）。"""
+        task, clicks = self.today_panel(opens_after=None)
+        self.assertIsNone(task._today_left())
+        self.assertEqual(clicks, [1, 1])
+        task.log_info.assert_called_once_with("「今日挑战」面板没有展开，今天还能打几只按不知道处理", screenshot=True)
+
+    # ---------- 收尾回主页 ----------
+
+    def exits(self):
+        """run() 用到的外部步骤替身：进鬼王页、挑战循环、回主页、小结。收尾时人不在主页。"""
+        task = self.task
+        task.in_home_and_back = Mock(return_value=True)
+        task.AreaBoss_page = Mock(return_value=True)
+        task.Back_Home = Mock(return_value=True)
+        task.log_summary = Mock()
+        task._humanize_reset = Mock()
+        task._home_visible = Mock(return_value=False)
+        return task
+
+    def test_the_run_returns_home_however_it_ends(self):
+        """打完、找不到鬼王页面、挑战循环失败，结束时都回主页：换队失败时人还停在详情页的
+        「队伍预设」面板上，不回主页的话下一个任务就从那一页开始。"""
+        task = self.exits()
+        task.Battle = Mock(return_value=True)
+        self.assertTrue(task.run())
+        task.Back_Home.assert_called_once()
+        for page, battle in ((False, True), (True, False)):
+            with self.subTest(page=page, battle=battle):
+                task = self.exits()
+                task.AreaBoss_page = Mock(return_value=page)
+                task.Battle = Mock(return_value=battle)
+                self.assertFalse(task.run())
+                task.Back_Home.assert_called_once()
+                task.log_summary.assert_called_once()
+
+    def test_nothing_is_clicked_when_the_run_already_ended_at_home(self):
+        task = self.exits()
+        task._home_visible = Mock(return_value=True)
+        task.Battle = Mock(return_value=False)
+        self.assertFalse(task.run())
+        task.Back_Home.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

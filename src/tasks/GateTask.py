@@ -214,6 +214,9 @@ class GateTask(BaseBattleTask):
         finally:
             if return_home:
                 self._back_home_after_task()
+            else:
+                # 进了房没确认打完（失去画面、超时、中途出错）：人可能还在战斗里，保留现场给人工处理
+                self._keep_scene = True
 
     def _ready_loop(self, target=0):
         """准备鼓用于开战。目标轮取自战斗顶栏，打满 70 轮则等游戏自然结算。"""

@@ -54,6 +54,8 @@ def _fake_task(**config):
     task.enter_lodge = lambda: task.clicks.append(('nav', 'lodge')) or True
     task.in_home_and_back = lambda: task.clicks.append(('nav', 'home')) or True
     task._back_home_after_task = lambda: task.clicks.append(('nav', 'back_home'))
+    # 流程自己回过庭院就算在主页：基类收尾的兜底看一眼在主页，不再走一遍
+    task._home_visible = lambda *a, **k: ('nav', 'back_home') in task.clicks
     task.enter_shrine = lambda: task.clicks.append(('nav', 'shrine')) or task.on_click('nav', 'shrine') or True
     return task
 

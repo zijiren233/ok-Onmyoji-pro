@@ -904,6 +904,20 @@ class HomeNavMixin:
             except Exception:
                 self.log_warning("收尾回主页补试也被打断，不再重试")
 
+    def _back_home_if_away(self):
+        """收尾回主页：打完的各流程多半已自行回庭院，进页失败、战斗中途失败这类提前退出时人还停在
+        副本页，补回一次；已在主页不动作。收尾时认不出当前页面就只写日志，不上抛——免得盖掉
+        任务本身的返回值或异常。"""
+        try:
+            away = not self._home_visible()
+        except TaskDisabledException:
+            raise
+        except Exception as e:
+            self.log_warning(f"收尾时认不出当前页面（{type(e).__name__}），不回主页")
+            return
+        if away:
+            self._back_home_after_task()
+
     def Back_Home(self):
         """返回主页：先试关右上红叉弹窗（透明背景弹窗页左上按钮点了无效，见
         `_dismiss_top_right_cancel`），再依次主页按钮（连点两次防死点击）、返回按钮，

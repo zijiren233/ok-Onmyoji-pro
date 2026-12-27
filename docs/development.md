@@ -29,6 +29,8 @@
 
 通用战斗入口在 `src/tasks/mixins/battle_entry.py`，结算在 `battle_settlement.py`。使用 `Find_finish()` 的任务收到 `1` 时可以累计胜场，收到 `2` 时按失败处理。页面超时或奖励仍未关闭时返回 `3`。
 
+任务结束时的回主页由 `BaseOmjTask` 统一保证：自己写了 `run()` 的任务一经定义就被包上收尾，打完、中途 `return False`、抛错之后，人不在主页就回主页（`_back_home_if_away`，已在主页不动作），流程里不必再各写一遍 `try/finally`；流程自己回过庭院的照旧。要留在当前画面的收尾（转场或结算待下次核对、战斗中失去画面）在流程里把 `self._keep_scene` 置 `True`，标记在每轮开头清掉。结束时不该回主页的任务（重启游戏）声明 `RETURN_HOME_AFTER = False`，并登记进 `tests/test_finish_at_home.py` 的例外表；后台触发任务不包。
+
 任务类的 `README` 可写小节、普通段落和列表。流程图由 `FLOW_CHART` 定义，参考表可由 `FLOW_TABLES` 提供。界面和 PNG 共用渲染器，流程图语法见 `src/ui/flow_dsl.py`。
 
 ## 验证

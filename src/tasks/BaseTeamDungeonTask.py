@@ -178,12 +178,6 @@ class BaseTeamDungeonTask(FriendInviterMixin, TeamRoomMixin, BuffBattleTask):
             self._back_home_if_away()
             return result
 
-    def _back_home_if_away(self):
-        """收尾回主页：打完的各流程已自行回庭院；进页失败、战斗中途失败这类提前退出时
-        人还停在副本页，补回一次。已在主页不动作。"""
-        if not self._home_visible():
-            self._back_home_after_task()
-
     def _run_dungeon(self):
         # 未声明身份键的子类是纯单人副本（页面无组队入口，如业原火），按单人走
         status = self.config.get("UserStatus", "单人")

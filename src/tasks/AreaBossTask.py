@@ -108,10 +108,13 @@ class AreaBossTask(BaseBattleTask):
     ]
 
     # ---------- 换队：鬼王详情页右侧「队伍预设」面板 ----------
-    # 已通关（4 按钮）与未通关（3 按钮）两种详情页的按钮数不同，「队伍预设」整格 y 位置随之
+    # 已通关（4 按钮）与未通关（3 按钮）两种详情页右缘的按钮数不同，「队伍预设」整格 y 位置随之
     # 漂移（文字中心分别在 (0.944,0.561) 和 (0.944,0.443)）——固定点击点会点空，改点 OCR 命中框
-    # 中心（基类 entry_point=None 支持），搜索框纵向加宽同时罩住两态
+    # 中心（基类 entry_point=None 支持），搜索框纵向加宽同时罩住两态。面板跟着入口一起平移：
+    # 分组列、「出战」、滑块的偏移与入口文字一致，所以下面的框按 4 按钮的页面量取，
+    # 运行时按入口文字的位置整体挪（_preset_panel_shift）
     _PRESET_ENTRY_BOX = (0.895, 0.375, 0.995, 0.635)   # 右缘「队伍预设」文字 OCR 框（罩 3/4 按钮两态）
+    _PRESET_ENTRY_Y = 0.561                           # 量取下面各框时「队伍预设」文字中心的 y（4 按钮页）
     _PRESET_GROUP_BOX = (0.475, 0.325, 0.570, 0.850)   # 面板左栏分组列（默认分组/分组2… 整列覆盖）
     _PRESET_NAME_BOX = (0.585, 0.325, 0.765, 0.775)    # 预设卡片队名区域（右界避开背景评分与卡头图标）
     _PRESET_GO_BOX = (0.675, 0.778, 0.775, 0.842)      # 面板底部「出战」按钮
@@ -274,6 +277,8 @@ class AreaBossTask(BaseBattleTask):
                        "Preset Enable", "Team Name", "Group Name", "翻页上限")
 
     def run(self):
+        """打完、找不到鬼王、挑战循环失败都由基类在收尾时回主页（鬼王地图、详情页、换队面板留在
+        哪一页都从那里退回去）。"""
         self._humanize_reset()
         t0 = time.time()
         owner = getattr(self.executor, 'current_task', None)
@@ -285,8 +290,6 @@ class AreaBossTask(BaseBattleTask):
             if not self.Battle():
                 self.log_warning("地域鬼王挑战失败")
                 return False
-            self.sleep(1)
-            self.Back_Home()
             return True
         except TaskDisabledException:
             queue_return_home(self, owner, default_return_action, self.name)
@@ -420,15 +423,24 @@ class AreaBossTask(BaseBattleTask):
 
     def _today_left(self):
         """点开左侧「今日挑战」，数还没打的槽位：今天还能挑战几只鬼王。
-        面板点不开返回 None，调用方按不知道处理，照常去列表里试。"""
-        self.click_rect_random(self._TODAY_ICON_BOX, after_sleep=1)
-        for _ in range(3):
-            if self._today_panel_open():
+        面板是点一下展开、再点一下收起的：点之前先看开没开，已经开着就不点。刚进鬼王页就点，
+        页面还在进场时这一下可能不生效，没展开就再点一次。还点不开的留证返回 None，
+        调用方按不知道处理，照常去列表里试。"""
+        def opened():
+            for _ in range(3):
+                if self._today_panel_open():
+                    return True
+                self.sleep(0.5)
+            return False
+
+        # 先看一眼开没开，没开就点、点完等它展开；第二下点完还没展开才按点不开处理
+        for attempt in range(3):
+            if opened():
                 break
-            self.sleep(0.5)
-        else:
-            self.log_info("「今日挑战」面板没有展开，今天还能打几只按不知道处理")
-            return None
+            if attempt == 2:
+                self.log_info("「今日挑战」面板没有展开，今天还能打几只按不知道处理", screenshot=True)
+                return None
+            self.click_rect_random(self._TODAY_ICON_BOX, after_sleep=1)
         states = [self._today_slot(cx) for cx in self._TODAY_SLOT_X]
         left = states.count('left')
         self.log_info(f"今日挑战：打过 {states.count('fought')} 只，未解锁 {states.count('locked')} 个，"
@@ -854,6 +866,14 @@ class AreaBossTask(BaseBattleTask):
         if claimed:
             self.log_info(f"「{name}」的挑战奖励已领取")
         return claimed
+
+    def _preset_panel_shift(self):
+        """「队伍预设」文字比量取面板各框时高多少，面板就整体上移多少（未通关的详情页右缘少一个
+        「分享战绩」，入口和面板都往上挪一截）；读不到入口按不动。"""
+        hits = self.ocr(match=re.compile('队伍预设'), box=self.box_of_screen(*self._PRESET_ENTRY_BOX))
+        if not hits:
+            return 0.0
+        return (hits[0].y + hits[0].height / 2) / self.frame.shape[0] - self._PRESET_ENTRY_Y
 
     def Battle(self):
         """每只鬼王打一场：列表里挑下一只可打的 → 详情页调难度 → 锁定阵容点「挑战」→ 结算 → 回列表。

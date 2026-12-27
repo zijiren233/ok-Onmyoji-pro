@@ -1719,8 +1719,10 @@ class AbyssShadowsTask(BaseBattleTask):
                 self.log_info("狭间暗域本次目标已打完，收工")
             return True
         finally:
-            # 转场或结算仍待确认时保留当前画面，以便下次继续核对。
-            if self.enabled and 'pending' not in self._ledger.data:
+            # 转场或结算仍待确认时保留当前画面，以便下次继续核对（收尾也不回主页）。
+            if 'pending' in self._ledger.data:
+                self._keep_scene = True
+            elif self.enabled:
                 self._close_report_if_open()
                 self._back_home_after_task()
 
