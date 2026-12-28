@@ -169,6 +169,17 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
             open_re=re.compile('才能出战'), open_box=(.5, .4, .7, .6)))
         self.assertEqual(t.clicks, [('box', '金币'), ('ocr', '出战')])
 
+    def test_the_unusable_hint_needs_its_text_and_box_together(self):
+        """提示的文字和识别框只给一个就报错：面板开合的判据缺一半，不能带着去点。"""
+        t = self._task()
+        t.add_text(.05, .94, '预设')
+        for extra in ({'open_re': '才能出战'}, {'open_box': (.5, .4, .7, .6)}):
+            with self.subTest(**extra), self.assertRaises(ValueError):
+                t.switch_team_by_page_panel(
+                    '金币', entry_text='预设', entry_box=(0, .8, .2, 1), group_box=(0, .4, .2, .6),
+                    name_box=(.2, .4, .5, .6), go_box=(.3, .85, .4, .97), **extra)
+        self.assertEqual(t.clicks, [])
+
     def test_switch_panel_threads_scrollbar_to_top_only(self):
         from src.tasks.BaseBattleTask import BaseBattleTask
         t = self._task()

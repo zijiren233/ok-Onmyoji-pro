@@ -419,45 +419,18 @@ class TowerEntryFlowTest(unittest.TestCase):
         task.texts = []
         self.assertIsNone(task._event_entry_state())
 
-    def test_tower_card_is_the_name_beside_the_battle_label(self):
-        task = self._task_on_skin(1)
-        far = (0.45, 0.5, '战斗')                  # 远处另有一张「战斗」卡片
-        task.texts = [far, self.CARD, self.NAME]
-        self.assertEqual(task._tower_card().name, '安可合战')   # 名字旁边的那张：点名字
-        task.texts = [far, self.CARD]
-        self.assertIsNone(task._tower_card())                  # 两张标签都对不上名字：不猜
-        task.texts = [self.CARD]
-        self.assertEqual(task._tower_card().name, '战斗')      # 名字没读出来：只有一张标签就点它
-        task.texts = [self.NAME]
-        self.assertEqual(task._tower_card().name, '安可合战')  # 标签没读出来：点名字
-        task.texts = [(0.9, 0.5, '战斗')]
-        self.assertEqual(task._tower_card().name, '战斗')      # 卡片在右半屏：整屏都找
-        task.texts = [(0.5, 0.5, '战斗')]
-        self.assertEqual(task._tower_card().name, '战斗')      # 骑在两块搜索区的分界线上：只算一张
+    @staticmethod
+    def _label(cx, cy):
+        return FakeBox(cx, cy, '战斗', w=40, h=80)              # 竖排两字的小标签
 
-    def test_tower_page_clicks_the_card_and_confirms_by_the_title(self):
-        task = self._task_on_skin(1)
-        task.texts = [self.CARD, self.NAME]
+    @staticmethod
+    def _column(cx, cy, name):
+        return FakeBox(cx, cy, name, w=95, h=270)               # 竖排的大字名字
 
-        def on_click(kind, key):
-            if kind == 'box':
-                task.texts = [(0.16, 0.05, '安可合战')]         # 进了玩法页：左上角标题
-
-        task.on_click = on_click
-        self.assertTrue(task.tower_page())
-        self.assertEqual(task.clicks, [('box', '安可合战')])
-        self.assertTrue(task.tower_page())                     # 已经在玩法页：一下都不点
-        self.assertEqual(task.clicks, [('box', '安可合战')])
-
-    def test_a_stale_event_name_reads_the_game_name_off_the_card(self):
-        """换活动没改 EVENT_NAME：卡片上「战斗」标签旁那一列大字就是玩法名，标题按它认；
-        标题也认不出时页面上读得到「剩余 N 次」一样算进了玩法页；两样都没有补点一次后收尾。"""
-        task = self._task_on_skin(1)
-        label = FakeBox(0.86, 0.58, '战斗', w=40, h=80)          # 卡片在右半屏
-        column = FakeBox(0.885, 0.5, '新活动', w=95, h=270)
-        pages = {'home': [label, column], 'page': [FakeBox(0.16, 0.05, '新活动', w=100, h=55)],
-                 'preview': [FakeBox(0.2, 0.86, '剩余 3 次')], 'neither': [label, column]}   # 点了没反应
-        shown = {'page': 'home'}
+    def _show(self, task, *boxes):
+        """当前帧上只有这些文字（中心点落在搜索框里算命中，match 同框架语义）。返回这份
+        清单，改它就是翻页。"""
+        visible = list(boxes)
 
         def ocr(box=None, match=None, **kw):
             rx = re.compile(match) if isinstance(match, (str, re.Pattern)) else None
@@ -466,19 +439,122 @@ class TowerEntryFlowTest(unittest.TestCase):
                 return (box[0] <= (b.x + b.width / 2) / 1920 <= box[2]
                         and box[1] <= (b.y + b.height / 2) / 1080 <= box[3])
 
-            return [b for b in pages[shown['page']] if inside(b) and (rx is None or rx.search(b.name))]
+            return [b for b in visible if inside(b) and (rx is None or rx.search(b.name))]
 
         task.ocr = ocr
+        return visible
+
+    def test_tower_card_is_the_name_beside_the_battle_label(self):
+        task = self._task_on_skin(1)
+        stub_ocr = task.ocr
+        label, name = self._label(0.086, 0.58), self._column(0.112, 0.49, '安可合战')
+        far = self._label(0.45, 0.5)                            # 远处另有一张「战斗」卡片
+        self._show(task, far, label, name)
+        self.assertEqual(task._tower_card().name, '安可合战')   # 名字旁边的那张：点名字
+        self._show(task, far, label)
+        self.assertIsNone(task._tower_card())                  # 两张标签都对不上名字：不猜
+        self._show(task, label)
+        self.assertEqual(task._tower_card().name, '战斗')      # 名字没读出来：只有一张标签就点它
+        self._show(task, name)
+        self.assertEqual(task._tower_card().name, '安可合战')  # 标签没读出来：点名字
+        self._show(task, FakeBox(0.16, 0.05, '安可合战', w=100, h=55))
+        self.assertIsNone(task._tower_card())                  # 横排的活动名是别的页面上的字（如标题），不是卡片
+        self._show(task, self._label(0.9, 0.5))
+        self.assertEqual(task._tower_card().name, '战斗')      # 卡片在右半屏：整屏都找
+        task.texts, task.ocr = [(0.5, 0.5, '战斗')], stub_ocr
+        self.assertEqual(task._tower_card().name, '战斗')      # 骑在两块搜索区的分界线上：只算一张
+
+    def test_tower_page_clicks_the_card_and_confirms_by_the_title(self):
+        task = self._task_on_skin(1)
+        label, name = self._label(0.086, 0.58), self._column(0.112, 0.585, '安可合战')
+        title = FakeBox(0.16, 0.05, '安可合战', w=100, h=55)
+        visible = self._show(task, label, name)
+
+        def on_click(kind, key):
+            if kind == 'box':
+                visible[:] = [title]                            # 进了玩法页：左上角标题
+
+        task.on_click = on_click
+        self.assertTrue(task.tower_page())
+        self.assertEqual(task.clicks, [('box', '安可合战')])
+        self.assertTrue(task.tower_page())                     # 已经在玩法页：一下都不点
+        self.assertEqual(task.clicks, [('box', '安可合战')])
+
+    def test_a_late_daily_reward_is_cleared_before_the_card_is_clicked(self):
+        """首页先露出来、奖励卷轴晚一拍才压上来：卷轴后面读不到卡片，找卡片之前先把它收掉。"""
+        task = self._task_on_skin(1)
+        label, name = self._label(0.086, 0.58), self._column(0.112, 0.585, '安可合战')
+        title = FakeBox(0.16, 0.05, '安可合战', w=100, h=55)
+        scroll = FakeBox(0.499, 0.338, '获得奖励')
+        visible = self._show(task, label, name)
+        late = []
+
+        def sleep(seconds):
+            self._advance(seconds)
+            if not late:
+                late.append(1)                                 # 页面加载完，卷轴这才出来压住卡片
+                visible[:] = [scroll]
+
+        def on_click(kind, key):
+            if kind == 'rel':                                  # 点卷轴空白：卷轴消失，卡片露出来
+                visible[:] = [label, name]
+            elif kind == 'box':
+                visible[:] = [title]
+
+        task.sleep, task.on_click = sleep, on_click
+        self.assertTrue(task.tower_page())
+        self.assertEqual(task.clicks, [('rel', (0.5, 0.6)), ('box', '安可合战')])
+        self.assertTrue(any('已领取每日奖励' in m for m in task.infos))
+
+    def test_a_stale_event_name_reads_the_game_name_off_the_card(self):
+        """换活动没改 EVENT_NAME：卡片上「战斗」标签旁那一列大字就是玩法名，标题按它认；
+        标题也认不出时点过卡片之后新出现的「剩余 N 次」一样算进了玩法页，并把这一页的标题
+        记下来当玩法名；首页上本来就写着「剩余 N 次」的，这一行不算证据；两样都没有补点一次
+        后收尾。"""
+        task = self._task_on_skin(1)
+        label, column = self._label(0.86, 0.58), self._column(0.885, 0.5, '新活动')   # 卡片在右半屏
+        title = FakeBox(0.16, 0.05, '新活动', w=100, h=55)
+        remain = FakeBox(0.2, 0.86, '剩余 3 次')
+        pages = {'home': [label, column],
+                 'home_with_remain': [label, column, remain],    # 首页上写着别的玩法的次数
+                 'label_only': [label],                          # 卡片上的大字没读出来
+                 'page': [title], 'preview': [remain], 'titled': [title, remain],
+                 'stuck': [label, column]}                       # 点了没反应，还停在首页
+        visible = self._show(task, label, column)
+
+        def show(page):
+            visible[:] = pages[page]
+
         self.assertEqual(task._tower_card().name, '新活动')       # 活动名对不上：点标签旁那一列大字
-        for after_click, entered in (('page', True), ('preview', True), ('neither', False)):
-            with self.subTest(after_click=after_click):
-                shown['page'] = 'home'
+        for start, after_click, entered, clicked in (
+                ('home', 'page', True, ('新活动',)), ('home', 'preview', True, ('新活动',)),
+                ('label_only', 'titled', True, ('战斗',)),       # 只点到标签：进去后把标题记成玩法名
+                ('home', 'stuck', False, ('新活动', '新活动')),
+                ('home_with_remain', 'preview', False, ('新活动',)),   # 首页本就有这一行：不算
+        ):
+            with self.subTest(after_click=after_click, start=start):
+                show(start)
                 task.clicks = []
                 task._card_name = None
-                task.on_click = lambda kind, key, page=after_click: shown.__setitem__('page', page)
+                task.on_click = lambda kind, key, page=after_click: show(page)
                 self.assertEqual(task.tower_page(), entered)
-                self.assertEqual(task.clicks, [('box', '新活动')] * (1 if entered else 2))
+                self.assertEqual(task.clicks, [('box', name) for name in clicked])
                 self.assertEqual(task._game_name, '新活动')
+                if after_click in ('page', 'titled'):
+                    self.assertTrue(task.ocr(match=task._title_re, box=task.box_of_screen(*task.TITLE_BOX)))
+
+    def test_an_unrecognized_page_is_recorded_before_going_home(self):
+        """入口点开了一页认不出的东西（没见过的弹窗或别的页面）：那一页留证，回庭院换位置。"""
+        task = self._task_on_skin(1)
+        shots = []
+        task.log_warning = lambda msg, **kw: shots.append((msg, kw.get('screenshot', False)))
+        task.on_click = lambda kind, key: setattr(task, 'features', [])
+        task.Back_Home = lambda: True
+        self.assertFalse(task.event_page())
+        self.assertEqual(task.clicks, [('rel', point) for point in
+                                      (self.CLASSIC, self.CLASSIC_OLD, self.FOX, self.FOX_OLD)])
+        unknown = [shot for shot in shots if '认不出' in shot[0]]
+        self.assertEqual([shot[1] for shot in unknown], [True] * 4)
 
     def test_remaining_count_comes_from_the_preview_line_only(self):
         task = self._task_on_skin(1)

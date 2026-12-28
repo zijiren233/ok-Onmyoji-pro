@@ -201,6 +201,8 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         """
         if go_box is None and (open_re is None or open_box is None):
             raise ValueError("go_box 为空时必须提供 open_re 与 open_box（面板开启判据）")
+        if (open_re is None) != (open_box is None):
+            raise ValueError("open_re 与 open_box 要一起传（提示文字和它的识别框）")
         if not team_name:
             return False
         self.invalidate_lineup_lock()
