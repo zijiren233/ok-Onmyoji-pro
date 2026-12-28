@@ -1,6 +1,9 @@
 """当期爬塔：用真实帧回放庭院入口、每日奖励、活动首页卡片、玩法页和预设面板的识别。
-两期活动（安可合战、罪狱试炼）走同一套代码，只换活动名。"""
+两期活动（安可合战、罪狱试炼）走同一套代码：活动名对得上时按名字复核，对不上（换活动没改
+EVENT_NAME）时按卡片上的大字认玩法名。"""
 from unittest.mock import PropertyMock, patch
+
+import numpy as np
 
 from tests._support import OK_AVAILABLE
 from tests._vision_frames import VisionFrameTest, requires_local_frames
@@ -15,8 +18,11 @@ class PreviousEvent(GameEventsBattleTask):
 
 
 class TowerFrameTest(VisionFrameTest):
-    # 庭院里入口图标（金色光环）中心的实测位置：狐栖归处一张、经典庭院两种镜头各一张
-    ICONS = {'394': (2, (0.715, 0.468)), '395': (1, (0.382, 0.350)), '396': (1, (0.370, 0.364))}
+    # 庭院里入口图标中心的实测位置：当期（金色光环）狐栖归处一张、经典庭院两种镜头各一张，
+    # 上一期（蓝鸟圆盘）三张。值是 (In_Home 认出的庭院, 图标中心)。
+    ICONS = {'394': (2, (0.715, 0.468)), '395': (1, (0.382, 0.350)), '396': (1, (0.370, 0.364)),
+             '203': (2, (0.711, 0.441)), '204': (1, (0.375, 0.294)), '205': (1, (0.363, 0.306))}
+    CARD_CROP = (130, 390, 280, 690)       # 当期首页左侧爬塔卡片（名字列 + 「战斗」标签）的像素框
 
     def _task(self, cls):
         task = self.task(cls)
@@ -33,6 +39,10 @@ class TowerFrameTest(VisionFrameTest):
         with patch.object(cls, 'home_ui', new_callable=PropertyMock, return_value=skin):
             return self._task(cls)._entry_rects()
 
+    def _inside(self, rect, center, margin=0.02):
+        left, top, right, bottom = rect
+        return left + margin < center[0] < right - margin and top + margin < center[1] < bottom - margin
+
     @requires_local_frames('394', '395', '396', '79', '175', '203', '204', '205')
     def test_entry_position_follows_the_courtyard_skin_and_lands_on_the_icon(self):
         for number, (skin, center) in self.ICONS.items():
@@ -40,10 +50,11 @@ class TowerFrameTest(VisionFrameTest):
                 self.set_frame(number)
                 self.assertEqual(self._skin(self._task(GameEventsBattleTask)), skin)
                 rects = self._entry_rects(GameEventsBattleTask, skin)
-                left, top, right, bottom = rects[0]
-                self.assertTrue(left + 0.02 < center[0] < right - 0.02
-                                and top + 0.02 < center[1] < bottom - 0.02, rects[0])
-                self.assertEqual(len(rects), 2)         # 另一个皮肤的位置排在后面兜底
+                own, other = rects[:2], rects[2:]          # 当前皮肤的两个位置在前，另一个皮肤在后
+                self.assertTrue(any(self._inside(rect, center) for rect in own), (rects, center))
+                if number in ('394', '395', '396'):        # 当期的图标落在第一个位置上
+                    self.assertTrue(self._inside(own[0], center), own[0])
+                self.assertFalse(any(self._inside(rect, center) for rect in other))
         # 庭院不是活动页：七张庭院帧（含旧蓝鸟入口时的三张）都不认成已经进去
         task = self._task(GameEventsBattleTask)
         for number in ('394', '395', '396', '79', '175', '203', '204', '205'):
@@ -64,7 +75,53 @@ class TowerFrameTest(VisionFrameTest):
         self.assertTrue(0.085 < (card.x + card.width / 2) / 1920 < 0.137
                         and 0.363 < (card.y + card.height / 2) / 1080 < 0.622)
         self.set_frame('206')
-        self.assertEqual(task._tower_card().name, '战斗')   # 活动名对不上的首页：退回点那张唯一的标签
+        card = task._tower_card()                       # 活动名对不上的首页：点标签旁那一列大字
+        self.assertEqual(card.name, '罪狱试炼')
+        self.assertTrue(0.157 < (card.x + card.width / 2) / 1920 < 0.195)
+
+    @requires_local_frames('399')
+    def test_the_card_is_found_anywhere_on_the_screen(self):
+        """卡片放在哪一列各期不同：把当期首页的爬塔卡片挪到右半屏、再挪到两块搜索区的分界线上，
+        都读得到、点的是名字那一列。"""
+        self.set_frame('399')
+        image = self.executor.frame.copy()
+        x1, y1, x2, y2 = self.CARD_CROP
+        card = image[y1:y2, x1:x2].copy()
+        backdrop = np.median(image[y1 + 10:y2 - 10, x2 + 20:x2 + 140].reshape(-1, 3), axis=0)
+        image[y1:y2, x1:x2] = backdrop                  # 原位置的卡片抹掉，只剩挪过去的那张
+        task = self._task(GameEventsBattleTask)
+        for center_x in (0.80, 0.50):
+            with self.subTest(center_x=center_x):
+                moved = image.copy()
+                left = int(center_x * 1920) - (x2 - x1) // 2
+                moved[y1:y2, left:left + x2 - x1] = card
+                self.set_image(moved)
+                self.assertEqual(task._event_entry_state(), 'home')
+                hit = task._tower_card()
+                self.assertEqual(hit.name, '安可合战')
+                self.assertAlmostEqual((hit.x + hit.width / 2) / 1920, center_x, delta=0.01)
+        self.set_image(image)
+        self.assertIsNone(task._tower_card())           # 只剩抹掉卡片的那张：什么都不点
+
+    @requires_local_frames('399', '400', '206', '207')
+    def test_a_stale_event_name_still_enters_the_tower_page(self):
+        """换活动没改 EVENT_NAME：卡片按「战斗」标签找、玩法名从卡片上读，玩法页按读到的
+        名字认标题。"""
+        stale = (('399', '400', '安可合战', PreviousEvent), ('206', '207', '罪狱试炼', GameEventsBattleTask))
+        for home, page, name, cls in stale:
+            with self.subTest(home=home):
+                self.set_frame(page)
+                fresh = self._task(cls)                  # 还没读卡片：旧活动名对不上标题
+                self.assertFalse(fresh.ocr(match=fresh._title_re, box=fresh.box_of_screen(*fresh.TITLE_BOX)))
+                self.set_frame(home)
+                task = self._task(cls)
+                self.assertEqual(task._tower_card().name, name)
+                task.click_box = lambda box, **kw: self.set_frame(page)
+                self.assertTrue(task.tower_page())
+                self.assertEqual(task._card_name, name)
+                self.assertEqual(task._game_name, name)
+                self.assertTrue(task.ocr(match=task._title_re, box=task.box_of_screen(*task.TITLE_BOX)))
+                task.log_warning.assert_not_called()
 
     @requires_local_frames('400', '401', '207', '208', '209', '210', '337', '211')
     def test_tower_page_title_and_remaining_count(self):

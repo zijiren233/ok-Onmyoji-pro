@@ -18,12 +18,22 @@ def _squash(text):
     return re.sub(r'\s', '', text or '')
 
 
+def _same_spot(a, b):
+    """两块搜索区的重叠处读到的同一段文字。"""
+    if _squash(a.name) != _squash(b.name):
+        return False
+    return (abs((a.x + a.width / 2) - (b.x + b.width / 2)) < max(a.width, b.width)
+            and abs((a.y + a.height / 2) - (b.y + b.height / 2)) < max(a.height, b.height))
+
+
 class GameEventsBattleTask(BaseBattleTask):
     """当期爬塔。各期活动的流程相同：从庭院进活动 → 领每日首次进入的奖励 → 进活动里带
-    「战斗」标签的爬塔玩法 → 按剩余次数连战。换活动只改 EVENT_NAME。"""
+    「战斗」标签的爬塔玩法 → 按剩余次数连战。换活动改 EVENT_NAME；没改时也按标签找卡片、
+    按卡片上读到的名字认玩法页，尽力而为。"""
     COUNT_DRIVEN = False
-    # 当期爬塔玩法的名字：活动首页的卡片上、玩法页左上角的标题里都是它。说明、流程图和
-    # 识别都从它来；首页的入口卡片按旁边的「战斗」标签找，名字用来复核。
+    # 当期爬塔玩法的名字：活动首页的卡片上、玩法页左上角的标题里都是它。说明、流程图和识别
+    # 都从它来；首页的入口卡片按旁边的「战斗」标签找，名字用来复核，对不上时以卡片上读到的
+    # 那一列大字为准。
     EVENT_NAME = "安可合战"
     README = f"""## 当期爬塔
 从庭院的活动入口进入当期活动（现在是「{EVENT_NAME}」），每日首次进入时弹出的奖励会自动领取，
@@ -46,12 +56,15 @@ class GameEventsBattleTask(BaseBattleTask):
         ("end", "返回庭院"),
     ]
 
-    # 庭院里活动入口（悬浮的圆形图标）的位置随庭院皮肤变，图标图案每期活动都换：不认图案
-    # 只认位置，点完以活动页出现为准。键是 In_Home 认出的庭院（1 经典庭院、2 狐栖归处），
-    # 当前皮肤的位置排在前面，另一个排在后面兜底。
+    # 庭院里活动入口（悬浮的圆形图标）的位置随庭院皮肤变，图标图案每期活动都换、锚点也
+    # 差着几个像素：不认图案只认位置，点完以活动页出现为准。键是 In_Home 认出的庭院
+    # （1 经典庭院、2 狐栖归处），值是量到过的几期位置（近的在前）；当前皮肤的排在前面，
+    # 另一个皮肤排在后面兜底。
     ENTRY_RECTS = {
-        1: ((0.345, 0.325, 0.405, 0.395),),  # 焕新和原始两种镜头在同一处，图标会上下小幅浮动
-        2: ((0.69, 0.44, 0.74, 0.50),),
+        1: ((0.345, 0.325, 0.405, 0.395),    # 焕新和原始两种镜头在同一处，图标会上下小幅浮动
+            (0.335, 0.265, 0.405, 0.335)),
+        2: ((0.69, 0.44, 0.74, 0.50),
+            (0.68, 0.41, 0.74, 0.47)),
     }
     ENTRY_CLICK_SECONDS = 6               # 点一下入口等活动的页面出来；没出来补点一次
     ENTRY_SETTLE_SECONDS = 10
@@ -60,8 +73,9 @@ class GameEventsBattleTask(BaseBattleTask):
     # 每日奖励面板盖着首页时右上角的叉叉（悬赏封印关闭钮和更旧的归席补给 X 都在这一带）
     CANCEL_X_BOX = (0.80, 0.05, 1.0, 0.28)
 
-    # 活动首页左侧一列是各玩法的卡片：竖排的大字名字旁边带一个小字标签，爬塔是「战斗」
-    CARD_SEARCH_BOX = (0.0, 0.2, 0.5, 0.95)
+    # 活动首页各玩法的卡片：竖排的大字名字旁边带一个小字标签，爬塔是「战斗」。卡片放在
+    # 哪一列各期不同，整屏都找：分左右两块、中间重叠一截，压在分界线上的字不会被切开。
+    CARD_SEARCH_BOXES = ((0.0, 0.0, 0.6, 1.0), (0.4, 0.0, 1.0, 1.0))
     TITLE_BOX = (0.10, 0.01, 0.24, 0.09)
     REMAIN_BOX = (0.0, 0.83, 0.60, 0.90)
     CHALLENGE_BOX = (0.85, 0.81, 0.97, 0.95)
@@ -96,11 +110,22 @@ class GameEventsBattleTask(BaseBattleTask):
             "Group Name": "「队伍预设」中的分组名。留空时使用当前分组。",
             "Team Name": "「队伍预设」中的队伍名。留空时使用当前阵容。",
         })
+        # 活动首页的卡片上读到、却不是 EVENT_NAME 的玩法名：换活动没来得及改代码时用它
+        self._card_name = None
 
     @property
     def _title_re(self):
-        # 字与字之间容得下 OCR 插进来的空白
-        return re.compile(r'\s*'.join(re.escape(ch) for ch in self.EVENT_NAME))
+        # 字与字之间容得下 OCR 插进来的空白；卡片上读到过别的玩法名时两个名字都认
+        names = [self.EVENT_NAME]
+        learned = getattr(self, '_card_name', None)
+        if learned and learned != self.EVENT_NAME:
+            names.append(learned)
+        return re.compile('|'.join(r'\s*'.join(re.escape(ch) for ch in name) for name in names))
+
+    @property
+    def _game_name(self):
+        """对用户说的玩法名：卡片上读到的优先，没读到用 EVENT_NAME。"""
+        return getattr(self, '_card_name', None) or self.EVENT_NAME
 
     def run(self):
         self._humanize_reset()
@@ -219,50 +244,89 @@ class GameEventsBattleTask(BaseBattleTask):
     # ---------- 活动首页 → 爬塔玩法 ----------
 
     def tower_page(self):
-        """从活动首页进爬塔玩法：点带「战斗」标签的卡片，以左上角标题换成活动名为准。"""
+        """从活动首页进爬塔玩法：点带「战斗」标签的卡片，以左上角标题换成玩法名、或页面上
+        读得到「剩余 N 次」为准（标题靠活动名，剩余次数那行各期都在）。"""
         self.info_set("步骤", f"进{self.EVENT_NAME}")
         # 首页文字会先于按钮完成加载。
         self.sleep(1)
         title_box = self.box_of_screen(*self.TITLE_BOX)
+        remain_box = self.box_of_screen(*self.REMAIN_BOX)
 
         def click_card():
             card = self._tower_card()
-            if card is not None:
-                self.click_box(card, after_sleep=1.5)
+            if card is None:
+                return
+            name = _squash(card.name)
+            if name != _CARD_LABEL:           # 点的是卡片上的大字：它就是玩法名
+                self._card_name = name
+                self.info_set("步骤", f"进{name}")
+            self.click_box(card, after_sleep=1.5)
 
-        if not self.click_entry_confirm(click_card, lambda: bool(self.ocr(match=self._title_re, box=title_box)),
-                                        window=6):
-            self.log_warning(f"未进入{self.EVENT_NAME}", screenshot=True)
+        def entered():
+            return (self.ocr(match=self._title_re, box=title_box)
+                    or self.ocr(match=_REMAIN_RE, box=remain_box))
+
+        if not self.click_entry_confirm(click_card, entered, window=6):
+            self.log_warning(f"未进入{self._game_name}", screenshot=True)
             return False
-        self.log_info(f"进入{self.EVENT_NAME}")
+        self.log_info(f"进入{self._game_name}")
         return True
+
+    def _card_hits(self, frame):
+        """活动首页整屏的文字命中；两块重叠区里的同一段文字只留一份。"""
+        hits = []
+        for box in self.CARD_SEARCH_BOXES:
+            for hit in self.ocr(box=self.box_of_screen(*box), frame=frame) or []:
+                if not any(_same_spot(other, hit) for other in hits):
+                    hits.append(hit)
+        return hits
 
     def _tower_card(self, frame=None):
         """活动首页上爬塔玩法的卡片，返回点击框；找不到返回 None。卡片是竖排的大字名字，
-        旁边带小字标签「战斗」：名字和标签一起读到就点名字；名字没读出来而「战斗」标签只有
-        一张时点标签，反过来只读到名字也一样；「战斗」标签不止一张又对不上名字的不猜。"""
+        旁边带小字标签「战斗」：标签和活动名一起读到就点名字；「战斗」标签只有一张时点它
+        旁边那一列大字（活动名对不上时的玩法名），没有大字就点标签；反过来只读到活动名也
+        一样；「战斗」标签不止一张又对不上活动名的不猜。"""
         frame = self.frame if frame is None else frame
         if frame is None:
             return None
-        hits = self.ocr(box=self.box_of_screen(*self.CARD_SEARCH_BOX), frame=frame) or []
+        hits = self._card_hits(frame)
         labels = [hit for hit in hits if _CARD_LABEL == _squash(hit.name)]
-        names = [hit for hit in hits if self.EVENT_NAME == _squash(hit.name)]
         height, width = frame.shape[:2]
+        # 玩法页左上角的标题也是这个名字，标题那一块的不算卡片
+        names = [hit for hit in hits if self.EVENT_NAME == _squash(hit.name)
+                 and not self._within(hit, self.TITLE_BOX, width, height)]
         for label in labels:
             name = next((hit for hit in names if self._side_by_side(hit, label, width, height)), None)
             if name is not None:
                 return name
-        if labels and not names and len(labels) == 1:
-            return labels[0]
+        if len(labels) == 1:
+            columns = [hit for hit in hits if self._tall_column(hit, labels[0])
+                       and self._side_by_side(hit, labels[0], width, height)]
+            return min(columns, key=lambda hit: self._column_gap(hit, labels[0])) if columns else labels[0]
         return names[0] if names and not labels else None
+
+    @staticmethod
+    def _within(hit, rect, width, height):
+        """文字框的中心落在归一化矩形里。"""
+        x, y = (hit.x + hit.width / 2) / width, (hit.y + hit.height / 2) / height
+        return rect[0] <= x <= rect[2] and rect[1] <= y <= rect[3]
 
     @staticmethod
     def _side_by_side(name, label, width, height):
         """两个文字框纵向有重叠、横向挨着（标签贴在名字的任意一侧）。"""
-        label_bottom = (label.y + label.height) / height
-        name_bottom = (name.y + name.height) / height
-        gap = max(label.x - name.x - name.width, name.x - label.x - label.width) / width
-        return min(label_bottom, name_bottom) > max(label.y / height, name.y / height) and gap < 0.06
+        return (min((label.y + label.height) / height, (name.y + name.height) / height)
+                > max(label.y / height, name.y / height)
+                and GameEventsBattleTask._column_gap(name, label) / width < 0.06)
+
+    @staticmethod
+    def _column_gap(name, label):
+        """两个文字框之间的横向空隙，贴着或叠着记 0。"""
+        return max(label.x - name.x - name.width, name.x - label.x - label.width, 0)
+
+    @staticmethod
+    def _tall_column(hit, label):
+        """比标签高出一大截的竖排文字：卡片上的大字名字。"""
+        return hit.height > hit.width and hit.height > 1.5 * label.height
 
     # ---------- 连战 ----------
 
@@ -280,7 +344,7 @@ class GameEventsBattleTask(BaseBattleTask):
             limit = min(x for x in (tickets, cap) if x > 0)
             self.log_info(f"剩余次数 {tickets if tickets >= 0 else '未知'}，本次最多打 {limit} 场")
 
-            self.info_set("步骤", f"{self.EVENT_NAME}准备")
+            self.info_set("步骤", f"{self._game_name}准备")
             if not self._select_tower_team():
                 self.log_warning("未能选中队伍预设")
                 return False
@@ -319,7 +383,7 @@ class GameEventsBattleTask(BaseBattleTask):
                     cleared += 1
                     lose_streak = 0
                     self.log_info(f"第 {cleared} 场战斗胜利，本次上限 {limit} 场")
-                if not self._dismiss_continue_screens(what=f"{self.EVENT_NAME}奖励弹窗", probe_time_out=0.7):
+                if not self._dismiss_continue_screens(what=f"{self._game_name}奖励弹窗", probe_time_out=0.7):
                     return False
                 if cleared < limit and lose_streak < self.MAX_LOSE_STREAK:
                     self._grind_rest("爬塔")
@@ -381,7 +445,7 @@ class GameEventsBattleTask(BaseBattleTask):
             click_button, lambda: self._stamina_recent() or (clicked and not self.ocr(match=_CHALLENGE_RE, box=box)),
             window=3, signal='disappear', pre_check=False)
         if not started:
-            self.log_warning(f"未确认{self.EVENT_NAME}已开始挑战", screenshot=True)
+            self.log_warning(f"未确认{self._game_name}已开始挑战", screenshot=True)
         return started and not self._stamina_recent()
 
     def _read_remaining(self):
