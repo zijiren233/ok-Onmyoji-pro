@@ -198,6 +198,8 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         有「出战」按钮的面板刚打开时，选中的队伍不满员，「出战」会让位给一行提示
         （如「必须满 5 人才能出战」）：一并传 open_re 和 open_box 认这行提示，面板照样
         算开着，照常去点目标队伍，不在入口上再点一下把它收起来。
+        失败时面板原样留着，不点入口去收：面板开着时再点一下入口图标，它关了立刻又开
+        （各玩法都一样）。调用方都按失败收尾，面板留给回庭院时的退场识别去关。
         """
         if go_box is None and (open_re is None or open_box is None):
             raise ValueError("go_box 为空时必须提供 open_re 与 open_box（面板开启判据）")
@@ -215,21 +217,6 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 return bool(self.ocr(match=open_re, box=self.box_of_screen(*open_box)))
             return bool(self.ocr(match=re.compile(f'^{go_text}$'),
                                  box=self.box_of_screen(*go_box))) or unusable_hint()
-
-        def close_panel():
-            # 面板已关（出战消失）就不碰入口：实测该类入口常显，误点会把面板重新打开
-            if not panel_open():
-                return True
-            hit = self.wait_ocr(match=re.compile(entry_text),
-                                box=self.box_of_screen(*entry_box),
-                                raise_if_not_found=False, time_out=2)
-            if hit:
-                if entry_point:
-                    self.click_relative(*entry_point, after_sleep=0.8)
-                else:
-                    self.click_box(hit[0], after_sleep=0.8)
-            return bool(self.wait_until(lambda: not panel_open(), time_out=2, settle_time=0,
-                                        raise_if_not_found=False))
 
         if not panel_open():
             # OCR 确认入口可见后点击；面板未弹出则重试，最多 3 次
@@ -266,7 +253,6 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             grp = self._locate_in_column(group_name, group_box)
             if grp is None:
                 self.log_warning(f"「{entry_text}」面板里没有找到分组「{group_name}」，换队失败")
-                close_panel()
                 return False
             self.click_box(grp, after_sleep=0.8)
 
@@ -274,7 +260,6 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         if target is None:
             self.log_warning(f"「{entry_text}」面板里没有找到名为「{team_name}」的队伍，换队失败",
                              screenshot=True)
-            close_panel()
             return False
 
         if go_box is None:
@@ -284,12 +269,10 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                     if not panel_open():
                         return True
                     if self._preset_unusable():
-                        close_panel()
                         return False
                     target = self._preset_row(self.ocr(box=self.box_of_screen(*name_box)) or (), team_name)
                     if target is None:
                         self.log_warning(f"补点前未找到队伍「{team_name}」")
-                        close_panel()
                         return False
                 self.click_box(target, after_sleep=1)
                 if self.wait_until(lambda: not panel_open(), time_out=3, settle_time=0,
@@ -298,18 +281,15 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                     return True
                 if attempt == 0:
                     self.log_warning("点了队伍卡片但面板没有收起，再点一次")
-            close_panel()
             return False
 
         self.click_box(target, after_sleep=0.6)
         if self._preset_unusable():
-            close_panel()
             return False
         for _ in range(2):
             if not self.wait_click_ocr(match=re.compile(f'^{go_text}$'), box=self.box_of_screen(*go_box),
                                        raise_if_not_found=False, time_out=3, after_sleep=0.5):
                 self.log_warning(f"点中预设卡片后找不到「{go_text}」按钮")
-                close_panel()
                 return False
             # 点「出战」后可能弹出御魂不一致/覆盖预设确认弹窗，限定按钮行区域点「确定」（最多两层）。
             # 只有页面级「队伍预设」（同时换御魂+队伍）会弹；准备页「预设」只换出战式神，
@@ -328,10 +308,8 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 self.log_info(f"已在页面「{entry_text}」里选中「{team_name}」并出战")
                 return True
             if self._preset_unusable():
-                close_panel()
                 return False
             self.log_warning("点了「出战」但面板没有收起，再试一次")
-        close_panel()
         return False
 
     def _preset_unusable(self):

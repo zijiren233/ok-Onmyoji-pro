@@ -120,6 +120,22 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
             name_box=(.2, .4, .5, .6), open_box=(.5, .4, .7, .6), open_re='面板开'))
         self.assertEqual(t.clicks.count(('box', '金币')), 1)
         self.assertNotIn(('box', '另一队'), t.clicks)
+        self.assertNotIn(('box', '预设'), t.clicks)   # 失败后不再点入口收面板
+
+    def test_a_failed_switch_leaves_the_panel_as_it_is(self):
+        """换队失败不点入口收面板：面板开着时再点一下入口图标，它关了立刻又开（各玩法
+        都一样），点了只是白等。面板原样留着，由回庭院时的退场识别去关。"""
+        t = self._task()
+        t.add_text(.05, .94, '预设')
+
+        def click(kind, key):
+            if kind == 'rel':                 # 点了入口，面板弹出
+                t.add_text(.33, .92, '出战')
+        t.on_click = click
+        self.assertFalse(t.switch_team_by_page_panel(
+            '金币', entry_text='预设', entry_box=(0, .8, .2, 1), entry_point=(.05, .9),
+            group_box=(0, .4, .2, .6), name_box=(.2, .4, .5, .6), go_box=(.3, .85, .4, .97)))
+        self.assertEqual(t.clicks, [('rel', (0.05, 0.9))])   # 只点了入口开面板
 
     def test_go_mode_stops_before_go_button_when_preset_unusable(self):
         t = self._task()
@@ -137,6 +153,7 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
             name_box=(.2, .4, .5, .6), go_box=(.3, .85, .4, .97)))
         self.assertEqual(t.clicks[0], ('box', '金币'))
         self.assertNotIn(('ocr', '出战'), t.clicks)   # 未点出战
+        self.assertNotIn(('box', '预设'), t.clicks)   # 也未点入口收面板
         self.assertTrue(any('才能出战' in a[0] and k.get('notify') for a, k in warns))
 
     def test_card_mode_stops_without_reclick_when_preset_unusable(self):

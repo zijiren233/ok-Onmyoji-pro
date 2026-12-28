@@ -814,7 +814,7 @@ class BondlingTask(BaseBattleTask):
 
     def _switch_bondling_preset(self, team_name, group_name=""):
         """在结契页底栏「队伍预设」面板按名称选队并点「出战」（同时替换御魂和队伍）。
-        可选先按 group_name 切分组，再翻页查找 team_name；任一步失败返回 False 并收起面板，
+        可选先按 group_name 切分组，再翻页查找 team_name；任一步失败返回 False（面板原样留着），
         由调用方按失败收尾（不允许按当前阵容继续结契）。"""
         return self.switch_team_by_page_panel(
             team_name, group_name,
