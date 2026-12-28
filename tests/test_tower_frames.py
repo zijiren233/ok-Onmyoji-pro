@@ -43,6 +43,12 @@ class TowerFrameTest(VisionFrameTest):
         left, top, right, bottom = rect
         return left + margin < center[0] < right - margin and top + margin < center[1] < bottom - margin
 
+    def _images(self, *numbers):
+        from tools.ocr_audit import _load_image
+        from tools.tpl_match import find_asset
+        from tests._vision_frames import ASSETS
+        return {number: _load_image(find_asset(ASSETS, number)) for number in numbers}
+
     @requires_local_frames('394', '395', '396', '79', '175', '203', '204', '205')
     def test_entry_position_follows_the_courtyard_skin_and_lands_on_the_icon(self):
         for number, (skin, center) in self.ICONS.items():
@@ -179,10 +185,7 @@ class TowerFrameTest(VisionFrameTest):
                 self.set_frame(number)
                 ratio = task._scrollbar_thumb_ratio(*geom)
                 self.assertTrue(low <= ratio < high, ratio)
-        from tools.ocr_audit import _load_image
-        from tools.tpl_match import find_asset
-        from tests._vision_frames import ASSETS
-        frames = {number: _load_image(find_asset(ASSETS, number)) for number in ('402', '403', '404', '405')}
+        frames = self._images('402', '403', '404', '405')
         for before, after in (('402', '403'), ('403', '404')):
             with self.subTest(swipe=f'{before}->{after}'):
                 self.set_image(frames[after])
@@ -204,10 +207,8 @@ class TowerFrameTest(VisionFrameTest):
     def test_preset_panel_without_calibration_still_drags_back_to_top(self):
         """没给标定滑块的面板：探测滑之后行区和滑块连成一片、按列分不出滑块，
         按亮条特征找到滑块条照样拖回顶——拖过后再拖一下不动就算到顶。"""
-        from tools.ocr_audit import _load_image
-        from tools.tpl_match import find_asset
-        from tests._vision_frames import ASSETS
-        top, middle = (_load_image(find_asset(ASSETS, number)) for number in ('402', '403'))
+        frames = self._images('402', '403')
+        top, middle = frames['402'], frames['403']
         task = self.task(GameEventsBattleTask)
         box = GameEventsBattleTask.PRESET_NAME_BOX
         self.set_image(middle)
@@ -226,6 +227,48 @@ class TowerFrameTest(VisionFrameTest):
         self.assertAlmostEqual(to_y, 0.186, delta=0.01)
         self.assertEqual(duration, 0.6)
         self.assertAlmostEqual(gestures[1][1], 0.258, delta=0.01)   # 第二下从顶上的滑块中心起拖
+
+    @requires_local_frames('402', '404')
+    def test_panel_reopened_away_from_the_top_is_dragged_back_in_one_gesture(self):
+        """游戏记着面板上次的滚动位置：面板停在底部再打开时，按标定拖一下滑块就回到顶上，
+        不逐屏往回滑。"""
+        frames = self._images('402', '404')
+        task = self.task(GameEventsBattleTask)
+        self.set_image(frames['404'])
+        gestures = []
+
+        def drag(x, y, to_x, to_y, *, duration):
+            gestures.append((round(x / 1920, 3), round(y / 1080, 3), round(to_y / 1080, 3), duration))
+            self.set_image(frames['402'])
+        task.swipe = drag
+        self.assertTrue(task._swipe_list_to_top(0.66, 0.25, 0.58, scrollbar=GameEventsBattleTask.PRESET_SCROLLBAR))
+        self.assertEqual(len(gestures), 1)
+        x, y, to_y, duration = gestures[0]
+        self.assertTrue(0.84 < x < 0.855, x)              # 拖的是滑块条
+        self.assertTrue(0.595 < y < 0.62, y)             # 从底部那帧的滑块身上起拖
+        self.assertAlmostEqual(to_y, 0.238, delta=0.01)
+        self.assertEqual(duration, 0.6)
+
+    @requires_local_frames('402', '403', '404', '405')
+    def test_bottom_search_stops_two_swipes_after_the_thumb_stops(self):
+        """从顶部往下找：滑过两屏到底，滑块不再动之后再滑两下收工——一共四下；
+        每轮的文字都在变（回弹抖动），文字判据帮不上忙。"""
+        frames = self._images('402', '403', '404', '405')
+        task = self.task(GameEventsBattleTask)
+        self.set_image(frames['402'])
+        shown = iter(('403', '404', '405'))
+        swipes = []
+
+        def swipe(*args, **kwargs):
+            swipes.append(args)
+            self.set_image(frames[next(shown, '405')])
+        task._swipe = swipe
+        counter = iter(range(100))
+        self.assertTrue(task._swipe_list_to_bottom(
+            0.66, 0.25, 0.58, lambda: ('p', next(counter)), lambda: False,
+            scrollbar=GameEventsBattleTask.PRESET_SCROLLBAR))
+        self.assertEqual(len(swipes), 4)
+        self.assertTrue(all(args[-1] == 0.8 for args in swipes))   # 逐屏慢滑，不是拖滑块
 
     def test_team_switch_receives_the_panel_scrollbar(self):
         """换队把面板滑块的标定传给共享入口：面板开着时不滑动就确认在顶，到底时按滑块收工。"""
