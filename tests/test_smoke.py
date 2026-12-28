@@ -446,7 +446,7 @@ class MigrationAndBootstrapTest(unittest.TestCase):
             self.assertIn(key, keys(t), f"WantedQuestsTask 缺少 {key}")
             self.assertIn(key, t.config_description, f"WantedQuestsTask 缺少 {key} 描述")
 
-        # 活动爬塔（罪狱试炼单副本）：页内「队伍预设」分组名+队伍名+预设换队开关
+        # 当期爬塔：页内「队伍预设」分组名+队伍名+预设换队开关
         # （开关+空名双门统一，默认 True 保留历史「填名即换队」行为）
         t = GameEventsBattleTask(_stub_executor(), None)
         self.assertIn("Team Name", keys(t))

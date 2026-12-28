@@ -272,7 +272,8 @@ class TowerRes3StaminaBranchTest(unittest.TestCase):
         self.assertEqual(task.homes, [1])
 
     def test_lost_challenge_after_a_win_only_finishes_if_tickets_are_spent(self):
-        for page_title, tickets, expected in (('罪狱试炼', 4, False), ('罪狱试炼', 0, True), ('', 0, False)):
+        title = GameEventsBattleTask.EVENT_NAME
+        for page_title, tickets, expected in ((title, 4, False), (title, 0, True), ('', 0, False)):
             with self.subTest(title=page_title, tickets=tickets):
                 task = self._task(mark_at_find=False)
                 remaining = iter((5, tickets))

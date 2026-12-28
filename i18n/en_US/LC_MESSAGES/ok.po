@@ -363,8 +363,8 @@ msgstr "Claim Missions"
 msgid "完成庭院签到并领取礼包屋的每日礼包。"
 msgstr "Complete courtyard check-in and claim the daily gift."
 
-msgid "领取归席补给并连续挑战罪狱试炼。"
-msgstr "Claim the daily event supplies and run the trial."
+msgid "领取活动每日奖励并连续挑战当期爬塔玩法。"
+msgstr "Claim the event's daily reward and grind the current tower battle."
 
 msgid "本次最多打赢的场数。填 0 会打完剩余次数。"
 msgstr "Maximum wins per run. Set to 0 to use all remaining attempts."

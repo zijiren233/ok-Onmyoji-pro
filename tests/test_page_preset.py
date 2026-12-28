@@ -3,6 +3,7 @@
 框架缺失时整模块跳过（与 test_smoke 同门径）。
 """
 import os
+import re
 import sys
 import unittest
 
@@ -147,6 +148,26 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
             name_box=(.2, .4, .5, .6), open_box=(.5, .4, .7, .6), open_re='才能出战'))
         self.assertEqual(t.clicks.count(('box', '金币')), 1)
         self.assertNotIn(('box', '另一队'), t.clicks)
+
+    def test_go_mode_reads_the_unusable_hint_as_an_open_panel(self):
+        """面板刚打开时选中的队伍不满员，「出战」让位给一行提示：面板照样算开着，
+        不在入口上再点一下（再点会把它收起来），照常去点目标队伍。"""
+        t = self._task()
+        t.add_text(.05, .94, '预设')
+        t.add_text(.6, .5, '必须满5人才能出战')
+        t.add_text(.35, .5, '金币')
+        def click(kind, name):
+            if name == '金币':                  # 换到满员的队伍：提示消失，「出战」回来
+                t.texts[:] = [row for row in t.texts if '才能出战' not in row[2]]
+                t.add_text(.33, .92, '出战')
+            elif name == '出战':                # 出战后面板收起
+                t.texts[:] = [row for row in t.texts if row[2] != '出战']
+        t.on_click = click
+        self.assertTrue(t.switch_team_by_page_panel(
+            '金币', entry_text='预设', entry_box=(0, .8, .2, 1), group_box=(0, .4, .2, .6),
+            name_box=(.2, .4, .5, .6), go_box=(.3, .85, .4, .97),
+            open_re=re.compile('才能出战'), open_box=(.5, .4, .7, .6)))
+        self.assertEqual(t.clicks, [('box', '金币'), ('ocr', '出战')])
 
     def test_switch_panel_threads_scrollbar_to_top_only(self):
         from src.tasks.BaseBattleTask import BaseBattleTask

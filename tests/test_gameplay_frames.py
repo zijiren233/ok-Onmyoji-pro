@@ -1,4 +1,4 @@
-"""用游戏截图回放组队、副本、探索和罪狱试炼的页面识别。"""
+"""用游戏截图回放组队、副本和探索的页面识别。"""
 import re
 import time
 from unittest.mock import Mock, patch
@@ -7,18 +7,15 @@ from tests._support import OK_AVAILABLE
 from tests._vision_frames import VisionFrameTest, requires_local_frames
 
 if OK_AVAILABLE:
-    from src.config import config
     from src.feature_boxes import BOX
     from src.tasks.AwakeTask import AwakeTask
     from src.tasks.ExperienceYoukaiTask import ExperienceYoukaiTask
     from src.tasks.ExplorationTask import ExplorationTask
-    from src.tasks.GameEventsBattleTask import GameEventsBattleTask
     from src.tasks.GoryouRealmTask import GoryouRealmTask
     from src.tasks.NianBeastTask import NianBeastTask
     from src.tasks.SekijiTask import SekijiTask
     from src.tasks.SoulZonesTask import SoulZonesTask
     from src.tasks.TrueOrochiTask import TrueOrochiTask
-    from src.tasks.feature_mask import apply_feature_masks
 
 
 class GameplayFrameTest(VisionFrameTest):
@@ -361,21 +358,6 @@ class GameplayFrameTest(VisionFrameTest):
                 self.assert_ocr(task, number, '探索', (0.68, 0.79, 0.93, 0.94), number == '50')
                 self.assertEqual(task._hard_tab_selected(), number == '50')
                 self.assertEqual(task._explore_scan(), {'56': 'monster', '57': 'boss'}.get(number))
-
-    def test_trial_home_and_tickets(self):
-        task = self.task(GameEventsBattleTask)
-        task.executor.config['template_matching'] = config['template_matching']
-        task.wait_ocr = lambda box, match, **kw: task.ocr(box=box, match=match)
-        for number in ('203', '204', '205', '206', '207', '208', '209', '210', '211'):
-            with self.subTest(frame=number):
-                self.set_frame(number)
-                apply_feature_masks(task, ('GameEvents_Entry',))
-                self.assert_template(task, number, 'GameEvents_Entry', task.ENTRY_ICON_BOX,
-                                     number in ('203', '204', '205'), threshold=task.ENTRY_ICON_THRESHOLD)
-                self.assertEqual(task._event_entry_state(), 'home' if number == '206' else None)
-                if number in ('206', '207', '208', '209', '210'):
-                    self.assertEqual(task._read_remaining(),
-                                     {'206': -1, '207': 300, '208': 300, '209': 300, '210': 299}[number])
 
     def test_battle_outcome_and_transition_from_victory_to_rewards(self):
         task = self.task(SoulZonesTask)

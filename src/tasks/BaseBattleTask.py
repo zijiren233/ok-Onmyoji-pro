@@ -195,6 +195,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
 
         点击卡片直接出战的面板使用 open_re 和 open_box 判断开合。
         若入口文字与可点击图标分离，使用 entry_point 点击图标。
+        有「出战」按钮的面板刚打开时，选中的队伍不满员，「出战」会让位给一行提示
+        （如「必须满 5 人才能出战」）：一并传 open_re 和 open_box 认这行提示，面板照样
+        算开着，照常去点目标队伍，不在入口上再点一下把它收起来。
         """
         if go_box is None and (open_re is None or open_box is None):
             raise ValueError("go_box 为空时必须提供 open_re 与 open_box（面板开启判据）")
@@ -202,11 +205,14 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
             return False
         self.invalidate_lineup_lock()
 
+        def unusable_hint():
+            return bool(open_re and self.ocr(match=open_re, box=self.box_of_screen(*open_box)))
+
         def panel_open():
             if go_box is None:
                 return bool(self.ocr(match=open_re, box=self.box_of_screen(*open_box)))
             return bool(self.ocr(match=re.compile(f'^{go_text}$'),
-                                 box=self.box_of_screen(*go_box)))
+                                 box=self.box_of_screen(*go_box))) or unusable_hint()
 
         def close_panel():
             # 面板已关（出战消失）就不碰入口：实测该类入口常显，误点会把面板重新打开
@@ -248,8 +254,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 return False
         if go_box is not None:
             # go 模式再等一次出战按钮；无出战按钮面板已由 panel_open 确认开启
-            if not self.wait_ocr(match=re.compile(f'^{go_text}$'), box=self.box_of_screen(*go_box),
-                                 raise_if_not_found=False, time_out=4):
+            if not unusable_hint() and not self.wait_ocr(
+                    match=re.compile(f'^{go_text}$'), box=self.box_of_screen(*go_box),
+                    raise_if_not_found=False, time_out=4):
                 self.log_warning(f"「{entry_text}」面板没有打开（没看到「{go_text}」按钮）", screenshot=True)
                 return False
 

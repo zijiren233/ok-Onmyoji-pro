@@ -14,7 +14,7 @@ if OK_AVAILABLE:
     from src.tasks.GameEventsBattleTask import GameEventsBattleTask
     from src.tasks.mixins.navigation import HomeNavMixin
     from tests.test_in_home_transient import _Box, _Frame
-    from tests.test_team_hub import FakePrimitives, _make_fake
+    from tests.test_team_hub import FakeBox, FakePrimitives, _make_fake
 
     SUPPLY_X = (0.856, 0.197)      # 归席补给紫粉光 X 实测中心（左缘 0.829）
     WANTED_X = (0.949, 0.150)      # 悬赏封印关闭钮实测中心带 (0.927-0.971, 0.121-0.182)
@@ -237,154 +237,238 @@ class ScenePageReturnHomeTest(unittest.TestCase):
 
 
 @_requires_ok
-class EventPageSettleLoopTest(unittest.TestCase):
+class TowerEntryFlowTest(unittest.TestCase):
+    """当期爬塔的进入流程：庭院入口按皮肤定位置、以活动页出现为准；每日奖励的卷轴和面板
+    收掉后停在活动首页；活动首页按「战斗」标签找爬塔卡片。"""
+
+    CLASSIC = (0.375, 0.36)                # 经典庭院入口矩形的中心
+    FOX = (0.715, 0.47)                    # 狐栖归处入口矩形的中心
+    HOME = [(0.5, 0.5, 'Home_Town')]
+    CARD = (0.086, 0.58, '战斗')           # 活动首页「战斗」标签
+    NAME = (0.112, 0.585, '安可合战')      # 标签旁的爬塔卡片名
+    X = (0.88, 0.15, 'Daily_New_Cancel')   # 每日奖励面板右上角的叉叉
+
     def setUp(self):
-        class FakeEvent(FakePrimitives, GameEventsBattleTask):
+        class FakeTower(FakePrimitives, GameEventsBattleTask):
             frame = None
 
-        task = self.task = FakeEvent()
+        task = self.task = FakeTower()
         task.frame = _Frame()
-        task.features = [(0.708, 0.437, 'GameEvents_Entry')]
+        task.features = list(self.HOME)
         task.infos = []
         task.warnings = []
         task.log_info = lambda msg, **kw: task.infos.append(msg)
         task.log_warning = lambda msg, **kw: task.warnings.append(msg)
         self.now = 0.0
         task.sleep = self._advance
-
-        clock = mock.patch.object(ge_module.time, 'monotonic', lambda: self.now)
-        masks = mock.patch.object(ge_module, 'apply_feature_masks')
-        self.enterContext(clock)
+        self.enterContext(mock.patch.object(ge_module.time, 'monotonic', lambda: self.now))
         self.enterContext(mock.patch.object(ge_module.time, 'time', lambda: self.now))
-        self.enterContext(masks)
 
     def _advance(self, seconds):
         self.now += seconds
 
-    def test_late_reward_and_supply_use_their_own_budget(self):
-        task = self.task
+    def _task_on_skin(self, skin):
+        """In_Home 认出的庭院：1 经典庭院、2 狐栖归处（真实框架里是全局属性）。"""
+        self.enterContext(mock.patch.object(GameEventsBattleTask, 'home_ui',
+                                            new_callable=mock.PropertyMock, return_value=skin))
+        return self.task
+
+    def test_entry_position_follows_the_courtyard_skin(self):
+        for skin, point in ((1, self.CLASSIC), (2, self.FOX)):
+            with self.subTest(skin=skin):
+                task = self._task_on_skin(skin)
+                task.clicks = []
+                task.on_click = lambda kind, key: setattr(task, 'texts', [self.CARD, self.NAME])
+                self.assertTrue(task.event_page())
+                self.assertEqual(task.clicks, [('rel', point)])
+
+    def test_a_dead_position_is_replaced_by_the_next_one(self):
+        task = self._task_on_skin(1)
+
+        def on_click(kind, key):
+            if key == self.FOX:                    # 经典庭院的位置没反应，另一个位置才打开
+                task.texts = [self.CARD, self.NAME]
+
+        task.on_click = on_click
+        self.assertTrue(task.event_page())
+        self.assertEqual(task.clicks, [('rel', self.CLASSIC)] * 2 + [('rel', self.FOX)])
+        self.assertTrue(any('换一个位置再试' in m for m in task.infos))
+
+    def test_a_click_that_opened_another_page_is_not_repeated(self):
+        """第一下点开了别的页面：不在那个页面上接着点，先回庭院再换位置。"""
+        task = self._task_on_skin(1)
+        backs = []
+
+        def on_click(kind, key):
+            if key == self.CLASSIC:
+                task.features = []                 # 庭院特征没了
+                task.texts = [(0.5, 0.5, '别的页面')]
+            else:
+                task.texts = [self.CARD, self.NAME]
+
+        def back_home():
+            backs.append(1)
+            task.features = list(self.HOME)
+            return True
+
+        task.on_click = on_click
+        task.Back_Home = back_home
+        self.assertTrue(task.event_page())
+        self.assertEqual(task.clicks, [('rel', self.CLASSIC), ('rel', self.FOX)])
+        self.assertEqual(backs, [1])
+
+    def test_a_slow_event_page_is_waited_for_before_giving_up(self):
+        """点完入口人已离开庭院、活动的页面却迟迟不出：不在它上面补点，多等一会儿。"""
+        task = self._task_on_skin(1)
+        clock = []
+
+        def wait_until(condition, time_out=0, **_):
+            for _ in range(6):
+                if hit := condition():
+                    return hit
+                task.sleep(0.4)
+            return None
+
+        def sleep(seconds):
+            clock.append(seconds)
+            if sum(clock) >= 4.0:                # 等过了第一轮窗口和庭院复查，活动首页才出来
+                task.texts = [self.CARD, self.NAME]
+
+        task.on_click = lambda kind, key: setattr(task, 'features', [])
+        task.wait_until, task.sleep = wait_until, sleep
+        self.assertTrue(task.event_page())
+        self.assertEqual(task.clicks, [('rel', self.CLASSIC)])
+
+    def test_dead_positions_everywhere_fail_with_evidence(self):
+        task = self._task_on_skin(1)
+        self.assertFalse(task.event_page())
+        self.assertEqual(task.clicks, [('rel', self.CLASSIC)] * 2 + [('rel', self.FOX)] * 2)
+        self.assertEqual(task.warnings, ['未能从庭院打开活动入口'])
+
+    def test_daily_reward_and_panel_are_cleared_before_the_home_counts(self):
+        """进去时活动的页面还在加载：奖励卷轴晚一拍才出，点掉后每日奖励面板还盖着首页，
+        再点右上角的叉叉，爬塔卡片露出来才算到了首页。"""
+        task = self._task_on_skin(2)
         task.ENTRY_SETTLE_SECONDS = 2
         task.POPUP_SETTLE_SECONDS = 4
-        visible = {"reward_shown": False}
+
+        late = []
 
         def sleep(seconds):
             self._advance(seconds)
-            if self.now >= 1 and not visible["reward_shown"]:
-                visible["reward_shown"] = True
-                task.add_text(0.5, 0.34, '获得奖励')
+            if self.now >= 1 and not late:
+                late.append(1)                       # 页面加载完，奖励卷轴这才出来
+                task.add_text(0.499, 0.338, '获得奖励')
 
-        def on_click(kind, point):
-            if kind == 'feature':
-                task.features.clear()
-            elif point[0] < 0.7:
-                task.remove_text('获得奖励')
-                task.add_text(0.24, 0.36, '归席补给')
-                task.add_text(0.18, 0.65, '罪狱试炼（战斗）')
-                self._advance(1)
-            else:
-                task.remove_text('归席补给')
-                self._advance(1)
+        def wait_until(condition, time_out=0, **_):
+            for _ in range(6):                     # 桩的等待也走假时钟，加载中的页面才会晚到
+                if hit := condition():
+                    return hit
+                task.sleep(0.4)
+            return None
+
+        def on_click(kind, key):
+            if kind == 'rel' and key == self.FOX:
+                task.features = []                 # 离开庭院，活动的页面加载中
+            elif kind == 'rel':
+                task.remove_text('获得奖励')        # 点卷轴空白：卷轴消失，面板留着
+                task.features = [self.X]
+            elif kind == 'feature':
+                task.features = []                 # 点叉叉：面板关掉，首页露出来
+                task.texts = [self.CARD, self.NAME]
 
         task.sleep = sleep
+        task.wait_until = wait_until
         task.on_click = on_click
         self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [
-            ('feature', 'GameEvents_Entry'),
-            ('rel', (0.5, 0.6)),
-            ('rel', (0.85, 0.195)),
-        ])
-        self.assertGreater(self.now, task.ENTRY_SETTLE_SECONDS)
+        self.assertEqual(task.clicks, [('rel', self.FOX), ('rel', (0.5, 0.6)),
+                                       ('feature', 'Daily_New_Cancel')])
+        self.assertTrue(any('已领取每日奖励' in m for m in task.infos))
 
-    def test_settle_deadline_fails_fast(self):
-        task = self.task
-        task.on_click = lambda kind, key: task.features.clear()
-        task.ENTRY_SETTLE_SECONDS = 2
-        self.assertFalse(task.event_page())
-        self.assertLessEqual(self.now, task.ENTRY_SETTLE_SECONDS + 1)   # 两轮消失确认多耗约一轮间隔
-        self.assertEqual([c for c in task.clicks if c[0] == 'feature'],
-                         [('feature', 'GameEvents_Entry')])             # 图标持续消失=转场，不补点
-        self.assertIn('点了活动入口但没等到活动主界面', task.warnings)
-
-    def test_single_frame_icon_miss_keeps_reclick_alive(self):
-        task = self.task
-        real_find = task.find_one
-        probe = {"n": 0}
-
-        def find_one(names, box=None, threshold=0, **kw):
-            probe["n"] += 1
-            if probe["n"] == 1:          # 首轮误报图标消失（漂移/遮挡/窗口抖动）
-                return None
-            return real_find(names, box=box, threshold=threshold, **kw)
-
-        task.find_one = find_one
-
-        def on_click(kind, key):
-            if kind == 'feature' and task.clicks.count((kind, key)) == 2:
-                task.add_text(0.18, 0.65, '罪狱试炼（战斗）')
-
-        task.on_click = on_click
-        self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [('feature', 'GameEvents_Entry')] * 2)   # 单帧误报不短路补点
-
-    def test_event_and_trial_entries_retry_only_while_the_source_is_visible(self):
-        task = self.task
-        def on_click(kind, key):
-            if task.clicks.count((kind, key)) != 2:
-                return
-            if key == 'GameEvents_Entry':
-                task.features.clear()
-                task.add_text(0.18, 0.65, '罪狱试炼')
-            else:
-                task.remove_text('罪狱试炼')
-                task.add_text(0.16, 0.05, '罪狱试炼')
-        task.on_click = on_click
-        self.assertTrue(task.event_page())
-        self.assertTrue(task.trial_page())
-        self.assertTrue(task.trial_page())
-        self.assertEqual(task.clicks, [('feature', 'GameEvents_Entry')] * 2 + [('ocr', '罪狱试炼')] * 2)
-
-    def test_challenge_requires_a_click_and_rechecks_stamina_before_retry(self):
-        task = self.task
-        task.add_text(0.91, 0.88, '挑战')
-        task._stamina_recent = lambda: bool(task.clicks)
-        self.assertFalse(task._start_challenge())
-        self.assertEqual(task.clicks, [('ocr', '挑战')])
-        task._stamina_recent = lambda: False
-        task.texts.clear()
-        self.assertFalse(task._start_challenge())
-        self.assertEqual(task.clicks, [('ocr', '挑战')])
-
-    def test_stuck_supply_exhausts_popup_budget(self):
-        task = self.task
+    def test_stuck_daily_panel_exhausts_its_budget(self):
+        task = self._task_on_skin(1)
         task.POPUP_SETTLE_SECONDS = 2
-        task.add_text(0.24, 0.36, '归席补给')
-        task.on_click = lambda kind, point: self._advance(1)
+        task.features = [self.X]
+        task.on_click = lambda kind, key: self._advance(1)
         self.assertFalse(task._wait_for_event_home())
-        self.assertEqual(len(task.clicks), 2)
-        self.assertIn('归席补给弹窗未能关闭', task.warnings)
+        self.assertEqual(task.clicks, [('feature', 'Daily_New_Cancel')] * 2)
+        self.assertIn('每日奖励面板未能关闭', task.warnings)
 
-    def test_combined_scan_prefers_foreground_and_checks_position(self):
-        task = self.task
-        task.add_text(0.18, 0.65, '罪狱试炼（战斗）')
-        task.add_text(0.499, 0.217, '获得奖励')
-        task.add_text(0.25, 0.35, '归席补给')
-        task.add_text(0.5, 0.6, '归席补给')
+    def test_home_without_popups_needs_no_click(self):
+        task = self._task_on_skin(1)
+        task.texts = [self.CARD, self.NAME]
+        self.assertTrue(task._wait_for_event_home())
+        self.assertEqual(task.clicks, [])
 
-        with mock.patch.object(task, "ocr", wraps=task.ocr) as ocr:
-            self.assertEqual(task._event_entry_state(), "reward")
-            ocr.assert_called_once()
-        task.remove_text('获得奖励')
-        self.assertEqual(task._event_entry_state(), "supply")
-        task.texts.remove((0.25, 0.35, '归席补给'))
-        self.assertEqual(task._event_entry_state(), "home")
+    def test_entry_state_prefers_the_foreground(self):
+        task = self._task_on_skin(1)
+        task.texts = [self.CARD, self.NAME, (0.499, 0.338, '获得奖励')]
+        task.features = list(self.HOME) + [self.X]
+        with mock.patch.object(task, 'ocr', wraps=task.ocr) as ocr:
+            self.assertEqual(task._event_entry_state(), 'reward')
+            ocr.assert_called_once()               # 卷轴在场就不再往下认
+        task.texts.pop()
+        self.assertEqual(task._event_entry_state(), 'panel')
+        task.features = list(self.HOME)
+        self.assertEqual(task._event_entry_state(), 'home')
+        task.texts = []
+        self.assertIsNone(task._event_entry_state())
 
-    def test_remaining_count_uses_preview_before_ticket_counter(self):
-        task = self.task
+    def test_tower_card_is_the_name_beside_the_battle_label(self):
+        task = self._task_on_skin(1)
+        far = (0.45, 0.5, '战斗')                  # 远处另有一张「战斗」卡片
+        task.texts = [far, self.CARD, self.NAME]
+        self.assertEqual(task._tower_card().name, '安可合战')   # 名字旁边的那张：点名字
+        task.texts = [far, self.CARD]
+        self.assertIsNone(task._tower_card())                  # 两张标签都对不上名字：不猜
+        task.texts = [self.CARD]
+        self.assertEqual(task._tower_card().name, '战斗')      # 名字没读出来：只有一张标签就点它
+        task.texts = [self.NAME]
+        self.assertEqual(task._tower_card().name, '安可合战')  # 标签没读出来：点名字
+
+    def test_tower_page_clicks_the_card_and_confirms_by_the_title(self):
+        task = self._task_on_skin(1)
+        task.texts = [self.CARD, self.NAME]
+
+        def on_click(kind, key):
+            if kind == 'box':
+                task.texts = [(0.16, 0.05, '安可合战')]         # 进了玩法页：左上角标题
+
+        task.on_click = on_click
+        self.assertTrue(task.tower_page())
+        self.assertEqual(task.clicks, [('box', '安可合战')])
+        self.assertTrue(task.tower_page())                     # 已经在玩法页：一下都不点
+        self.assertEqual(task.clicks, [('box', '安可合战')])
+
+    def test_remaining_count_comes_from_the_preview_line_only(self):
+        task = self._task_on_skin(1)
         task.add_text(0.2, 0.86, '剩余 3 次')
-        task.add_text(0.6, 0.06, '4')
+        task.add_text(0.6, 0.06, '4')                          # 顶栏计数器是别的货币
         self.assertEqual(task._read_remaining(), 3)
         task.remove_text('剩余 3 次')
-        self.assertEqual(task._read_remaining(), 4)
+        self.assertEqual(task._read_remaining(), -1)
+
+    def test_preset_entry_is_cut_out_of_the_label_row(self):
+        """底部一排按钮的文字被连读成一行：按字数把「队伍预设」占的一段切出来，图标在它正上方。"""
+        task = self._task_on_skin(1)
+
+        def row(cx, cy, text, width):
+            task.ocr = lambda box=None, match=None, **kw: [FakeBox(cx, cy, text, w=width)]
+
+        row(0.6915, 0.843, '牌札加成 协战 队伍预设式神录', 505)
+        (left, top, right, bottom), (x, y) = task._preset_entry()
+        self.assertAlmostEqual(x, 0.722, delta=0.003)
+        self.assertAlmostEqual(y, task.PRESET_ENTRY_ICON_Y)
+        self.assertTrue(left < x < right)
+        self.assertEqual((top, bottom), (task.PRESET_LABEL_ROW_BOX[1], task.PRESET_LABEL_ROW_BOX[3]))
+        row(0.664, 0.855, '加成队伍预设', 242)                 # 和左边的「加成」连读
+        _box, (x, y) = task._preset_entry()
+        self.assertAlmostEqual(x, 0.685, delta=0.003)
+        row(0.689, 0.853, '人伍预设', 127)                      # OCR 把「队」读成「人」
+        _box, (x, y) = task._preset_entry()
+        self.assertAlmostEqual(x, 0.689, delta=0.003)
+        row(0.6, 0.845, '牌札加成 协战', 300)
+        self.assertIsNone(task._preset_entry())
 
 
 @_requires_ok
@@ -408,7 +492,7 @@ class BattleLoopLineupLockReuseTest(unittest.TestCase):
         task.info_set = lambda *a, **k: None
         task.sleep = lambda s: None
         task._read_remaining = lambda: rounds
-        task._select_trial_team = lambda: True
+        task._select_tower_team = lambda: True
         task._start_challenge = lambda: True
         task.Find_finish = lambda bt: 1
         task._dismiss_continue_screens = lambda **k: True

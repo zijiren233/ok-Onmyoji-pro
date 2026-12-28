@@ -6,30 +6,38 @@ from ok import TaskDisabledException
 from src.task_settings import configure_preset_settings
 from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.stop_navigation import default_return_action, queue_return_home
-from src.tasks.feature_mask import apply_feature_masks
 
-_TITLE_RE = re.compile('罪狱试炼')
+_CARD_LABEL = '战斗'
 _REMAIN_RE = re.compile(r'剩余\s*(\d+)\s*次')
-_TICKET_RE = re.compile(r'^\d+$')
 _CHALLENGE_RE = re.compile('挑战')
-_EVENT_HOME_RE = re.compile('罪狱试炼|牌中幻境')
-_SUPPLY_RE = re.compile('归席补给')
-_ENTRY_RE = re.compile('罪狱试炼|牌中幻境|获得奖励|归席补给')
+_PRESET_ENTRY_RE = re.compile('[队人]?伍预设')     # OCR 有时把「队」读成「人」、有时把它丢了
+_PRESET_HINT_RE = re.compile('才能出战')
+
+
+def _squash(text):
+    return re.sub(r'\s', '', text or '')
 
 
 class GameEventsBattleTask(BaseBattleTask):
+    """当期爬塔。各期活动的流程相同：从庭院进活动 → 领每日首次进入的奖励 → 进活动里带
+    「战斗」标签的爬塔玩法 → 按剩余次数连战。换活动只改 EVENT_NAME。"""
     COUNT_DRIVEN = False
-    README = """## 罪狱试炼
-从庭院蓝鸟入口进入活动并自动领取当日「归席补给」。任务只打「罪狱试炼」。
+    # 当期爬塔玩法的名字：活动首页的卡片上、玩法页左上角的标题里都是它。说明、流程图和
+    # 识别都从它来；首页的入口卡片按旁边的「战斗」标签找，名字用来复核。
+    EVENT_NAME = "安可合战"
+    README = f"""## 当期爬塔
+从庭院的活动入口进入当期活动（现在是「{EVENT_NAME}」），每日首次进入时弹出的奖励会自动领取，
+然后连战活动里带「战斗」标签的爬塔玩法。
 ## 设置
 - 《挑战次数》限制本次胜场数。填 0 会打完剩余次数。如果读不到剩余次数，只有设置了正数才会开始挑战。
-- 开启《预设换队》并填写《队伍名》，即可从试炼页的「队伍预设」选择阵容。《分组名》留空时使用面板当前选中的分组。
+- 开启《预设换队》并填写《队伍名》，即可从玩法页的「队伍预设」选择阵容。《分组名》留空时使用面板当前选中的分组。
 - 保留当前阵容时，《队伍名》留空即可。单场经常超时时，可调高《战斗耗时》。
 ## 停止条件
 胜利会扣除一次挑战次数。战败后会重试，连续失败三场、体力不足或达到本次胜场上限时结束。"""
     FLOW_CHART = [
-        ("start", "从庭院进入活动"),
-        ("step", "领取当日归席补给，进入「罪狱试炼」"),
+        ("start", "从庭院的活动入口进入当期活动"),
+        ("step", "领取每日首次进入的奖励", "当天不是首次进入时没有这一步"),
+        ("step", f"进入活动里带「战斗」标签的「{EVENT_NAME}」"),
         ("step", "读取剩余次数，按设置选队"),
         ("loop", "按剩余次数和挑战次数连战", [
             ("step", "锁定阵容并挑战"),
@@ -38,34 +46,41 @@ class GameEventsBattleTask(BaseBattleTask):
         ("end", "返回庭院"),
     ]
 
-    # 蒙版排除蓝鸟周围的动画背景。阈值需同时覆盖不同帧的蓝鸟，并排除活动首页。
-    ENTRY_ICON_BOX = (0.30, 0.20, 0.80, 0.55)
-    ENTRY_ICON_THRESHOLD = 0.55
-    EVENT_MAIN_BOX = (0.13, 0.26, 0.27, 0.78)
-    ENTRY_ANCHORS_BOX = (0.06, 0.17, 0.72, 0.78)
+    # 庭院里活动入口（悬浮的圆形图标）的位置随庭院皮肤变，图标图案每期活动都换：不认图案
+    # 只认位置，点完以活动页出现为准。键是 In_Home 认出的庭院（1 经典庭院、2 狐栖归处），
+    # 当前皮肤的位置排在前面，另一个排在后面兜底。
+    ENTRY_RECTS = {
+        1: ((0.345, 0.325, 0.405, 0.395),),  # 焕新和原始两种镜头在同一处，图标会上下小幅浮动
+        2: ((0.69, 0.44, 0.74, 0.50),),
+    }
+    ENTRY_CLICK_SECONDS = 6               # 点一下入口等活动的页面出来；没出来补点一次
     ENTRY_SETTLE_SECONDS = 10
     POPUP_SETTLE_SECONDS = 8
     CLAIM_REWARD_CLICK = (0.42, 0.57, 0.58, 0.63)
-    SUPPLY_TITLE_BOX = (0.06, 0.24, 0.44, 0.48)
-    SUPPLY_CLOSE_RECT = (0.82, 0.15, 0.88, 0.24)
+    # 每日奖励面板盖着首页时右上角的叉叉（悬赏封印关闭钮和更旧的归席补给 X 都在这一带）
+    CANCEL_X_BOX = (0.80, 0.05, 1.0, 0.28)
 
-    TRIAL_CARD_BOX = (0.14, 0.52, 0.22, 0.78)
+    # 活动首页左侧一列是各玩法的卡片：竖排的大字名字旁边带一个小字标签，爬塔是「战斗」
+    CARD_SEARCH_BOX = (0.0, 0.2, 0.5, 0.95)
     TITLE_BOX = (0.10, 0.01, 0.24, 0.09)
-    TICKET_PILL_BOX = (0.545, 0.02, 0.67, 0.09)
     REMAIN_BOX = (0.0, 0.83, 0.60, 0.90)
     CHALLENGE_BOX = (0.85, 0.81, 0.97, 0.95)
     LOCK_BOX = (0.60, 0.88, 0.66, 0.99)
-    PRESET_ENTRY_BOX = (0.656, 0.77, 0.726, 0.88)
-    PRESET_ENTRY_POINT = (0.685, 0.802)  # 图标中心；文字位置偏下，点击容易落空。
-    PRESET_GROUP_BOX = (0.395, 0.19, 0.49, 0.73)
+    # 玩法页底部一排按钮（加成、协战、队伍预设、式神录）：各期的先后和间距都会变，文字又常被
+    # 连读成一行，入口按「队伍预设」四个字在行里的位置定位，点它上方的图标。
+    PRESET_LABEL_ROW_BOX = (0.54, 0.78, 0.84, 0.88)
+    PRESET_ENTRY_ICON_Y = 0.797
+    PRESET_GROUP_BOX = (0.395, 0.19, 0.53, 0.73)
     PRESET_NAME_BOX = (0.49, 0.19, 0.83, 0.66)
-    PRESET_GO_BOX = (0.585, 0.66, 0.70, 0.75)  # 面板「出战」按钮（337 实帧 0.596-0.677, 0.674-0.731）
+    PRESET_GO_BOX = (0.585, 0.66, 0.75, 0.75)
+    PRESET_HINT_BOX = (0.54, 0.64, 0.86, 0.77)   # 选中的队伍不满员时「出战」让位给一行提示
     MAX_LOSE_STREAK = 3
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "活动-战斗-当期爬塔"
-        self.description = "领取归席补给并连续挑战罪狱试炼。"
+        # 说明不带活动名：换活动时 gettext 目录不用跟着改（活动名只出现在 README 和流程图里）
+        self.description = "领取活动每日奖励并连续挑战当期爬塔玩法。"
         self.default_config.update({
             "AttackNumber": 0,
             "BattleTime": 300,
@@ -82,6 +97,11 @@ class GameEventsBattleTask(BaseBattleTask):
             "Team Name": "「队伍预设」中的队伍名。留空时使用当前阵容。",
         })
 
+    @property
+    def _title_re(self):
+        # 字与字之间容得下 OCR 插进来的空白
+        return re.compile(r'\s*'.join(re.escape(ch) for ch in self.EVENT_NAME))
+
     def run(self):
         self._humanize_reset()
         t0 = time.time()
@@ -91,7 +111,7 @@ class GameEventsBattleTask(BaseBattleTask):
             self.in_home_and_back()
             if not self.event_page():
                 return False
-            if not self.trial_page():
+            if not self.tower_page():
                 return False
             entered_battle = True
             return self.battle()
@@ -99,37 +119,50 @@ class GameEventsBattleTask(BaseBattleTask):
             queue_return_home(self, owner, default_return_action, self.name)
             raise
         finally:
-            # battle() 自行返回庭院。
+            # battle() 自身返回庭院。
             if not entered_battle:
                 self._back_home_after_task()
             self.log_summary(t0, "活动小结")
 
+    # ---------- 庭院 → 活动 ----------
+
     def event_page(self):
-        """从庭院进入活动首页，并处理每日领票弹窗。"""
+        """从庭院进入活动：按庭院皮肤给出的位置点活动入口，以活动页出现为准；没进去就先回
+        庭院再换下一个位置。进去后收掉每日奖励，停在活动首页。"""
         self.info_set("步骤", "进活动入口")
-        feature = "GameEvents_Entry"
-        apply_feature_masks(self, (feature,))
-        entry_box = self.box_of_screen(*self.ENTRY_ICON_BOX)
-        threshold = self.ENTRY_ICON_THRESHOLD
-        clicked = False
+        rects = self._entry_rects()
+        for index, rect in enumerate(rects):
+            if self._click_event_entry(rect):
+                return self._wait_for_event_home()
+            if index == len(rects) - 1:
+                break
+            # 这一下没点开（点开了别的页面就先回庭院），换下一个位置再试
+            if not self._home_visible(time_out=1) and not self.Back_Home():
+                break
+            self.log_info("这个位置没点开活动入口，换一个位置再试")
+        self.log_warning("未能从庭院打开活动入口", screenshot=True)
+        return False
 
-        def click_icon():
-            nonlocal clicked
-            if self.wait_click_feature(feature, threshold=threshold, box=entry_box, time_out=3 if clicked else 6,
-                                       raise_if_not_found=False, after_sleep=2):
-                clicked = True
+    def _entry_rects(self):
+        skin = getattr(self, 'home_ui', 0)
+        order = [skin] + [key for key in self.ENTRY_RECTS if key != skin]
+        return [rect for key in order for rect in self.ENTRY_RECTS.get(key, ())]
 
-        def transition_started():
-            if self._event_entry_state() is not None:
+    def _click_event_entry(self, rect):
+        """点一下活动入口并等活动的页面出来（奖励卷轴、每日奖励面板、首页都算）。
+        没出来补点一次；第一下点开后人已不在庭院的就不补点——活动的页面可能只是加载得慢，
+        再等一小会儿，还没有才交给调用方回庭院。"""
+        for attempt in range(2):
+            self.click_rect_random(rect, after_sleep=1.5)
+            if self.wait_until(lambda: self._event_entry_state() is not None,
+                               time_out=self.ENTRY_CLICK_SECONDS, settle_time=0, raise_if_not_found=False):
                 return True
-            return clicked and not self.find_one(feature, threshold=threshold, box=entry_box)
-
-        # 图标消失是消失类信号：连续两轮不在场才认定已转场，单帧误报仍有补点机会
-        if not self.click_entry_confirm(click_icon, transition_started, window=5,
-                                        signal='disappear', gone_rounds=2):
-            self.log_warning("未能从庭院打开活动入口", screenshot=True)
-            return False
-        return self._wait_for_event_home()
+            if not self._home_visible(time_out=1):
+                return bool(self.wait_until(lambda: self._event_entry_state() is not None,
+                                            time_out=3, settle_time=0, raise_if_not_found=False))
+            if attempt == 0:
+                self.log_info("活动入口首点未生效，补点一次")
+        return False
 
     def _wait_for_event_home(self):
         deadline = time.monotonic() + self.ENTRY_SETTLE_SECONDS
@@ -143,17 +176,20 @@ class GameEventsBattleTask(BaseBattleTask):
 
             if page:
                 if popup_budget <= 0:
-                    self.log_warning("归席补给弹窗未能关闭", screenshot=True)
+                    self.log_warning("每日奖励面板未能关闭", screenshot=True)
                     return False
                 start = time.monotonic()
                 if page == "reward":
-                    closed = self.dismiss_reward_scroll(tap_rect=self.CLAIM_REWARD_CLICK, attempts=1)
+                    closed = self.dismiss_reward_scroll(tap_rect=self.CLAIM_REWARD_CLICK, attempts=1,
+                                                        what="活动每日奖励")
                     if closed is True:
-                        self.log_info("已领取归席补给")
+                        self.log_info("已领取每日奖励")
                     elif closed is None:
                         self.sleep(1)
                 else:
-                    self.click_rect_random(self.SUPPLY_CLOSE_RECT, after_sleep=1)
+                    self.wait_click_feature(['Daily_New_Cancel', 'Cancel_Old'], threshold=0.7,
+                                            box=self.box_of_screen(*self.CANCEL_X_BOX),
+                                            raise_if_not_found=False, time_out=2, after_sleep=1)
                 action_time = time.monotonic() - start
                 deadline += min(action_time, popup_budget)
                 popup_budget -= action_time
@@ -167,37 +203,68 @@ class GameEventsBattleTask(BaseBattleTask):
         return False
 
     def _event_entry_state(self):
+        """进活动后落在哪一页：'reward' 奖励卷轴 / 'panel' 每日奖励面板盖着首页 /
+        'home' 活动首页（爬塔卡片可见）/ None 都不是。透明面板上可能同时读到背景的卡片，
+        前景优先。"""
         frame = self.frame
         if frame is None:
             return None
-        height, width = frame.shape[:2]
-        hits = self.ocr(match=_ENTRY_RE, box=self.box_of_screen(*self.ENTRY_ANCHORS_BOX),
-                        frame=frame, target_height=min(height, 720))
-        # 透明弹窗上可能同时读到背景卡名。始终先处理前景。
-        for page, pattern, (left, top, right, bottom) in (
-                ("reward", self.REWARD_SCROLL_RE, self.REWARD_SCROLL_BOX),
-                ("supply", _SUPPLY_RE, self.SUPPLY_TITLE_BOX),
-                ("home", _EVENT_HOME_RE, self.EVENT_MAIN_BOX)):
-            for hit in hits:
-                x, y = (hit.x + hit.width / 2) / width, (hit.y + hit.height / 2) / height
-                if left <= x <= right and top <= y <= bottom and pattern.search(hit.name):
-                    return page
-        return None
+        if self.ocr(match=self.REWARD_SCROLL_RE, box=self.box_of_screen(*self.REWARD_SCROLL_BOX), frame=frame):
+            return 'reward'
+        if self.find_one(['Daily_New_Cancel', 'Cancel_Old'], threshold=0.7,
+                         box=self.box_of_screen(*self.CANCEL_X_BOX), frame=frame):
+            return 'panel'
+        return 'home' if self._tower_card(frame) is not None else None
 
-    def trial_page(self):
-        self.info_set("步骤", "进罪狱试炼")
+    # ---------- 活动首页 → 爬塔玩法 ----------
+
+    def tower_page(self):
+        """从活动首页进爬塔玩法：点带「战斗」标签的卡片，以左上角标题换成活动名为准。"""
+        self.info_set("步骤", f"进{self.EVENT_NAME}")
         # 首页文字会先于按钮完成加载。
         self.sleep(1)
-        card_box = self.box_of_screen(*self.TRIAL_CARD_BOX)
         title_box = self.box_of_screen(*self.TITLE_BOX)
-        if not self.click_entry_confirm(
-                lambda: self.wait_click_ocr(match=_TITLE_RE, box=card_box, time_out=3,
-                                            raise_if_not_found=False, after_sleep=1.5),
-                lambda: self.ocr(match=_TITLE_RE, box=title_box), window=6):
-            self.log_warning("未进入罪狱试炼", screenshot=True)
+
+        def click_card():
+            card = self._tower_card()
+            if card is not None:
+                self.click_box(card, after_sleep=1.5)
+
+        if not self.click_entry_confirm(click_card, lambda: bool(self.ocr(match=self._title_re, box=title_box)),
+                                        window=6):
+            self.log_warning(f"未进入{self.EVENT_NAME}", screenshot=True)
             return False
-        self.log_info("进入罪狱试炼")
+        self.log_info(f"进入{self.EVENT_NAME}")
         return True
+
+    def _tower_card(self, frame=None):
+        """活动首页上爬塔玩法的卡片，返回点击框；找不到返回 None。卡片是竖排的大字名字，
+        旁边带小字标签「战斗」：名字和标签一起读到就点名字；名字没读出来而「战斗」标签只有
+        一张时点标签，反过来只读到名字也一样；「战斗」标签不止一张又对不上名字的不猜。"""
+        frame = self.frame if frame is None else frame
+        if frame is None:
+            return None
+        hits = self.ocr(box=self.box_of_screen(*self.CARD_SEARCH_BOX), frame=frame) or []
+        labels = [hit for hit in hits if _CARD_LABEL == _squash(hit.name)]
+        names = [hit for hit in hits if self.EVENT_NAME == _squash(hit.name)]
+        height, width = frame.shape[:2]
+        for label in labels:
+            name = next((hit for hit in names if self._side_by_side(hit, label, width, height)), None)
+            if name is not None:
+                return name
+        if labels and not names and len(labels) == 1:
+            return labels[0]
+        return names[0] if names and not labels else None
+
+    @staticmethod
+    def _side_by_side(name, label, width, height):
+        """两个文字框纵向有重叠、横向挨着（标签贴在名字的任意一侧）。"""
+        label_bottom = (label.y + label.height) / height
+        name_bottom = (name.y + name.height) / height
+        gap = max(label.x - name.x - name.width, name.x - label.x - label.width) / width
+        return min(label_bottom, name_bottom) > max(label.y / height, name.y / height) and gap < 0.06
+
+    # ---------- 连战 ----------
 
     def battle(self):
         """按剩余次数挑战，结束后返回庭院。"""
@@ -213,8 +280,8 @@ class GameEventsBattleTask(BaseBattleTask):
             limit = min(x for x in (tickets, cap) if x > 0)
             self.log_info(f"剩余次数 {tickets if tickets >= 0 else '未知'}，本次最多打 {limit} 场")
 
-            self.info_set("步骤", "罪狱试炼准备")
-            if not self._select_trial_team():
+            self.info_set("步骤", f"{self.EVENT_NAME}准备")
+            if not self._select_tower_team():
                 self.log_warning("未能选中队伍预设")
                 return False
 
@@ -233,7 +300,7 @@ class GameEventsBattleTask(BaseBattleTask):
                     if self._stamina_recent():
                         self._stamina_quit("爬塔")
                         break
-                    return bool(self.ocr(match=_TITLE_RE, box=self.box_of_screen(*self.TITLE_BOX))
+                    return bool(self.ocr(match=self._title_re, box=self.box_of_screen(*self.TITLE_BOX))
                                 and self._read_remaining() == 0)
 
                 self.prepare_battle(first_battle=first_battle)
@@ -252,7 +319,7 @@ class GameEventsBattleTask(BaseBattleTask):
                     cleared += 1
                     lose_streak = 0
                     self.log_info(f"第 {cleared} 场战斗胜利，本次上限 {limit} 场")
-                if not self._dismiss_continue_screens(what="罪狱试炼奖励弹窗", probe_time_out=0.7):
+                if not self._dismiss_continue_screens(what=f"{self.EVENT_NAME}奖励弹窗", probe_time_out=0.7):
                     return False
                 if cleared < limit and lose_streak < self.MAX_LOSE_STREAK:
                     self._grind_rest("爬塔")
@@ -263,20 +330,40 @@ class GameEventsBattleTask(BaseBattleTask):
         finally:
             self._back_home_after_task()
 
-    def _select_trial_team(self):
+    def _select_tower_team(self):
         team_name = self._preset_swap_team()
         if not team_name:
             return True
         self.info_set("步骤", "队伍预设")
-        # 改版面板=玩家预设列表 + 「出战」按钮：开合判据用出战按钮（「才能出战」注释
-        # 只在预设不满足条件时出现，预设全有效时面板开着也判定不到）。OCR 有时将「队」读成「人」。
+        entry = self._preset_entry()
+        if entry is None:
+            self.log_warning("玩法页上没找到「队伍预设」入口", screenshot=True)
+            return False
+        entry_box, entry_point = entry
         return self.switch_team_by_page_panel(
             team_name, str(self.config.get("Group Name") or "").strip(),
-            entry_box=self.PRESET_ENTRY_BOX, entry_point=self.PRESET_ENTRY_POINT,
+            entry_box=entry_box, entry_point=entry_point,
             group_box=self.PRESET_GROUP_BOX, name_box=self.PRESET_NAME_BOX,
-            go_box=self.PRESET_GO_BOX,
-            entry_text="队?伍预设",
+            go_box=self.PRESET_GO_BOX, open_re=_PRESET_HINT_RE, open_box=self.PRESET_HINT_BOX,
+            entry_text=_PRESET_ENTRY_RE.pattern,
         )
+
+    def _preset_entry(self):
+        """玩法页「队伍预设」入口的 (文字框, 图标点击点)。整排按钮的文字被连读成一行时，
+        按字数把「队伍预设」在行里占的一段切出来：图标在这一段的正上方。找不到返回 None。"""
+        row = self.ocr(match=_PRESET_ENTRY_RE, box=self.box_of_screen(*self.PRESET_LABEL_ROW_BOX)) or []
+        hit = next((hit for hit in row if _PRESET_ENTRY_RE.search(_squash(hit.name))), None)
+        if hit is None:
+            return None
+        height, width = self.frame.shape[:2]
+        text = _squash(hit.name)
+        span = _PRESET_ENTRY_RE.search(text)
+        left, right = hit.x / width, (hit.x + hit.width) / width
+        label_left = left + (right - left) * span.start() / len(text)
+        label_right = left + (right - left) * span.end() / len(text)
+        top, bottom = self.PRESET_LABEL_ROW_BOX[1], self.PRESET_LABEL_ROW_BOX[3]
+        return ((label_left, top, label_right, bottom),
+                ((label_left + label_right) / 2, self.PRESET_ENTRY_ICON_Y))
 
     def _start_challenge(self):
         box = self.box_of_screen(*self.CHALLENGE_BOX)
@@ -294,19 +381,16 @@ class GameEventsBattleTask(BaseBattleTask):
             click_button, lambda: self._stamina_recent() or (clicked and not self.ocr(match=_CHALLENGE_RE, box=box)),
             window=3, signal='disappear', pre_check=False)
         if not started:
-            self.log_warning("未确认罪狱试炼已开始挑战", screenshot=True)
+            self.log_warning(f"未确认{self.EVENT_NAME}已开始挑战", screenshot=True)
         return started and not self._stamina_recent()
 
     def _read_remaining(self):
-        """优先读取奖励预览，再看顶部票数。两处均读不到时返回 -1。"""
+        """读奖励预览那一行的「剩余 N 次」，读不到返回 -1。顶栏的计数器各期的位置和含义
+        都不同（别的货币也在那里），不当剩余次数用。"""
         line = self.wait_ocr(match=_REMAIN_RE, box=self.box_of_screen(*self.REMAIN_BOX),
                              raise_if_not_found=False, time_out=3)
-        if line:
-            m = _REMAIN_RE.search(line[0].name)
-            if m:
-                return int(m.group(1))
-        hits = self.ocr(match=_TICKET_RE, box=self.box_of_screen(*self.TICKET_PILL_BOX))
-        if hits:
-            return int(hits[0].name)
+        match = _REMAIN_RE.search(line[0].name) if line else None
+        if match:
+            return int(match.group(1))
         self.log_warning("未读到剩余挑战次数", screenshot=True)
         return -1
