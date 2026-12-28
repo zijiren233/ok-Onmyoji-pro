@@ -376,9 +376,9 @@ class TowerEntryFlowTest(unittest.TestCase):
             if kind == 'rel' and key == self.FOX:
                 task.features = []                 # 离开庭院，活动的页面加载中
             elif kind == 'rel':
-                task.remove_text('获得奖励')        # 点卷轴空白：卷轴消失，面板留着
+                task.remove_text('获得奖励')        # 点卷轴外面的空白：卷轴消失，面板留着
                 task.features = [self.X]
-            elif kind == 'feature':
+            elif kind == 'box':
                 task.features = []                 # 点叉叉：面板关掉，首页露出来
                 task.texts = [self.CARD, self.NAME]
 
@@ -386,8 +386,36 @@ class TowerEntryFlowTest(unittest.TestCase):
         task.wait_until = wait_until
         task.on_click = on_click
         self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [('rel', self.FOX), ('rel', (0.5, 0.6)),
-                                       ('feature', 'Daily_New_Cancel')])
+        self.assertEqual(task.clicks, [('rel', self.FOX), ('rel', self._outside_tap(task)),
+                                       ('box', 'Daily_New_Cancel')])
+        self.assertTrue(any('已领取每日奖励' in m for m in task.infos))
+
+    @staticmethod
+    def _outside_tap(task):
+        """共享的卷轴空白点击区的中心：面板外左上。"""
+        left, top, right, bottom = task.REWARD_SCROLL_TAP_RECT
+        return (round((left + right) / 2, 3), round((top + bottom) / 2, 3))
+
+    def test_the_reward_scroll_is_closed_by_tapping_outside(self):
+        """实机：卷轴的纸面上点了三次都不关，点卷轴外面的空白一下就关。卷轴压着每日面板
+        （右上角的叉叉露着）时先点空白收卷轴，卷轴没了面板还在，再点叉叉。"""
+        task = self._task_on_skin(1)
+        task.texts = [self.CARD, self.NAME, (0.499, 0.338, '获得奖励')]
+        task.features = [self.X]
+        order = []
+
+        def on_click(kind, key):
+            if kind == 'rel':
+                order.append('scroll')                  # 点空白：只收卷轴，面板留着
+                task.remove_text('获得奖励')
+            else:
+                order.append('panel')                   # 点叉叉：面板关掉，首页露出来
+                task.features = []
+
+        task.on_click = on_click
+        self.assertTrue(task._wait_for_event_home())
+        self.assertEqual(task.clicks, [('rel', self._outside_tap(task)), ('box', 'Daily_New_Cancel')])
+        self.assertEqual(order, ['scroll', 'panel'])
         self.assertTrue(any('已领取每日奖励' in m for m in task.infos))
 
     def test_stuck_daily_panel_exhausts_its_budget(self):
@@ -396,7 +424,7 @@ class TowerEntryFlowTest(unittest.TestCase):
         task.features = [self.X]
         task.on_click = lambda kind, key: self._advance(1)
         self.assertFalse(task._wait_for_event_home())
-        self.assertEqual(task.clicks, [('feature', 'Daily_New_Cancel')] * 2)
+        self.assertEqual(task.clicks, [('box', 'Daily_New_Cancel')] * 2)
         self.assertIn('每日奖励面板未能关闭', task.warnings)
 
     def test_home_without_popups_needs_no_click(self):
@@ -503,7 +531,7 @@ class TowerEntryFlowTest(unittest.TestCase):
 
         task.sleep, task.on_click = sleep, on_click
         self.assertTrue(task.tower_page())
-        self.assertEqual(task.clicks, [('rel', (0.5, 0.6)), ('box', '安可合战')])
+        self.assertEqual(task.clicks, [('rel', self._outside_tap(task)), ('box', '安可合战')])
         self.assertTrue(any('已领取每日奖励' in m for m in task.infos))
 
     def test_a_stale_event_name_reads_the_game_name_off_the_card(self):

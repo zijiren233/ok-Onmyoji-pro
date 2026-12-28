@@ -12,6 +12,7 @@ _REMAIN_RE = re.compile(r'剩余\s*(\d+)\s*次')
 _CHALLENGE_RE = re.compile('挑战')
 _PRESET_ENTRY_RE = re.compile('[队人]?伍预设')     # OCR 有时把「队」读成「人」、有时把它丢了
 _PRESET_HINT_RE = re.compile('才能出战')
+_CANCEL_X_NAMES = ('Daily_New_Cancel', 'Cancel_Old')  # 每日奖励面板右上角的叉叉：新旧两枚红叉模板
 
 
 def _squash(text):
@@ -72,8 +73,7 @@ class GameEventsBattleTask(BaseBattleTask):
     ENTRY_CLICK_SECONDS = 6               # 点一下入口等活动的页面出来；没出来补点一次
     ENTRY_SETTLE_SECONDS = 10
     POPUP_SETTLE_SECONDS = 8
-    CLAIM_REWARD_CLICK = (0.42, 0.57, 0.58, 0.63)
-    # 每日奖励面板盖着首页时右上角的叉叉（悬赏封印关闭钮和更旧的归席补给 X 都在这一带）
+    # 每日奖励面板右上角的叉叉：悬赏封印关闭钮和更旧的归席补给 X 的模板都在这一带命中
     CANCEL_X_BOX = (0.80, 0.05, 1.0, 0.28)
 
     # 活动首页各玩法的卡片：竖排的大字名字旁边带一个小字标签，爬塔是「战斗」。卡片放在
@@ -212,16 +212,16 @@ class GameEventsBattleTask(BaseBattleTask):
                     return False
                 start = time.monotonic()
                 if page == "reward":
-                    closed = self.dismiss_reward_scroll(tap_rect=self.CLAIM_REWARD_CLICK, attempts=1,
-                                                        what="活动每日奖励")
+                    # 卷轴一律点它外面的空白才关（纸面上怎么点都不动），用共享的卷轴外空白区
+                    closed = self.dismiss_reward_scroll(attempts=1, what="活动每日奖励")
                     if closed is True:
                         self.log_info("已领取每日奖励")
                     elif closed is None:
                         self.sleep(1)
                 else:
-                    self.wait_click_feature(['Daily_New_Cancel', 'Cancel_Old'], threshold=0.7,
-                                            box=self.box_of_screen(*self.CANCEL_X_BOX),
-                                            raise_if_not_found=False, time_out=2, after_sleep=1)
+                    close = self._daily_cancel_x()
+                    if close is not None:
+                        self.click_box(close, after_sleep=1)
                 action_time = time.monotonic() - start
                 deadline += min(action_time, popup_budget)
                 popup_budget -= action_time
@@ -234,6 +234,15 @@ class GameEventsBattleTask(BaseBattleTask):
         self.log_warning("点了活动入口但没等到活动主界面", screenshot=True)
         return False
 
+    def _daily_cancel_x(self, frame=None):
+        """每日奖励面板右上角的叉叉（卷轴压在上面时也在），没有返回 None。两枚红叉模板在同
+        一帧上都会过阈，一枚一枚地问，免得每次都报「命中太多」。"""
+        for name in _CANCEL_X_NAMES:
+            hit = self.find_one(name, threshold=0.7, box=self.box_of_screen(*self.CANCEL_X_BOX), frame=frame)
+            if hit is not None:
+                return hit
+        return None
+
     def _event_entry_state(self):
         """进活动后落在哪一页：'reward' 奖励卷轴 / 'panel' 每日奖励面板盖着首页 /
         'home' 活动首页（爬塔卡片可见）/ None 都不是。透明面板上可能同时读到背景的卡片，
@@ -243,8 +252,7 @@ class GameEventsBattleTask(BaseBattleTask):
             return None
         if self.ocr(match=self.REWARD_SCROLL_RE, box=self.box_of_screen(*self.REWARD_SCROLL_BOX), frame=frame):
             return 'reward'
-        if self.find_one(['Daily_New_Cancel', 'Cancel_Old'], threshold=0.7,
-                         box=self.box_of_screen(*self.CANCEL_X_BOX), frame=frame):
+        if self._daily_cancel_x(frame) is not None:
             return 'panel'
         return 'home' if self._tower_card(frame) is not None else None
 

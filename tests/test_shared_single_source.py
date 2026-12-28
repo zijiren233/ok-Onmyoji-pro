@@ -282,14 +282,15 @@ class CallSiteRegressionTest(unittest.TestCase):
         self.assertTrue(task._claim_ready())
         self.assertEqual(_taps(task), [('rel', REWARD_SCROLL_TAP)])
 
-    def test_event_entry_claim_taps_inside_popup(self):
+    def test_event_entry_scroll_without_a_close_x_is_tapped_outside(self):
+        """奖励卷轴压着首页、右上角没有可点的叉叉：点共享的卷轴外空白。"""
         task = _fake_of(GameEventsBattleTask)
         task.frame = FakeFrame()
         home = (0.086, 0.58, '战斗')      # 活动首页上爬塔卡片的「战斗」标签
         task.texts = [SCROLL_TITLE, home]
         task.on_click = lambda kind, key: task.remove_text('获得奖励')
         self.assertTrue(task._wait_for_event_home())
-        self.assertEqual(task.clicks, [('rel', (0.5, 0.6))])
+        self.assertEqual(task.clicks, [('rel', REWARD_SCROLL_TAP)])
         task = _fake_of(GameEventsBattleTask)
         task.frame = FakeFrame()
         task.texts = [home]
