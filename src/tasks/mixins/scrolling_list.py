@@ -19,6 +19,26 @@ def _column_runs(columns):
             yield run[0], run[-1]
 
 
+def _bright_mask(profile):
+    """剖面里高于阈值的行（阈值随剖面的底噪走）。"""
+    base, high = np.percentile(profile, [30, 90])
+    return profile > base + max(15, (high - base) * 0.45)
+
+
+def _runs(mask):
+    """连续为真的行段，返回 (起点, 终点)，终点含在内。"""
+    rows = np.flatnonzero(mask)
+    runs = []
+    if rows.size:
+        start = rows[0]
+        for index in range(1, rows.size):
+            if rows[index] != rows[index - 1] + 1:
+                runs.append((start, rows[index - 1]))
+                start = rows[index]
+        runs.append((start, rows[-1]))
+    return runs
+
+
 class ScrollingListMixin:
     """竖向列表定位、翻页与边界判断。"""
 
@@ -26,11 +46,11 @@ class ScrollingListMixin:
     AT_BOTTOM_RATIO = 0.95
     _THUMB_TPL_CACHE = {}
 
-    def _scrollbar_thumb_ratio(self, strip_x0, strip_x1, track_y0, track_y1, template=None):
+    def _scrollbar_thumb_ratio(self, strip_x0, strip_x1, track_y0, track_y1, template=None, frame=None):
         """返回滑块位置。轨道两端是滑块中心在顶、底时的坐标。"""
         if template is not None:
-            return self._template_thumb_ratio(strip_x0, strip_x1, track_y0, track_y1, template)
-        frame = self.frame
+            return self._template_thumb_ratio(strip_x0, strip_x1, track_y0, track_y1, template, frame=frame)
+        frame = self.frame if frame is None else frame
         if not isinstance(frame, np.ndarray):
             return None
         height, width = frame.shape[:2]
@@ -40,19 +60,14 @@ class ScrollingListMixin:
             return None
 
         profile = np.median(_luminance(strip), axis=1)
-        base, high = np.percentile(profile, [30, 90])
-        bright = profile > base + max(15, (high - base) * 0.45)
-        rows = np.flatnonzero(bright)
-        if not rows.size:
+        runs = _runs(_bright_mask(profile))
+        if not runs:
             return None
-        start = rows[0]
-        end = start
-        while end < len(bright) and bright[end]:
-            end += 1
+        start, end = runs[0]
         # 较短的亮段通常是面板边缘。
-        if end - start < max(1, round(10 * height / 1080)):
+        if end - start + 1 < max(1, round(10 * height / 1080)):
             return None
-        return float((start + end) / (2 * len(bright)))
+        return float((start + end + 1) / (2 * len(profile)))
 
     @classmethod
     def _thumb_template(cls, name):
@@ -70,8 +85,11 @@ class ScrollingListMixin:
             cls._THUMB_TPL_CACHE[name] = template
         return template
 
-    def _template_thumb_ratio(self, strip_x0, strip_x1, track_y0, track_y1, template_name):
-        frame = self.frame
+    def _thumb_ratio(self, scrollbar, frame=None):
+        return self._scrollbar_thumb_ratio(*scrollbar, frame=frame) if scrollbar is not None else None
+
+    def _template_thumb_ratio(self, strip_x0, strip_x1, track_y0, track_y1, template_name, frame=None):
+        frame = self.frame if frame is None else frame
         if not isinstance(frame, np.ndarray):
             return None
         template = self._thumb_template(template_name)
@@ -206,6 +224,8 @@ class ScrollingListMixin:
             if stop is not None and stop():
                 return True
             thumb = self._detect_scrollbar_thumb(list_box, previous) if previous is not None else None
+            if thumb is None and previous is not None and self._drag_followed_thumb_to_top(list_box, previous, stop):
+                return True
             for _ in range(2):
                 if thumb is None:
                     break
@@ -246,21 +266,116 @@ class ScrollingListMixin:
                 seen = now
         return False
 
+    def _follow_thumb(self, list_box, previous):
+        """滑动前后两帧做帧差，在行区右缘带里找滑块条：一条细列，去掉两帧同一行都亮的
+        静态亮段（面板边框）之后，两帧里各只有一段亮条、位置不同（行区一直画到滑块旁边
+        也分得开）。找得到就返回一条滑块条，轨道取列表上下界并去掉上下的静态亮段，
+        只用来判滑块动没动，不按比例判到界。"""
+        frame = self.frame
+        if (not isinstance(frame, np.ndarray) or not isinstance(previous, np.ndarray)
+                or frame.shape != previous.shape or frame.ndim != 3):
+            return None
+        height, width = frame.shape[:2]
+        if hasattr(list_box, 'width'):
+            top, bottom = list_box.y / height, (list_box.y + list_box.height) / height
+            right = (list_box.x + list_box.width) / width
+        else:
+            _, top, right, bottom = list_box
+        start = int(max(right - 0.05, 0.0) * width)
+        end = int(min(right + (0.02 if right >= 0.94 else 0.155), 1.0) * width) + 1
+        top, bottom = int(top * height), int(bottom * height)
+        if bottom - top < 40 or end - start < 12:
+            return None
+        current = _luminance(frame[top:bottom, start:end])
+        before = _luminance(previous[top:bottom, start:end])
+        changed = (np.abs(current - before) > 22).mean(axis=0) > 0.015
+        min_len = max(1, round(10 * height / 1080))
+        max_width = int(0.028 * width)
+        for left, right_px in _column_runs(np.flatnonzero(changed)):
+            # 以这段的右端为准往左取窗，从最宽试到最窄：越宽中位剖面越稳，带进行区内容就不合格
+            for window in range(min(max_width, right_px - left + 1), 11, -1):
+                lo = right_px - window + 1
+                now_mask = _bright_mask(np.median(current[:, lo:right_px + 1], axis=1))
+                was_mask = _bright_mask(np.median(before[:, lo:right_px + 1], axis=1))
+                static = now_mask & was_mask
+                now = [run for run in _runs(now_mask & ~static) if run[1] - run[0] + 1 >= min_len]
+                was = [run for run in _runs(was_mask & ~static) if run[1] - run[0] + 1 >= min_len]
+                if len(now) != 1 or len(was) > 1:
+                    continue
+                if was and abs(now[0][0] + now[0][1] - was[0][0] - was[0][1]) < 2 * min_len:
+                    continue
+                thumb = now[0] if not was else (min(now[0][0], was[0][0]), max(now[0][1], was[0][1]))
+                track_top, track_bottom = top, bottom
+                for run_start, run_end in _runs(static):
+                    if run_end < thumb[0]:
+                        track_top = max(track_top, top + run_end + 1)
+                    elif run_start > thumb[1]:
+                        track_bottom = min(track_bottom, top + run_start)
+                return ((start + lo) / width, (start + right_px + 1) / width,
+                        track_top / height, track_bottom / height)
+        return None
+
+    def _drag_followed_thumb_to_top(self, list_box, previous, stop=None):
+        """探测滑之后按亮条特征找到滑块条就拖它回顶：拖过后读数到顶、或滑块被拖动过之后再拖
+        一下不再动（拖不动就是到顶了），都算到顶。一下都没拖动过不算，交给文字判据。"""
+        strip = self._follow_thumb(list_box, previous)
+        ratio = self._thumb_ratio(strip) if strip is not None else None
+        if ratio is None:
+            return False
+        x0, x1, top, bottom = strip
+        moved = False
+        for _ in range(2):
+            self.log_info(f'拖动滑块回顶：当前滑块 {ratio:.0%}')
+            self._drag_list_thumb((x0 + x1) / 2, top + ratio * (bottom - top), top - 0.02)
+            self.sleep(0.9)
+            if stop is not None and stop():
+                return True
+            now = self._thumb_ratio(strip)
+            if now is None:
+                return False
+            step = abs(now - ratio)
+            moved = moved or step >= 0.01
+            ratio = now
+            if ratio <= self.AT_TOP_RATIO or (moved and step < 0.01):
+                return True
+        return False
+
     def _swipe_list_to_bottom(self, mid_x, y_near_top, y_near_bottom, page_texts, stop, max_rounds=None,
-                              scrollbar=None):
-        """逐页上滑，连续两次文字无变化后结束搜索。"""
+                              scrollbar=None, list_box=None):
+        """逐页上滑，连续两次文字无变化后结束搜索；滑块动过之后连滑两下都不再动也算到底
+        （到底后的回弹会让文字每轮略有出入，光看文字会白滑满预算）。
+        不按滑块比例判到界：深处未必真底。调用方没给标定滑块、给了 list_box 的，
+        第一下滑动前后做帧差找滑块；找不到就只看文字。"""
         if max_rounds is None:
             max_rounds = self._scan_rounds()
         seen = page_texts()
         stale = 0
+        last_ratio = self._thumb_ratio(scrollbar)
+        moved, still = False, 0
         for i in range(max_rounds):
+            previous = None
+            if scrollbar is None and list_box is not None and isinstance(self.frame, np.ndarray):
+                previous = self.frame.copy()
             self._swipe(mid_x, y_near_bottom, mid_x, y_near_top, 0.8)
             self.sleep(0.9)
             if stop():
                 return True
-            ratio = self._scrollbar_thumb_ratio(*scrollbar) if scrollbar is not None else None
+            if previous is not None:
+                scrollbar = self._follow_thumb(list_box, previous)
+                if scrollbar is not None:
+                    last_ratio = self._thumb_ratio(scrollbar, frame=previous)
+            ratio = self._thumb_ratio(scrollbar)
             detail = f'（滑块 {ratio:.0%}）' if ratio is not None else ''
             self.log_info(f'列表滚动到底：第 {i + 1}/{max_rounds} 轮{detail}')
+            # 模板法的读数封顶在 1.0：分不清真底和轨道量短了，不拿它判停。
+            step = None
+            if ratio is not None and last_ratio is not None and ratio < 1.0 and last_ratio < 1.0:
+                step = abs(ratio - last_ratio)
+            moved = moved or (step is not None and step >= 0.01)
+            still = still + 1 if step is not None and step < 0.01 else 0
+            last_ratio = ratio
+            if moved and still >= 2:
+                return True
             now = page_texts()
             # 滑块差分可能因位移太小而消失，列表文字仍变化时继续翻。
             stale = stale + 1 if now == seen else 0
@@ -302,7 +417,7 @@ class ScrollingListMixin:
         if target is None:
             self._swipe_list_to_bottom(
                 mid_x, y_near_top, y_near_bottom, page_texts=page_texts, stop=scan,
-                scrollbar=scrollbar)
+                scrollbar=scrollbar, list_box=box)
         return target
 
     def _locate_in_column(self, name, box):

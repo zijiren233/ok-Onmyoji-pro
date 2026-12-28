@@ -91,6 +91,8 @@ class GameEventsBattleTask(BaseBattleTask):
     PRESET_NAME_BOX = (0.49, 0.19, 0.83, 0.66)
     PRESET_GO_BOX = (0.585, 0.66, 0.75, 0.75)
     PRESET_HINT_BOX = (0.54, 0.64, 0.86, 0.77)   # 选中的队伍不满员时「出战」让位给一行提示
+    # 队伍列右缘的滑块条和它的行程（两端是滑块中心在顶、底时的位置），面板挪了位置就重测
+    PRESET_SCROLLBAR = (0.846, 0.854, 0.258, 0.607)
     MAX_LOSE_STREAK = 3
 
     def __init__(self, *args, **kwargs):
@@ -437,7 +439,7 @@ class GameEventsBattleTask(BaseBattleTask):
             entry_box=entry_box, entry_point=entry_point,
             group_box=self.PRESET_GROUP_BOX, name_box=self.PRESET_NAME_BOX,
             go_box=self.PRESET_GO_BOX, open_re=_PRESET_HINT_RE, open_box=self.PRESET_HINT_BOX,
-            entry_text=_PRESET_ENTRY_RE.pattern,
+            entry_text=_PRESET_ENTRY_RE.pattern, scrollbar=self.PRESET_SCROLLBAR,
         )
 
     def _preset_entry(self):

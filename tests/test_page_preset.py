@@ -71,8 +71,8 @@ class PagePresetContractTest(unittest.TestCase):
 @_requires_ok
 class PrepPanelScrollbarThreadTest(unittest.TestCase):
     """妖气准备页滑块标定接线：prep_panel_swap 把 PREP_PANEL_SCROLLBAR 传给共享入口，
-    共享入口再透传给回顶 helper（已在顶部零滑动/拖滑块一步回顶）；到底 helper 不接
-    标定（深处未必真底，误判会早停漏扫）。"""
+    共享入口再透传给回顶 helper（已在顶部零滑动/拖滑块一步回顶）；到底 helper 拿标定
+    只判「滑块动过之后不再动」，不按比例判到界（深处未必真底，误判会早停漏扫）。"""
 
     def _task(self):
         from src.tasks.GoldYoukaiTask import GoldYoukaiTask
@@ -180,7 +180,7 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
                     name_box=(.2, .4, .5, .6), go_box=(.3, .85, .4, .97), **extra)
         self.assertEqual(t.clicks, [])
 
-    def test_switch_panel_threads_scrollbar_to_top_only(self):
+    def test_switch_panel_threads_scrollbar_and_skips_bottom_on_a_top_hit(self):
         from src.tasks.BaseBattleTask import BaseBattleTask
         t = self._task()
         t.add_text(0.05, 0.94, "预设")   # 入口（panel_open 直接由出战可见短路）
@@ -215,7 +215,8 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
 class DungeonPanelScrollbarThreadTest(unittest.TestCase):
     """觉醒/御魂选层面板滑块标定接线：_apply_alone_page_preset 把 PANEL_SCROLLBAR
     透传给共享面板入口（在顶部零滑动/一步拖滑块回顶）；开关关=不触碰面板。
-    到底 helper 不接标定（同准备页口径：深处未必真底）。"""
+    到底 helper 拿标定只判「滑块动过之后不再动」，不按比例判到界（同准备页口径：
+    深处未必真底）。"""
 
     def _task(self):
         from src.tasks.AwakeTask import AwakeTask

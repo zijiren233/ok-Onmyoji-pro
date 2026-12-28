@@ -7,8 +7,11 @@ toast 用实测文案与槽位，断言：
 - _detect_scrollbar_thumb：两帧差分自适应定位滑块（无标定几何通用），
   御魂页布局下滑块条当选、行尾图标列/行块淘汰；
 - _swipe_list_to_top 三层 fallback：标定滚动条拖滑块一步回顶 → 自适应定位
-  （list_box）拖滑块到列表顶 → 文本判据连续两轮无变化（防滑动未生效
+  （list_box）拖滑块到列表顶（按列分不出滑块时按亮条特征找滑块条，拖动过之后
+  再拖不动也算到顶）→ 文本判据连续两轮无变化（防滑动未生效
   单轮误判到顶）、stop() 途中命中；
+- _swipe_list_to_bottom：滑块动过之后连滑两下都不再动就收工，不按比例判到界
+  （深处未必真底）；没给标定滑块时拿滑动前后的帧差找滑块，找不到只看文字；
 - auto_match toast 否决：命中专属措辞 → 快速失败置标记；未混入角标 Mixin 的
   任务（御魂等）自动跳过不误伤；
 - 挑战次数口径：四任务描述锁定「超出上限游戏不允许进入，脚本会自动检测并停止」。
@@ -80,6 +83,17 @@ def _panel_frame(thumb_y0, thumb_y1, rows_shift=0.0):
     tx0, tx1 = int(THUMB_STRIP[0] * 1920), int(THUMB_STRIP[1] * 1920)
     ty0, ty1 = int(thumb_y0 * 1080), int(thumb_y1 * 1080)
     frame[ty0:ty1, tx0:tx1] = (200, 200, 200)
+    return frame
+
+
+def _adjacent_panel_frame(thumb_y0, thumb_y1, rows_shift=0.0):
+    """行区一直画到滑块条左边的面板（当期爬塔、阴界之门这类预设面板的版式），顶上再压一条
+    两帧都不动的亮边线：差分时行区和滑块连成一片，按列分不开。"""
+    frame = _panel_frame(thumb_y0, thumb_y1, rows_shift)
+    for i in range(4):   # 行块补到滑块条左边
+        ry = int((0.22 + i * 0.15 + rows_shift) * 1080)
+        frame[ry:ry + int(0.12 * 1080), int(0.68 * 1920):int(0.714 * 1920)] = (120, 120, 120)
+    frame[int(0.21 * 1080):int(0.218 * 1080), int(0.65 * 1920):int(0.80 * 1920)] = 150
     return frame
 
 
@@ -556,6 +570,157 @@ class SwipeListToTopAutoModeTest(unittest.TestCase):
         self.assertTrue(t._swipe_list_to_top(0.59, 0.30, 0.74, scrollbar=geom,
                                              list_box=(0.43, 0.16, 0.69, 0.90)))
         self.assertEqual(gestures, [0.6])   # 只拖标定滑块，无自适应探测滑
+
+    def _adjacent_task(self, after_drag):
+        """行区画到滑块旁边的面板：探测滑把列表往顶上挪一屏，之后每拖一下换到 after_drag
+        里的下一帧（耗尽后不动）。按列分不出滑块（_detect_scrollbar_thumb 在实帧上就是 None）。"""
+        t = _make_task(GoldYoukaiTask)
+        t.frame = _adjacent_panel_frame(0.50, 0.53)
+        gestures = []
+        states = iter(after_drag)
+
+        def on_swipe(*a, **k):
+            gestures.append(k.get('duration', a[-1]))
+            if gestures[-1] == 0.8:
+                t.frame = _adjacent_panel_frame(0.36, 0.39, rows_shift=0.04)
+            else:
+                thumb = next(states, None)
+                if thumb is not None:
+                    t.frame = _adjacent_panel_frame(*thumb)
+        t._swipe = on_swipe
+        t.swipe = on_swipe
+        t._detect_scrollbar_thumb = lambda *a, **k: None
+        return t, gestures
+
+    def test_adjacent_rows_thumb_followed_and_dragged_to_top(self):
+        """按列分不出滑块的版式：探测滑之后按亮条特征找到滑块条，拖一下读数到顶 → True。
+        全程探测滑 + 1 拖，不进逐屏滑动。"""
+        t, gestures = self._adjacent_task([(0.22, 0.25, 0.0)])
+        self.assertTrue(t._swipe_list_to_top(0.55, 0.30, 0.74, list_box=LIST_BOX))
+        self.assertEqual(gestures, [0.8, 0.6])
+
+    def test_adjacent_rows_thumb_dragged_until_it_stops(self):
+        """滑块顶上的位置离行区顶还有一截、读数到不了「到顶」阈值：拖动过之后再拖一下
+        不再动也算到顶（探测滑 + 2 拖）。"""
+        t, gestures = self._adjacent_task([(0.26, 0.29, 0.0)])
+        self.assertTrue(t._swipe_list_to_top(0.55, 0.30, 0.74, list_box=LIST_BOX))
+        self.assertEqual(gestures, [0.8, 0.6, 0.6])
+
+    def test_adjacent_rows_thumb_never_dragged_falls_back_to_text(self):
+        """找到滑块条但拖不动（没拖动过就不算到顶）：退回文字判据，两轮不变后收工。"""
+        t, gestures = self._adjacent_task([])
+        t.page_texts = lambda: ('a',)
+        self.assertTrue(t._swipe_list_to_top(0.55, 0.30, 0.74, list_box=LIST_BOX,
+                                             page_texts=t.page_texts))
+        self.assertEqual(gestures, [0.8, 0.6, 0.6, 0.8, 0.8])
+
+
+@_requires_ok
+class SwipeListToBottomTest(unittest.TestCase):
+    """到底 helper：滑块动过之后连滑两下都不再动就收工（到底后的回弹让 OCR 文字每轮略有
+    出入，光看文字会白滑满预算）；没给标定滑块时拿滑动前后的帧差自己找滑块；
+    找不到、滑块从没动过或读数封顶时只看文字。"""
+
+    TRACK = (THUMB_STRIP[0], THUMB_STRIP[1], 0.22, 0.80)   # 合成面板里滑块的行程
+
+    def _task(self, states, texts):
+        """states: 进面板时和每滑一下之后的 (滑块上缘, 下缘, 行块偏移)，耗尽后停在最后一帧；
+        texts: 每轮读到的文字，耗尽后停在最后一条。"""
+        t = _make_task(GoldYoukaiTask)
+        t.frame = _panel_frame(*states[0])
+        rest = iter(states[1:])
+        moves = []
+
+        def on_swipe(*a, **k):
+            moves.append(1)
+            t.frame = _panel_frame(*next(rest, states[-1]))
+        t._swipe = on_swipe
+        t.infos = []
+        t.log_info = lambda msg, **kw: t.infos.append(msg)
+        reads = iter(texts)
+        return t, moves, lambda: next(reads, texts[-1])
+
+    def test_scrollbar_that_stopped_ends_the_scan(self):
+        """标定滑块：滑到一半→到底→再滑两下都不动，第三下后收工；文字每轮都在变
+        （回弹抖动），文字判据一次都没触发。"""
+        t, moves, pages = self._task(
+            [(0.50, 0.53, 0.0), (0.77, 0.80, 0.2), (0.77, 0.80, 0.2), (0.77, 0.80, 0.2)],
+            [('a',), ('b',), ('a',), ('b',), ('a',)])
+        self.assertTrue(t._swipe_list_to_bottom(0.55, 0.26, 0.77, pages, lambda: False,
+                                                scrollbar=self.TRACK))
+        self.assertEqual(len(moves), 3)
+        self.assertEqual(len(t.infos), 3)
+        self.assertTrue(all('滑块' in m for m in t.infos), t.infos)
+
+    def test_thumb_that_never_moved_leaves_it_to_the_texts(self):
+        """滑块一下都没动过（滑动不生效）：不算到底，照旧看文字——文字一直在变就滑满
+        预算，连续两轮不变才收工。"""
+        t, moves, pages = self._task([(0.50, 0.53, 0.0)], [('a',), ('b',), ('a',), ('b',)])
+        self.assertFalse(t._swipe_list_to_bottom(0.55, 0.26, 0.77, pages, lambda: False,
+                                                 max_rounds=4, scrollbar=self.TRACK))
+        self.assertEqual(len(moves), 4)
+        t, moves, pages = self._task([(0.50, 0.53, 0.0)], [('a',), ('a',)])
+        self.assertTrue(t._swipe_list_to_bottom(0.55, 0.26, 0.77, pages, lambda: False,
+                                                max_rounds=4, scrollbar=self.TRACK))
+        self.assertEqual(len(moves), 2)
+
+    def test_reading_capped_at_the_end_is_not_a_stop(self):
+        """读数封顶在 1.0（轨道量短了）：分不清真底，不拿它判停，滑满预算后 False。"""
+        t = _make_task(GoldYoukaiTask)
+        readings = iter([0.5, 1.0])
+        t._scrollbar_thumb_ratio = lambda *a, **k: next(readings, 1.0)
+        moves = []
+        t._swipe = lambda *a, **k: moves.append(1)
+        counter = iter(range(10))
+        self.assertFalse(t._swipe_list_to_bottom(
+            0.55, 0.26, 0.77, lambda: ('p', next(counter)), lambda: False,
+            max_rounds=4, scrollbar=(0.714, 0.734, 0.22, 0.80, 'tpl')))
+        self.assertEqual(len(moves), 4)
+
+    def test_without_a_calibration_the_thumb_is_followed_by_frame_difference(self):
+        """没给标定滑块：第一下滑动前后做帧差找到滑块条，之后按它的位置判停——
+        滑到到底再滑两下不动，第三下后收工。"""
+        t, moves, pages = self._task(
+            [(0.50, 0.53, 0.0), (0.77, 0.80, 0.2), (0.77, 0.80, 0.2), (0.77, 0.80, 0.2)],
+            [('a',), ('b',), ('a',), ('b',), ('a',)])
+        self.assertTrue(t._swipe_list_to_bottom(0.55, 0.26, 0.77, pages, lambda: False,
+                                                list_box=LIST_BOX))
+        self.assertEqual(len(moves), 3)
+        self.assertTrue(all('滑块' in m for m in t.infos), t.infos)
+
+    def test_rows_drawn_up_to_the_thumb_still_yield_the_thumb(self):
+        """行区一直画到滑块旁边、顶上还有一条两帧都亮的边线：差分连成一片，
+        按亮条特征仍分得出滑块，轨道从边线下面起算。"""
+        t = _make_task(GoldYoukaiTask)
+        before = _adjacent_panel_frame(0.30, 0.33, 0.0)
+        t.frame = _adjacent_panel_frame(0.50, 0.53, 0.04)
+        strip = t._follow_thumb(LIST_BOX, before)
+        self.assertIsNotNone(strip)
+        self.assertAlmostEqual((strip[0] + strip[1]) / 2, sum(THUMB_STRIP) / 2, delta=0.02)
+        self.assertTrue(LIST_BOX[1] < strip[2] <= 0.22, strip)
+        self.assertEqual(strip[3], LIST_BOX[3])
+        self.assertIsNotNone(t._scrollbar_thumb_ratio(*strip))
+        self.assertIsNotNone(t._scrollbar_thumb_ratio(*strip, frame=before))
+
+    def test_no_thumb_to_follow_falls_back_to_the_texts(self):
+        """带内没有可定位的滑块：只看文字，两轮不变后收工。"""
+        t = _make_task(GoldYoukaiTask)
+        t.frame = np.full((1080, 1920, 3), 18, dtype=np.uint8)
+        moves = []
+        t._swipe = lambda *a, **k: moves.append(1)
+        self.assertTrue(t._swipe_list_to_bottom(0.55, 0.26, 0.77, lambda: ('a',), lambda: False,
+                                                max_rounds=5, list_box=LIST_BOX))
+        self.assertEqual(len(moves), 2)
+
+    def test_find_in_list_hands_the_row_box_to_the_bottom_phase(self):
+        """_find_in_scrolling_list 没给滑块时，到底阶段也带着行区（去帧差找滑块）。"""
+        t = _make_task(GoldYoukaiTask)
+        seen = {}
+        t._swipe_list_to_top = lambda *a, **k: True
+        t._swipe_list_to_bottom = lambda *a, **k: seen.update(k)
+        self.assertIsNone(t._find_in_scrolling_list('不在列表里', LIST_BOX))
+        self.assertEqual(seen.get('list_box'), LIST_BOX)
+        self.assertIsNone(seen.get('scrollbar'))
 
 
 @_requires_ok

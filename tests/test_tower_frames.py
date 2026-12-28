@@ -165,3 +165,75 @@ class TowerFrameTest(VisionFrameTest):
             self.assert_ocr(task, number, '分组', task.PRESET_GROUP_BOX)
         self.assert_ocr(task, '401', '队伍1', task.PRESET_NAME_BOX)
         self.assert_ocr(task, '208', '队伍1', task.PRESET_NAME_BOX)
+
+    @requires_local_frames('401', '402', '403', '404', '405')
+    def test_preset_panel_scrollbar(self):
+        """面板右缘的滑块：面板刚开时在顶，滑过一屏到中段，到底后不再动；没给标定的玩法
+        靠滑动前后的帧差在行区右缘带里也找得到这枚滑块（行区一直画到滑块旁边），几帧上的
+        读数和标定的一致。"""
+        task = self._task(GameEventsBattleTask)
+        geom = GameEventsBattleTask.PRESET_SCROLLBAR
+        for number, (low, high) in {'401': (0, 0.05), '402': (0, 0.05), '403': (0.2, 0.6),
+                                    '404': (0.95, 1), '405': (0.95, 1)}.items():
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                ratio = task._scrollbar_thumb_ratio(*geom)
+                self.assertTrue(low <= ratio < high, ratio)
+        from tools.ocr_audit import _load_image
+        from tools.tpl_match import find_asset
+        from tests._vision_frames import ASSETS
+        frames = {number: _load_image(find_asset(ASSETS, number)) for number in ('402', '403', '404', '405')}
+        for before, after in (('402', '403'), ('403', '404')):
+            with self.subTest(swipe=f'{before}->{after}'):
+                self.set_image(frames[after])
+                strip = task._follow_thumb(GameEventsBattleTask.PRESET_NAME_BOX, frames[before])
+                self.assertIsNotNone(strip)
+                self.assertTrue(0.83 < strip[0] < strip[1] < 0.862, strip)
+                readings = {}
+                for number, image in frames.items():
+                    self.set_image(image)
+                    readings[number] = task._scrollbar_thumb_ratio(*strip)
+                self.assertLess(readings['402'], 0.2)
+                self.assertTrue(0.3 < readings['403'] < 0.5, readings)
+                self.assertGreater(readings['404'], 0.8)
+                self.assertLess(abs(readings['405'] - readings['404']), 0.02)   # 到底后再滑不再动
+        self.set_image(frames['405'])
+        self.assertIsNone(task._follow_thumb(GameEventsBattleTask.PRESET_NAME_BOX, frames['404']))
+
+    @requires_local_frames('402', '403')
+    def test_preset_panel_without_calibration_still_drags_back_to_top(self):
+        """没给标定滑块的面板：探测滑之后行区和滑块连成一片、按列分不出滑块，
+        按亮条特征找到滑块条照样拖回顶——拖过后再拖一下不动就算到顶。"""
+        from tools.ocr_audit import _load_image
+        from tools.tpl_match import find_asset
+        from tests._vision_frames import ASSETS
+        top, middle = (_load_image(find_asset(ASSETS, number)) for number in ('402', '403'))
+        task = self.task(GameEventsBattleTask)
+        box = GameEventsBattleTask.PRESET_NAME_BOX
+        self.set_image(middle)
+        self.assertIsNone(task._detect_scrollbar_thumb(box, top))
+        gestures = []
+
+        def drag(x, y, to_x, to_y, *, duration):
+            gestures.append((round(x / 1920, 3), round(y / 1080, 3), round(to_y / 1080, 3), duration))
+            self.set_image(top)     # 拖后滑块回到顶上，再拖不动
+        task.swipe = drag
+        self.assertTrue(task._drag_followed_thumb_to_top(box, top))
+        self.assertEqual(len(gestures), 2)
+        x, y, to_y, duration = gestures[0]
+        self.assertTrue(0.84 < x < 0.855, x)              # 拖的是滑块条
+        self.assertAlmostEqual(y, 0.388, delta=0.01)      # 从中部那帧的滑块中心起拖
+        self.assertAlmostEqual(to_y, 0.186, delta=0.01)
+        self.assertEqual(duration, 0.6)
+        self.assertAlmostEqual(gestures[1][1], 0.258, delta=0.01)   # 第二下从顶上的滑块中心起拖
+
+    def test_team_switch_receives_the_panel_scrollbar(self):
+        """换队把面板滑块的标定传给共享入口：面板开着时不滑动就确认在顶，到底时按滑块收工。"""
+        task = self.task(GameEventsBattleTask)
+        seen = {}
+        task._preset_entry = lambda: ((0, 0, 1, 1), (0.5, 0.5))
+        task.switch_team_by_page_panel = lambda *a, **k: seen.update(k) or True
+        task.config[task.PRESET_ENABLE_KEY] = True
+        task.config["Team Name"] = '刻'
+        self.assertTrue(task._select_tower_team())
+        self.assertEqual(seen.get('scrollbar'), GameEventsBattleTask.PRESET_SCROLLBAR)
