@@ -325,13 +325,41 @@ class TowerEntryFlowTest(unittest.TestCase):
         self.assertTrue(shots[0][1])
 
     def test_an_unrecognised_sign_is_not_clicked(self):
-        """右上角读不出「活动」小字：一下都不点，留证收尾。"""
+        """模板和小字带都认不出灯笼：一下都不点，留证收尾。"""
         task = self._task_on_skin(1)
-        task._sign_rect = lambda: None
+        task._find_template = lambda names, box: (0.4, None)
+        task._sign_rect_by_ocr = lambda: None
         self.assertFalse(task.event_page())
         self.assertEqual(task.clicks, [])
         self.assertIn('未能打开活动总览', task.warnings)
-        self.assertTrue(any('没读到「活动」小字' in m for m in task.infos))
+        self.assertTrue(any('没认出「活动」灯笼' in m for m in task.infos))
+
+    def test_template_hit_skips_the_caption_ocr(self):
+        """模板先认：宽范围匹配过了阈值就直接点，不再去读小字带。"""
+        task = self._task_on_skin(1)
+        seen = {}
+
+        def find(names, box):
+            seen.update(names=names, box=box)
+            return 0.95, (0.9411, 0.2282)
+        task._find_template = find
+
+        def no_ocr():
+            raise AssertionError('模板认出后不应再读小字带')
+        task._sign_rect_by_ocr = no_ocr
+        rect = task._sign_rect()
+        self.assertAlmostEqual((rect[0] + rect[2]) / 2, 0.926, delta=0.002)
+        self.assertAlmostEqual((rect[1] + rect[3]) / 2, 0.235, delta=0.002)
+        self.assertEqual(seen['names'], GameEventsBattleTask.SIGN_TEMPLATES)
+        self.assertEqual(seen['box'], GameEventsBattleTask.SIGN_BOX)
+
+    def test_template_miss_falls_back_to_the_caption_ocr(self):
+        """模板没认出（或最像的一处不过阈值）再读小字带：点小字定出的区。"""
+        task = self._task_on_skin(1)
+        task._find_template = lambda names, box: (0.4, None)
+        rect = (0.9065, 0.2405, 0.9465, 0.2805)
+        task._sign_rect_by_ocr = lambda: rect
+        self.assertEqual(task._sign_rect(), rect)
 
     def test_version_event_row_is_scrolled_up_when_not_at_the_top(self):
         """「版本活动」各期都在左列最上面：被顶出去时整列往上滑一屏，滑完就找得到。"""

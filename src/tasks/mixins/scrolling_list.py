@@ -86,6 +86,33 @@ class ScrollingListMixin:
             cls._THUMB_TPL_CACHE[name] = template
         return template
 
+    def _find_template(self, names, box, frame=None):
+        """在一块屏幕区域里找几张模板图里最像的一处：返回 (得分, 中心的归一化坐标)。
+        模板按 1920x1080 量取，帧不是这个尺寸时先缩放；没有模板可用或区域放不下模板时得分记 0。"""
+        frame = self.frame if frame is None else frame
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3:
+            return 0.0, None
+        templates = [template for template in (self._load_template(name) for name in names)
+                     if template is not None]
+        if not templates:
+            return 0.0, None
+        height, width = frame.shape[:2]
+        if (height, width) != (1080, 1920):
+            interpolation = cv2.INTER_CUBIC if height * width < 1080 * 1920 else cv2.INTER_AREA
+            frame = cv2.resize(frame, (1920, 1080), interpolation=interpolation)
+        x0, y0, x1, y1 = int(box[0] * 1920), int(box[1] * 1080), int(box[2] * 1920), int(box[3] * 1080)
+        region = frame[y0:y1, x0:x1]
+        best = (0.0, None)
+        for template in templates:
+            if region.shape[0] < template.shape[0] or region.shape[1] < template.shape[1]:
+                continue
+            scores = cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED)
+            _, score, _, (x, y) = cv2.minMaxLoc(scores)
+            if score > best[0]:
+                center = ((x0 + x + template.shape[1] / 2) / 1920, (y0 + y + template.shape[0] / 2) / 1080)
+                best = (float(score), center)
+        return best
+
     def _thumb_ratio(self, scrollbar, frame=None):
         return self._scrollbar_thumb_ratio(*scrollbar, frame=frame) if scrollbar is not None else None
 

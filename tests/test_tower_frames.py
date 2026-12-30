@@ -20,8 +20,8 @@ class PreviousEvent(GameEventsBattleTask):
 class TowerFrameTest(VisionFrameTest):
     # 右上角有「活动」灯笼的庭院帧：六种皮肤、昼夜共九张（灯笼不随皮肤和镜头挪）
     SIGN_FRAMES = ('79', '171', '394', '406', '174', '175', '203', '204', '205')
-    # 右上角灯笼圆盘的像素实测框（归一化），点击区应整个落在它里面
-    SIGN_DISC_BOX = (0.898, 0.169, 0.954, 0.302)
+    # 灯笼圆盘的像素实测框（归一化）：点击区中心应落在它里面
+    SIGN_DISC_BOX = (0.909, 0.183, 0.956, 0.275)
     # 灯笼不放「活动」小字的页面：活动首页、玩法页、奖励弹窗、战斗中
     SIGN_ABSENT_FRAMES = ('206', '207', '397', '398', '399', '400', '211')
     CARD_CROP = (130, 390, 280, 690)       # 当期首页左侧爬塔卡片（名字列 + 「战斗」标签）的像素框
@@ -51,10 +51,9 @@ class TowerFrameTest(VisionFrameTest):
         return {number: _load_image(find_asset(ASSETS, number)) for number in numbers}
 
     @requires_local_frames(*SIGN_FRAMES)
-    def test_the_event_caption_reads_as_text_on_every_skin(self):
-        """进活动的入口是右上角的「活动」灯笼，不随皮肤和镜头变：圆盘下缘的「活动」小字是
-        描边艺术字，原尺寸 OCR 读不出，裁下小字带放大三倍再认——六种皮肤、昼夜九张庭院帧
-        都读得出，点击区整个落在灯笼圆盘上。"""
+    def test_the_event_sign_is_found_on_every_skin_and_lands_on_the_disc(self):
+        """进活动的入口是右上角的「活动」灯笼，不随皮肤和镜头变：先模板匹配（灯笼圆盘的
+        裁片、宽范围），匹配不到再读小字带——九帧都认得出，点击区中心落在圆盘上。"""
         task = self._task(GameEventsBattleTask)
         for number in self.SIGN_FRAMES:
             with self.subTest(frame=number):
@@ -62,15 +61,47 @@ class TowerFrameTest(VisionFrameTest):
                 rect = task._sign_rect()
                 self.assertIsNotNone(rect)
                 center = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)
-                self.assertAlmostEqual(center[0], 0.927, delta=0.01)
-                self.assertTrue(0.20 < center[1] < 0.28, center)
-                for corner in (rect[0], rect[1]), (rect[2], rect[1]), (rect[0], rect[3]), (rect[2], rect[3]):
-                    self.assertTrue(self._inside(self.SIGN_DISC_BOX, corner, margin=0.002), corner)
+                self.assertAlmostEqual(center[0], 0.926, delta=0.006)
+                self.assertTrue(0.21 < center[1] < 0.26, center)
+                self.assertTrue(self._inside(self.SIGN_DISC_BOX, center, margin=0.004), center)
+
+    @requires_local_frames(*SIGN_FRAMES)
+    def test_the_event_template_covers_every_skin(self):
+        """灯笼圆盘的裁片（人像和「活动」二字）在宽范围里认得出全部九帧（六种皮肤、昼夜，
+        实测最低 0.88），非庭院帧全部低于阈值（实测最高 0.36）——模板正常时轮不到 OCR。"""
+        task = self._task(GameEventsBattleTask)
+        for number in self.SIGN_FRAMES:
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                score, center = task._find_template(task.SIGN_TEMPLATES, task.SIGN_BOX)
+                self.assertGreaterEqual(score, task.SIGN_MIN_SCORE, score)
+                self.assertAlmostEqual(center[0], 0.941, delta=0.004)
+                self.assertTrue(0.21 < center[1] < 0.24, center)
+        for number in self.SIGN_ABSENT_FRAMES:
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                score, _center = task._find_template(task.SIGN_TEMPLATES, task.SIGN_BOX)
+                self.assertLess(score, task.SIGN_MIN_SCORE, score)
+
+    @requires_local_frames(*SIGN_FRAMES)
+    def test_the_event_caption_reads_as_text_on_every_skin(self):
+        """小字带兜底：圆盘下缘的「活动」小字是描边艺术字，原尺寸 OCR 读不出，裁下小字带
+        放大三倍再认——九张庭院帧都读得出，点击区中心落在圆盘上。"""
+        task = self._task(GameEventsBattleTask)
+        for number in self.SIGN_FRAMES:
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                rect = task._sign_rect_by_ocr()
+                self.assertIsNotNone(rect)
+                center = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)
+                self.assertAlmostEqual(center[0], 0.9265, delta=0.006)
+                self.assertTrue(0.21 < center[1] < 0.27, center)
+                self.assertTrue(self._inside(self.SIGN_DISC_BOX, center, margin=0.004), center)
 
     @requires_local_frames(*SIGN_ABSENT_FRAMES)
     def test_pages_without_the_lantern_do_not_read_a_sign(self):
-        """反例：活动首页、玩法页、奖励弹窗和战斗中的右上角没有灯笼，小字带里读不出
-        「活动」，不返回点击区。"""
+        """反例：活动首页、玩法页、奖励弹窗和战斗中的右上角没有灯笼——模板低于阈值、
+        小字带也读不出「活动」，不返回点击区。"""
         task = self._task(GameEventsBattleTask)
         for number in self.SIGN_ABSENT_FRAMES:
             with self.subTest(frame=number):
