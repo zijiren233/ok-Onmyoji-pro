@@ -1,6 +1,8 @@
 import re
 import time
 
+import cv2
+
 from ok import TaskDisabledException
 
 from src.task_settings import configure_preset_settings
@@ -61,14 +63,13 @@ class GameEventsBattleTask(BaseBattleTask):
     ]
 
     # 进活动的路：庭院右上角的「活动」灯笼 → 活动总览 → 左列最上面的「版本活动」→ 右下
-    # 「前往活动」。灯笼的位置不随皮肤和镜头变（六帧实测中心都在 0.927,0.26），圆盘的图案
-    # 随明暗变，拿圆盘上半（人像条）的两张裁片（白天、夜晚各一张）当模板，找得到才点；
-    # 总览页以左上角「活动总览」标题确认，「版本活动」这一项各期都排在左列最上面，读不到
-    # 就整列往上滑一屏再找。「前往活动」在右下角，点完落在活动首页（卷轴、面板先收掉）。
-    SIGN_TEMPLATES = ('Home_Event_Sign_1920x1080_864_135',
-                      'Home_Event_Sign_2_1920x1080_864_135')
-    SIGN_MIN_SCORE = 0.7
-    SIGN_BOX = (0.85, 0.12, 0.99, 0.34)          # 灯笼（含字条）实际出现的范围
+    # 「前往活动」。灯笼的位置不随皮肤和镜头变（九帧六种皮肤实测都在 0.927,0.26），圆盘
+    # 下缘的「活动」小字是描边艺术字，原尺寸 OCR 读不出，把这一小带裁下来放大三倍再认
+    # （九张庭院帧都读得出「活动」，非庭院页不误读）；总览页以左上角「活动总览」标题确认，
+    # 「版本活动」这一项各期都排在左列最上面，读不到就整列往上滑一屏再找。「前往活动」在
+    # 右下角，点完落在活动首页（卷轴、面板先收掉）。
+    SIGN_CAPTION_BOX = (0.90, 0.215, 0.985, 0.29)   # 圆盘下缘「活动」小字带
+    SIGN_SCALE = 3                                  # 小字带放大倍数（不随分辨率变）
     OVERVIEW_TITLE_BOX = (0.075, 0.015, 0.30, 0.075)
     VERSION_ROW_BOX = (0.0, 0.12, 0.19, 0.32)    # 左列第一项（版本活动）的文字行
     GO_BOX = (0.80, 0.85, 1.0, 0.99)             # 右下「前往活动」键
@@ -170,22 +171,33 @@ class GameEventsBattleTask(BaseBattleTask):
         return self._wait_for_event_home()
 
     def _sign_rect(self):
-        """右上角的「活动」灯笼：圆盘上半（人像条）的两张裁片（白天、夜晚）在灯笼带里找，
-        找得到返回它下方字条中心的一小块点击区；找不到返回 None。"""
-        score, center = self._find_template(self.SIGN_TEMPLATES, self.SIGN_BOX)
-        if center is None:
+        """右上角的「活动」灯笼：圆盘下缘的「活动」小字带裁下来放大三倍再 OCR（帧多大都按
+        归一化坐标裁），读到了返回往圆盘中心偏一点的一小块点击区；读不到返回 None。"""
+        frame = self.executor.frame
+        if frame is None:
             return None
-        cx, cy = center
-        if score < self.SIGN_MIN_SCORE:
-            self.log_info(f"右上角没认出「活动」灯笼（最像的一处 {score:.2f}）")
+        height, width = frame.shape[:2]
+        x1, y1, x2, y2 = self.SIGN_CAPTION_BOX
+        px1, py1 = max(0, round(x1 * width)), max(0, round(y1 * height))
+        px2, py2 = min(width, round(x2 * width)), min(height, round(y2 * height))
+        if px2 <= px1 or py2 <= py1:
             return None
-        self.log_info(f"认出了右上角的「活动」灯笼（{score:.2f}），点它")
-        return cx - 0.02, cy - 0.02, cx + 0.02, cy + 0.035
+        crop = frame[py1:py2, px1:px2]
+        big = cv2.resize(crop, (crop.shape[1] * self.SIGN_SCALE, crop.shape[0] * self.SIGN_SCALE),
+                         interpolation=cv2.INTER_CUBIC)
+        hits = self.ocr(frame=big, match=re.compile('活动'))
+        if not hits:
+            return None
+        hit = hits[0]        # 小字带里最靠上的一处：灯笼上的「活动」总在这一带的顶部
+        cx = (px1 + (hit.x + hit.width / 2) / self.SIGN_SCALE) / width
+        cy = (py1 + (hit.y + hit.height / 2) / self.SIGN_SCALE) / height
+        return cx - 0.035, cy - 0.03, cx + 0.005, cy + 0.01
 
     def _open_event_overview(self):
         """点灯笼进活动总览，以左上角「活动总览」标题为准；没出来补点一次。"""
         rect = self._sign_rect()
         if rect is None:
+            self.log_info("右上角没读到「活动」小字，不点")
             return False
         for attempt in range(2):
             self.click_rect_random(rect, after_sleep=1.5)

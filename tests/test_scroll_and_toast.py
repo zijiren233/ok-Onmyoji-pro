@@ -573,51 +573,8 @@ class SwipeListToTopAutoModeTest(unittest.TestCase):
 
 
 @_requires_ok
-class FindTemplateTest(unittest.TestCase):
-    """共享的原始模板匹配：在一块按 1920x1080 归一化的屏幕区域里找不经过标注的模板图，
-    帧不是这个尺寸时先缩放；取几张模板里最像的一处。"""
-
-    PATCH = (200, 120, 40)                  # 模板中间的花纹
-
-    def _template(self, patch=PATCH):
-        template = np.full((56, 56, 3), 18, dtype=np.uint8)
-        template[10:46, 10:46] = patch
-        return template
-
-    def _task(self, frame, templates):
-        t = _make_task(GoldYoukaiTask)
-        t.frame = frame
-        t._load_template = lambda name: templates.get(name)
-        return t
-
-    def test_finds_the_paste_spot_on_a_scaled_frame(self):
-        template = self._template()
-        big = np.full((1080, 1920, 3), 18, dtype=np.uint8)
-        big[500:556, 900:956] = template
-        small = cv2.resize(big, (1280, 720), interpolation=cv2.INTER_AREA)
-        score, center = self._task(small, {'icon': template})._find_template(('icon',), (0.4, 0.4, 0.6, 0.6))
-        self.assertGreater(score, 0.9)
-        self.assertAlmostEqual(center[0], 928 / 1920, delta=0.005)
-        self.assertAlmostEqual(center[1], 528 / 1080, delta=0.005)
-
-    def test_the_best_of_several_templates_wins(self):
-        template = self._template()
-        frame = np.full((1080, 1920, 3), 18, dtype=np.uint8)
-        frame[500:556, 900:956] = template
-        t = self._task(frame, {'other': self._template((40, 120, 200)), 'icon': template})
-        score, center = t._find_template(('other', 'icon'), (0.4, 0.4, 0.6, 0.6))
-        self.assertGreater(score, 0.9)
-        self.assertAlmostEqual(center[0], 928 / 1920, delta=0.001)
-
-    def test_nothing_to_match_with_scores_zero(self):
-        """没有可用的模板、没有帧、区域放不下模板：得分 0、没有位置。"""
-        template = self._template()
-        frame = np.full((1080, 1920, 3), 18, dtype=np.uint8)
-        box = (0.4, 0.4, 0.6, 0.6)
-        self.assertEqual(self._task(frame, {})._find_template(('missing',), box), (0.0, None))
-        self.assertEqual(self._task(None, {'icon': template})._find_template(('icon',), box), (0.0, None))
-        self.assertEqual(self._task(frame, {'icon': template})._find_template(('icon',), (0.4, 0.4, 0.41, 0.42)),
-                         (0.0, None))
+class AdjacentRowsThumbTest(unittest.TestCase):
+    """行区一直画到滑块旁边的面板（按列差分分不出滑块）：探测滑之后靠亮条特征把滑块拖回顶。"""
 
     def _adjacent_task(self, after_drag):
         """行区画到滑块旁边的面板：探测滑把列表往顶上挪一屏，之后每拖一下换到 after_drag

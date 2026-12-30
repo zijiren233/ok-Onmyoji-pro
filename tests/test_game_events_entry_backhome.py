@@ -242,7 +242,7 @@ class TowerEntryFlowTest(unittest.TestCase):
     """当期爬塔的进入流程：庭院入口按皮肤定位置、以活动页出现为准；每日奖励的卷轴和面板
     收掉后停在活动首页；活动首页按「战斗」标签找爬塔卡片。"""
 
-    SIGN = (0.927, 0.264)                  # 右上角「活动」灯笼的点击中心（圆盘下方字条）
+    SIGN_RECT = (0.907, 0.224, 0.947, 0.264)   # 「活动」小字定出的灯笼点击区（桩原样返回）
     OVERVIEW_TITLE = (0.17, 0.045, '活动总览')
     VERSION_ROW = (0.09, 0.22, '版本活动')  # 左列最上面的一项
     GO = (0.9, 0.93, '前往活动')            # 右下角
@@ -277,15 +277,10 @@ class TowerEntryFlowTest(unittest.TestCase):
         return self.task
 
     def _overview(self, task, version=True, opens=True):
-        """桩里的灯笼匹配和总览页：点灯笼后出现总览（左上角标题 + 左列「版本活动」 +
+        """桩里的灯笼点击区和总览页：点灯笼后出现总览（左上角标题 + 左列「版本活动」 +
         右下「前往活动」）。version=False 时左列没有这一项（列表被滑下去了）；
         opens=False 时灯笼点了总览也不出来。"""
-        seen = {}
-
-        def find(names, box):
-            seen.update(names=names, box=box)
-            return 0.95, self.SIGN
-        task._find_template = find
+        task._sign_rect = lambda: self.SIGN_RECT
 
         def show_overview():
             task.add_text(self.OVERVIEW_TITLE[0], self.OVERVIEW_TITLE[1], self.OVERVIEW_TITLE[2])
@@ -300,7 +295,6 @@ class TowerEntryFlowTest(unittest.TestCase):
             elif kind == 'box' and key == '前往活动':
                 task.texts = [self.CARD, self.NAME]
         task.on_click = on_click
-        return seen
 
     def test_entering_goes_through_the_event_overview(self):
         """新路径：点右上角「活动」灯笼 → 活动总览（左上角标题确认）→ 左列顶上的「版本活动」
@@ -308,15 +302,13 @@ class TowerEntryFlowTest(unittest.TestCase):
         for skin in (1, 2):
             with self.subTest(skin=skin):
                 task = self._task_on_skin(skin)
-                seen = self._overview(task)
+                self._overview(task)
                 self.assertTrue(task.event_page())
                 self.assertEqual([kind for kind, _ in task.clicks],
                                  ['rel', 'box', 'box'])       # 灯笼、版本活动、前往活动
                 x, y = task.clicks[0][1]
-                self.assertLess(abs(x - self.SIGN[0]), 0.02)
-                self.assertLess(abs(y - self.SIGN[1]), 0.03)
-                self.assertEqual(seen['box'], GameEventsBattleTask.SIGN_BOX)
-                self.assertEqual(seen['names'], GameEventsBattleTask.SIGN_TEMPLATES)
+                self.assertTrue(self.SIGN_RECT[0] < x < self.SIGN_RECT[2], x)
+                self.assertTrue(self.SIGN_RECT[1] < y < self.SIGN_RECT[3], y)
                 self.assertTrue(any('进入活动总览' in m for m in task.infos))
                 self.setUp()                                 # 下一轮皮肤换新桩
 
@@ -333,18 +325,13 @@ class TowerEntryFlowTest(unittest.TestCase):
         self.assertTrue(shots[0][1])
 
     def test_an_unrecognised_sign_is_not_clicked(self):
-        """灯笼的图案认不出（最像的一处不到阈值）：一下都不点，留证收尾。"""
+        """右上角读不出「活动」小字：一下都不点，留证收尾。"""
         task = self._task_on_skin(1)
-        seen = {}
-
-        def find(names, box):
-            seen.update(names=names, box=box)
-            return 0.4, self.SIGN
-        task._find_template = find
+        task._sign_rect = lambda: None
         self.assertFalse(task.event_page())
         self.assertEqual(task.clicks, [])
         self.assertIn('未能打开活动总览', task.warnings)
-        self.assertTrue(any('没认出「活动」灯笼' in m for m in task.infos))
+        self.assertTrue(any('没读到「活动」小字' in m for m in task.infos))
 
     def test_version_event_row_is_scrolled_up_when_not_at_the_top(self):
         """「版本活动」各期都在左列最上面：被顶出去时整列往上滑一屏，滑完就找得到。"""
@@ -398,7 +385,7 @@ class TowerEntryFlowTest(unittest.TestCase):
         task.sleep = self._advance
         task.on_click = on_click
         self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [('rel', (0.927, 0.272)), ('box', '版本活动'), ('box', '前往活动'),
+        self.assertEqual(task.clicks, [('rel', (0.927, 0.244)), ('box', '版本活动'), ('box', '前往活动'),
                                        ('rel', self._outside_tap(task)), ('box', 'Daily_New_Cancel')])
         self.assertTrue(any('已领取每日奖励' in m for m in task.infos))
 

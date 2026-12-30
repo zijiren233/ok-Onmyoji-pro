@@ -3,7 +3,6 @@
 EVENT_NAME）时按卡片上的大字认玩法名。"""
 from unittest.mock import PropertyMock, patch
 
-import cv2
 import numpy as np
 
 from tests._support import OK_AVAILABLE
@@ -19,8 +18,12 @@ class PreviousEvent(GameEventsBattleTask):
 
 
 class TowerFrameTest(VisionFrameTest):
-    # 右上角「活动」灯笼的实测位置：六张庭院帧（三种皮肤、昼夜）同一处
-    SIGN_FRAMES = ('79', '171', '394', '406', '174', '175')
+    # 右上角有「活动」灯笼的庭院帧：六种皮肤、昼夜共九张（灯笼不随皮肤和镜头挪）
+    SIGN_FRAMES = ('79', '171', '394', '406', '174', '175', '203', '204', '205')
+    # 右上角灯笼圆盘的像素实测框（归一化），点击区应整个落在它里面
+    SIGN_DISC_BOX = (0.898, 0.169, 0.954, 0.302)
+    # 灯笼不放「活动」小字的页面：活动首页、玩法页、奖励弹窗、战斗中
+    SIGN_ABSENT_FRAMES = ('206', '207', '397', '398', '399', '400', '211')
     CARD_CROP = (130, 390, 280, 690)       # 当期首页左侧爬塔卡片（名字列 + 「战斗」标签）的像素框
 
     def _on_skin(self, cls, skin):
@@ -47,10 +50,11 @@ class TowerFrameTest(VisionFrameTest):
         from tests._vision_frames import ASSETS
         return {number: _load_image(find_asset(ASSETS, number)) for number in numbers}
 
-    @requires_local_frames('79', '171', '394', '406', '174', '175')
-    def test_the_event_sign_is_recognised_on_every_skin_and_lands_on_it(self):
-        """进活动的入口是右上角的「活动」灯笼，不随皮肤和镜头变：三种皮肤、昼夜六张帧
-        都认得出（圆盘上半当模板，两张裁片），点击区落在灯笼的字条上。"""
+    @requires_local_frames(*SIGN_FRAMES)
+    def test_the_event_caption_reads_as_text_on_every_skin(self):
+        """进活动的入口是右上角的「活动」灯笼，不随皮肤和镜头变：圆盘下缘的「活动」小字是
+        描边艺术字，原尺寸 OCR 读不出，裁下小字带放大三倍再认——六种皮肤、昼夜九张庭院帧
+        都读得出，点击区整个落在灯笼圆盘上。"""
         task = self._task(GameEventsBattleTask)
         for number in self.SIGN_FRAMES:
             with self.subTest(frame=number):
@@ -58,31 +62,20 @@ class TowerFrameTest(VisionFrameTest):
                 rect = task._sign_rect()
                 self.assertIsNotNone(rect)
                 center = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)
-                self.assertAlmostEqual(center[0], 0.927, delta=0.005)
+                self.assertAlmostEqual(center[0], 0.927, delta=0.01)
                 self.assertTrue(0.20 < center[1] < 0.28, center)
-                self.assertTrue(self._inside(rect, center, margin=0))
+                for corner in (rect[0], rect[1]), (rect[2], rect[1]), (rect[0], rect[3]), (rect[2], rect[3]):
+                    self.assertTrue(self._inside(self.SIGN_DISC_BOX, corner, margin=0.002), corner)
 
-    @requires_local_frames('79', '174', '175')
-    def test_the_event_signs_two_templates_cover_day_and_night(self):
-        """两张裁片各管一种光线：白天那张在夜 frames 上过不了阈值，反之亦然——
-        所以要两张。"""
+    @requires_local_frames(*SIGN_ABSENT_FRAMES)
+    def test_pages_without_the_lantern_do_not_read_a_sign(self):
+        """反例：活动首页、玩法页、奖励弹窗和战斗中的右上角没有灯笼，小字带里读不出
+        「活动」，不返回点击区。"""
         task = self._task(GameEventsBattleTask)
-        from src.tasks.mixins.scrolling_list import ScrollingListMixin
-        from tools.ocr_audit import _load_image
-        from tools.tpl_match import find_asset
-        from tests._vision_frames import ASSETS
-        templates = [ScrollingListMixin._load_template(name) for name in task.SIGN_TEMPLATES]
-        self.assertTrue(all(t is not None for t in templates))
-        for tpl, light in zip(templates, ('白天', '夜晚'), strict=False):
-            for number in ('79', '174', '175'):
-                image = _load_image(find_asset(ASSETS, number))
-                scores = cv2.matchTemplate(image, tpl, cv2.TM_CCOEFF_NORMED)
-                best = float(scores.max())
-                with self.subTest(template=light, frame=number):
-                    if (light == '白天') == (number == '79'):
-                        self.assertGreater(best, task.SIGN_MIN_SCORE, best)
-                    else:
-                        self.assertLess(best, task.SIGN_MIN_SCORE, best)
+        for number in self.SIGN_ABSENT_FRAMES:
+            with self.subTest(frame=number):
+                self.set_frame(number)
+                self.assertIsNone(task._sign_rect())
 
     @requires_local_frames('397', '398', '399', '206')
     def test_daily_reward_pages_and_the_home_card(self):
