@@ -242,10 +242,10 @@ class TowerEntryFlowTest(unittest.TestCase):
     """当期爬塔的进入流程：庭院入口按皮肤定位置、以活动页出现为准；每日奖励的卷轴和面板
     收掉后停在活动首页；活动首页按「战斗」标签找爬塔卡片。"""
 
-    CLASSIC = (0.375, 0.36)                # 经典庭院入口矩形的中心（当期图标的位置）
-    CLASSIC_OLD = (0.37, 0.30)             # 经典庭院上一期量到的位置
-    FOX = (0.715, 0.47)                    # 狐栖归处入口矩形的中心（当期图标的位置）
-    FOX_OLD = (0.71, 0.44)                 # 狐栖归处上一期量到的位置
+    SIGN = (0.927, 0.264)                  # 右上角「活动」灯笼的点击中心（圆盘下方字条）
+    OVERVIEW_TITLE = (0.17, 0.045, '活动总览')
+    VERSION_ROW = (0.09, 0.22, '版本活动')  # 左列最上面的一项
+    GO = (0.9, 0.93, '前往活动')            # 右下角
     HOME = [(0.5, 0.5, 'Home_Town')]
     CARD = (0.086, 0.58, '战斗')           # 活动首页「战斗」标签
     NAME = (0.112, 0.585, '安可合战')      # 标签旁的爬塔卡片名
@@ -276,79 +276,103 @@ class TowerEntryFlowTest(unittest.TestCase):
                                             new_callable=mock.PropertyMock, return_value=skin))
         return self.task
 
-    def test_entry_position_follows_the_courtyard_skin(self):
-        for skin, point in ((1, self.CLASSIC), (2, self.FOX)):
+    def _overview(self, task, version=True, opens=True):
+        """桩里的灯笼匹配和总览页：点灯笼后出现总览（左上角标题 + 左列「版本活动」 +
+        右下「前往活动」）。version=False 时左列没有这一项（列表被滑下去了）；
+        opens=False 时灯笼点了总览也不出来。"""
+        seen = {}
+
+        def find(names, box):
+            seen.update(names=names, box=box)
+            return 0.95, self.SIGN
+        task._find_template = find
+
+        def show_overview():
+            task.add_text(self.OVERVIEW_TITLE[0], self.OVERVIEW_TITLE[1], self.OVERVIEW_TITLE[2])
+            if version:
+                task.add_text(self.VERSION_ROW[0], self.VERSION_ROW[1], self.VERSION_ROW[2])
+                task.add_text(self.GO[0], self.GO[1], self.GO[2])
+
+        def on_click(kind, key):
+            if kind == 'rel':
+                if opens:
+                    show_overview()
+            elif kind == 'box' and key == '前往活动':
+                task.texts = [self.CARD, self.NAME]
+        task.on_click = on_click
+        return seen
+
+    def test_entering_goes_through_the_event_overview(self):
+        """新路径：点右上角「活动」灯笼 → 活动总览（左上角标题确认）→ 左列顶上的「版本活动」
+        → 右下「前往活动」→ 活动首页。不碰庭院里的任何活动图标。"""
+        for skin in (1, 2):
             with self.subTest(skin=skin):
                 task = self._task_on_skin(skin)
-                task.clicks = []
-                task.on_click = lambda kind, key: setattr(task, 'texts', [self.CARD, self.NAME])
+                seen = self._overview(task)
                 self.assertTrue(task.event_page())
-                self.assertEqual(task.clicks, [('rel', point)])
+                self.assertEqual([kind for kind, _ in task.clicks],
+                                 ['rel', 'box', 'box'])       # 灯笼、版本活动、前往活动
+                x, y = task.clicks[0][1]
+                self.assertLess(abs(x - self.SIGN[0]), 0.02)
+                self.assertLess(abs(y - self.SIGN[1]), 0.03)
+                self.assertEqual(seen['box'], GameEventsBattleTask.SIGN_BOX)
+                self.assertEqual(seen['names'], GameEventsBattleTask.SIGN_TEMPLATES)
+                self.assertTrue(any('进入活动总览' in m for m in task.infos))
+                self.setUp()                                 # 下一轮皮肤换新桩
 
-    def test_a_dead_position_is_replaced_by_the_next_one(self):
+    def test_overview_that_never_opened_fails_with_evidence(self):
+        """灯笼点了两下总览都没出来（标题没出现）：留证收尾。"""
         task = self._task_on_skin(1)
-
-        def on_click(kind, key):
-            if key == self.FOX:                    # 经典庭院的两个位置都没反应，狐栖归处的才打开
-                task.texts = [self.CARD, self.NAME]
-
-        task.on_click = on_click
-        self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [('rel', self.CLASSIC)] * 2 + [('rel', self.CLASSIC_OLD)] * 2
-                         + [('rel', self.FOX)])
-        self.assertEqual(sum('换一个位置再试' in m for m in task.infos), 2)
-
-    def test_a_click_that_opened_another_page_is_not_repeated(self):
-        """第一下点开了别的页面：不在那个页面上接着点，先回庭院再换位置。"""
-        task = self._task_on_skin(1)
-        backs = []
-
-        def on_click(kind, key):
-            if key == self.CLASSIC:
-                task.features = []                 # 庭院特征没了
-                task.texts = [(0.5, 0.5, '别的页面')]
-            else:
-                task.texts = [self.CARD, self.NAME]
-
-        def back_home():
-            backs.append(1)
-            task.features = list(self.HOME)
-            return True
-
-        task.on_click = on_click
-        task.Back_Home = back_home
-        self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [('rel', self.CLASSIC), ('rel', self.CLASSIC_OLD)])
-        self.assertEqual(backs, [1])
-
-    def test_a_slow_event_page_is_waited_for_before_giving_up(self):
-        """点完入口人已离开庭院、活动的页面却迟迟不出：不在它上面补点，多等一会儿。"""
-        task = self._task_on_skin(1)
-        clock = []
-
-        def wait_until(condition, time_out=0, **_):
-            for _ in range(6):
-                if hit := condition():
-                    return hit
-                task.sleep(0.4)
-            return None
-
-        def sleep(seconds):
-            clock.append(seconds)
-            if sum(clock) >= 4.0:                # 等过了第一轮窗口和庭院复查，活动首页才出来
-                task.texts = [self.CARD, self.NAME]
-
-        task.on_click = lambda kind, key: setattr(task, 'features', [])
-        task.wait_until, task.sleep = wait_until, sleep
-        self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [('rel', self.CLASSIC)])
-
-    def test_dead_positions_everywhere_fail_with_evidence(self):
-        task = self._task_on_skin(1)
+        self._overview(task, opens=False)
+        shots = []
+        task.log_warning = lambda msg, **kw: shots.append((msg, kw.get('screenshot', False)))
         self.assertFalse(task.event_page())
-        expected = [('rel', point) for point in (self.CLASSIC, self.CLASSIC_OLD, self.FOX, self.FOX_OLD)]
-        self.assertEqual(task.clicks, [click for click in expected for _ in range(2)])
-        self.assertEqual(task.warnings, ['未能从庭院打开活动入口'])
+        self.assertEqual(len(task.clicks), 2)                  # 只点了灯笼两下
+        self.assertTrue(all(kind == 'rel' for kind, _ in task.clicks))
+        self.assertIn('未能打开活动总览', [shot[0] for shot in shots])
+        self.assertTrue(shots[0][1])
+
+    def test_an_unrecognised_sign_is_not_clicked(self):
+        """灯笼的图案认不出（最像的一处不到阈值）：一下都不点，留证收尾。"""
+        task = self._task_on_skin(1)
+        seen = {}
+
+        def find(names, box):
+            seen.update(names=names, box=box)
+            return 0.4, self.SIGN
+        task._find_template = find
+        self.assertFalse(task.event_page())
+        self.assertEqual(task.clicks, [])
+        self.assertIn('未能打开活动总览', task.warnings)
+        self.assertTrue(any('没认出「活动」灯笼' in m for m in task.infos))
+
+    def test_version_event_row_is_scrolled_up_when_not_at_the_top(self):
+        """「版本活动」各期都在左列最上面：被顶出去时整列往上滑一屏，滑完就找得到。"""
+        task = self._task_on_skin(1)
+        self._overview(task, version=False)
+        swipes = []
+
+        def on_swipe():
+            swipes.append(1)
+            task.add_text(self.VERSION_ROW[0], self.VERSION_ROW[1], self.VERSION_ROW[2])
+            task.add_text(self.GO[0], self.GO[1], self.GO[2])
+        task.on_swipe = on_swipe
+        self.assertTrue(task.event_page())
+        self.assertEqual(len(swipes), 1)
+        self.assertEqual([kind for kind, _ in task.clicks], ['rel', 'box', 'box'])
+        self.assertTrue(any('往上滑一屏再找' in m for m in task.infos))
+
+    def test_version_event_row_missing_for_good_fails_with_evidence(self):
+        """往上滑了一屏还是找不到「版本活动」：留证收尾，不乱点。"""
+        task = self._task_on_skin(1)
+        self._overview(task, version=False)
+        shots = []
+        task.log_warning = lambda msg, **kw: shots.append((msg, kw.get('screenshot', False)))
+        task.on_swipe = lambda: None
+        self.assertFalse(task.event_page())
+        self.assertEqual(len(task.clicks), 1)                  # 只点过灯笼
+        self.assertIn('活动总览里没能进入版本活动', [shot[0] for shot in shots])
+        self.assertTrue(shots[0][1])
 
     def test_daily_reward_and_panel_are_cleared_before_the_home_counts(self):
         """进去时活动的页面还在加载：奖励卷轴晚一拍才出，点掉后每日奖励面板还盖着首页，
@@ -356,38 +380,26 @@ class TowerEntryFlowTest(unittest.TestCase):
         task = self._task_on_skin(2)
         task.ENTRY_SETTLE_SECONDS = 2
         task.POPUP_SETTLE_SECONDS = 4
-
-        late = []
-
-        def sleep(seconds):
-            self._advance(seconds)
-            if self.now >= 1 and not late:
-                late.append(1)                       # 页面加载完，奖励卷轴这才出来
-                task.add_text(0.499, 0.338, '获得奖励')
-
-        def wait_until(condition, time_out=0, **_):
-            for _ in range(6):                     # 桩的等待也走假时钟，加载中的页面才会晚到
-                if hit := condition():
-                    return hit
-                task.sleep(0.4)
-            return None
+        self._overview(task)
+        stub_on_click = task.on_click           # 灯笼的桩：点灯笼放总览页
 
         def on_click(kind, key):
-            if kind == 'rel' and key == self.FOX:
-                task.features = []                 # 离开庭院，活动的页面加载中
+            stub_on_click(kind, key)               # 灯笼照常放总览页
+            if kind == 'box' and key == '前往活动':
+                # 「前往活动」生效：总览页切走，活动页加载完时卷轴先压上来
+                task.texts = [(0.499, 0.338, '获得奖励')]
             elif kind == 'rel':
                 task.remove_text('获得奖励')        # 点卷轴外面的空白：卷轴消失，面板留着
                 task.features = [self.X]
-            elif kind == 'box':
+            elif kind == 'box' and key == 'Daily_New_Cancel':
                 task.features = []                 # 点叉叉：面板关掉，首页露出来
                 task.texts = [self.CARD, self.NAME]
 
-        task.sleep = sleep
-        task.wait_until = wait_until
+        task.sleep = self._advance
         task.on_click = on_click
         self.assertTrue(task.event_page())
-        self.assertEqual(task.clicks, [('rel', self.FOX), ('rel', self._outside_tap(task)),
-                                       ('box', 'Daily_New_Cancel')])
+        self.assertEqual(task.clicks, [('rel', (0.927, 0.272)), ('box', '版本活动'), ('box', '前往活动'),
+                                       ('rel', self._outside_tap(task)), ('box', 'Daily_New_Cancel')])
         self.assertTrue(any('已领取每日奖励' in m for m in task.infos))
 
     @staticmethod
@@ -571,18 +583,26 @@ class TowerEntryFlowTest(unittest.TestCase):
                 if after_click in ('page', 'titled'):
                     self.assertTrue(task.ocr(match=task._title_re, box=task.box_of_screen(*task.TITLE_BOX)))
 
-    def test_an_unrecognized_page_is_recorded_before_going_home(self):
-        """入口点开了一页认不出的东西（没见过的弹窗或别的页面）：那一页留证，回庭院换位置。"""
+    def test_go_button_that_does_nothing_fails_with_evidence(self):
+        """「前往活动」点了没反应（还停在总览页）：等到预算耗尽，留证收尾。"""
         task = self._task_on_skin(1)
+        self._overview(task)
         shots = []
         task.log_warning = lambda msg, **kw: shots.append((msg, kw.get('screenshot', False)))
-        task.on_click = lambda kind, key: setattr(task, 'features', [])
-        task.Back_Home = lambda: True
+        self._go_clicks_nothing(task)
         self.assertFalse(task.event_page())
-        self.assertEqual(task.clicks, [('rel', point) for point in
-                                      (self.CLASSIC, self.CLASSIC_OLD, self.FOX, self.FOX_OLD)])
-        unknown = [shot for shot in shots if '认不出' in shot[0]]
-        self.assertEqual([shot[1] for shot in unknown], [True] * 4)
+        self.assertTrue(any('没等到活动主界面' in shot[0] for shot in shots))
+        self.assertTrue(all(shot[1] for shot in shots))
+
+    def _go_clicks_nothing(self, task):
+        """「前往活动」点了没反应：灯笼桩还在（总览出得来），只是点了键页面不跳。"""
+        origin = task.on_click
+
+        def on_click(kind, key):
+            if kind == 'box' and key == '前往活动':
+                return                  # 页面不跳，还停在总览页
+            origin(kind, key)
+        task.on_click = on_click
 
     def test_remaining_count_comes_from_the_preview_line_only(self):
         task = self._task_on_skin(1)

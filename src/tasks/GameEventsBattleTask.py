@@ -49,7 +49,7 @@ class GameEventsBattleTask(BaseBattleTask):
 ## 停止条件
 胜利会扣除一次挑战次数。战败后会重试，连续失败三场、体力不足或达到本次胜场上限时结束。"""
     FLOW_CHART = [
-        ("start", "从庭院的活动入口进入当期活动"),
+        ("start", "从庭院右上角「活动」进活动总览，经「版本活动」进入当期活动"),
         ("step", "领取每日首次进入的奖励", "当天不是首次进入时没有这一步"),
         ("step", f"进入活动里带「战斗」标签的「{EVENT_NAME}」"),
         ("step", "读取剩余次数，按设置选队"),
@@ -60,17 +60,19 @@ class GameEventsBattleTask(BaseBattleTask):
         ("end", "返回庭院"),
     ]
 
-    # 庭院里活动入口（悬浮的圆形图标）的位置随庭院皮肤变，图标图案每期活动都换、锚点也
-    # 差着几个像素：不认图案只认位置，点完以活动页出现为准。键是 In_Home 认出的庭院
-    # （1 经典庭院、2 狐栖归处），值是量到过的几期位置（近的在前）；当前皮肤的排在前面，
-    # 另一个皮肤排在后面兜底。
-    ENTRY_RECTS = {
-        1: ((0.345, 0.325, 0.405, 0.395),    # 焕新和原始两种镜头在同一处，图标会上下小幅浮动
-            (0.335, 0.265, 0.405, 0.335)),
-        2: ((0.69, 0.44, 0.74, 0.50),
-            (0.68, 0.41, 0.74, 0.47)),
-    }
-    ENTRY_CLICK_SECONDS = 6               # 点一下入口等活动的页面出来；没出来补点一次
+    # 进活动的路：庭院右上角的「活动」灯笼 → 活动总览 → 左列最上面的「版本活动」→ 右下
+    # 「前往活动」。灯笼的位置不随皮肤和镜头变（六帧实测中心都在 0.927,0.26），圆盘的图案
+    # 随明暗变，拿圆盘上半（人像条）的两张裁片（白天、夜晚各一张）当模板，找得到才点；
+    # 总览页以左上角「活动总览」标题确认，「版本活动」这一项各期都排在左列最上面，读不到
+    # 就整列往上滑一屏再找。「前往活动」在右下角，点完落在活动首页（卷轴、面板先收掉）。
+    SIGN_TEMPLATES = ('Home_Event_Sign_1920x1080_864_135',
+                      'Home_Event_Sign_2_1920x1080_864_135')
+    SIGN_MIN_SCORE = 0.7
+    SIGN_BOX = (0.85, 0.12, 0.99, 0.34)          # 灯笼（含字条）实际出现的范围
+    OVERVIEW_TITLE_BOX = (0.075, 0.015, 0.30, 0.075)
+    VERSION_ROW_BOX = (0.0, 0.12, 0.19, 0.32)    # 左列第一项（版本活动）的文字行
+    GO_BOX = (0.80, 0.85, 1.0, 0.99)             # 右下「前往活动」键
+    ENTRY_CLICK_SECONDS = 6               # 点一下入口等下一页出来；没出来补点一次
     ENTRY_SETTLE_SECONDS = 10
     POPUP_SETTLE_SECONDS = 8
     # 每日奖励面板右上角的叉叉：悬赏封印关闭钮和更旧的归席补给 X 的模板都在这一带命中
@@ -155,48 +157,66 @@ class GameEventsBattleTask(BaseBattleTask):
     # ---------- 庭院 → 活动 ----------
 
     def event_page(self):
-        """从庭院进入活动：按庭院皮肤给出的位置点活动入口，以活动页出现为准；没进去就先回
-        庭院再换下一个位置。进去后收掉每日奖励，停在活动首页。"""
+        """从庭院进入活动：点右上角的「活动」灯笼进活动总览，在左列最上面点「版本活动」、
+        再点右下的「前往活动」，以活动首页出现为准（卷轴、每日面板先收掉）。灯笼认不出、
+        总览没开或「版本活动」找不到都按失败收尾——不再从庭院里认图标、按皮肤点位置。"""
         self.info_set("步骤", "进活动入口")
-        rects = self._entry_rects()
-        for index, rect in enumerate(rects):
-            if self._click_event_entry(rect):
-                return self._wait_for_event_home()
-            if index == len(rects) - 1:
-                break
-            # 这一下没点开（点开了别的页面就先回庭院），换下一个位置再试
-            if not self._home_visible(time_out=1) and not self.Back_Home():
-                break
-            self.log_info("这个位置没点开活动入口，换一个位置再试")
-        self.log_warning("未能从庭院打开活动入口", screenshot=True)
-        return False
+        if not self._open_event_overview():
+            self.log_warning("未能打开活动总览", screenshot=True)
+            return False
+        if not self._go_version_event():
+            self.log_warning("活动总览里没能进入版本活动", screenshot=True)
+            return False
+        return self._wait_for_event_home()
 
-    def _entry_rects(self):
-        skin = getattr(self, 'home_ui', 0)
-        order = [skin] + [key for key in self.ENTRY_RECTS if key != skin]
-        return [rect for key in order for rect in self.ENTRY_RECTS.get(key, ())]
+    def _sign_rect(self):
+        """右上角的「活动」灯笼：圆盘上半（人像条）的两张裁片（白天、夜晚）在灯笼带里找，
+        找得到返回它下方字条中心的一小块点击区；找不到返回 None。"""
+        score, center = self._find_template(self.SIGN_TEMPLATES, self.SIGN_BOX)
+        if center is None:
+            return None
+        cx, cy = center
+        if score < self.SIGN_MIN_SCORE:
+            self.log_info(f"右上角没认出「活动」灯笼（最像的一处 {score:.2f}）")
+            return None
+        self.log_info(f"认出了右上角的「活动」灯笼（{score:.2f}），点它")
+        return cx - 0.02, cy - 0.02, cx + 0.02, cy + 0.035
 
-    def _click_event_entry(self, rect):
-        """点一下活动入口并等活动的页面出来（奖励卷轴、每日奖励面板、首页都算）。
-        没出来补点一次；第一下点开后人已不在庭院的就不补点——活动的页面可能只是加载得慢，
-        再等一小会儿，还没有才交给调用方回庭院。"""
+    def _open_event_overview(self):
+        """点灯笼进活动总览，以左上角「活动总览」标题为准；没出来补点一次。"""
+        rect = self._sign_rect()
+        if rect is None:
+            return False
         for attempt in range(2):
             self.click_rect_random(rect, after_sleep=1.5)
-            if self.wait_until(lambda: self._event_entry_state() is not None,
+            if self.wait_until(lambda: bool(self.ocr(match=re.compile('活动总览'),
+                                                     box=self.box_of_screen(*self.OVERVIEW_TITLE_BOX))),
                                time_out=self.ENTRY_CLICK_SECONDS, settle_time=0, raise_if_not_found=False):
+                self.log_info("进入活动总览")
                 return True
-            if not self._home_visible(time_out=1):
-                # 人已不在庭院：活动的页面可能只是加载得慢，再等一小会儿
-                if self.wait_until(lambda: self._event_entry_state() is not None,
-                                   time_out=3, settle_time=0, raise_if_not_found=False):
-                    return True
-                # 点开了一页认不出的东西（没见过的弹窗或别的页面）：留证，交给调用方回庭院
-                self.log_warning("点了活动入口，但这一页认不出：没有奖励卷轴、每日奖励面板或玩法卡片",
-                                 screenshot=True)
-                return False
             if attempt == 0:
-                self.log_info("活动入口首点未生效，补点一次")
+                self.log_info("「活动」灯笼首点未生效，补点一次")
         return False
+
+    def _go_version_event(self):
+        """总览页左列最上面点「版本活动」再点右下「前往活动」。这一项各期都在列顶，读不到
+        整列往上滑一屏再找一次。"""
+        for _attempt in range(2):
+            row = self.ocr(match=re.compile('版本活动'), box=self.box_of_screen(*self.VERSION_ROW_BOX))
+            if row:
+                self.click_box(row[0], after_sleep=1)
+                break
+            self.log_info("左列顶上没读到「版本活动」，往上滑一屏再找")
+            self._swipe(0.1, 0.7, 0.1, 0.2, 0.6)
+            self.sleep(1)
+        else:
+            return False
+        go = self.wait_ocr(match=re.compile('前往活动'), box=self.box_of_screen(*self.GO_BOX),
+                           raise_if_not_found=False, time_out=4)
+        if not go:
+            return False
+        self.click_box(go[0], after_sleep=2)
+        return True
 
     def _wait_for_event_home(self):
         deadline = time.monotonic() + self.ENTRY_SETTLE_SECONDS

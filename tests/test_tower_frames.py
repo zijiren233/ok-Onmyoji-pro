@@ -1,8 +1,9 @@
-"""当期爬塔：用真实帧回放庭院入口、每日奖励、活动首页卡片、玩法页和预设面板的识别。
+"""当期爬塔：用真实帧回放庭院的「活动」灯笼、每日奖励、活动首页卡片、玩法页和预设面板的识别。
 两期活动（安可合战、罪狱试炼）走同一套代码：活动名对得上时按名字复核，对不上（换活动没改
 EVENT_NAME）时按卡片上的大字认玩法名。"""
 from unittest.mock import PropertyMock, patch
 
+import cv2
 import numpy as np
 
 from tests._support import OK_AVAILABLE
@@ -18,11 +19,12 @@ class PreviousEvent(GameEventsBattleTask):
 
 
 class TowerFrameTest(VisionFrameTest):
-    # 庭院里入口图标中心的实测位置：当期（金色光环）狐栖归处一张、经典庭院两种镜头各一张，
-    # 上一期（蓝鸟圆盘）三张。值是 (In_Home 认出的庭院, 图标中心)。
-    ICONS = {'394': (2, (0.715, 0.468)), '395': (1, (0.382, 0.350)), '396': (1, (0.370, 0.364)),
-             '203': (2, (0.711, 0.441)), '204': (1, (0.375, 0.294)), '205': (1, (0.363, 0.306))}
+    # 右上角「活动」灯笼的实测位置：六张庭院帧（三种皮肤、昼夜）同一处
+    SIGN_FRAMES = ('79', '171', '394', '406', '174', '175')
     CARD_CROP = (130, 390, 280, 690)       # 当期首页左侧爬塔卡片（名字列 + 「战斗」标签）的像素框
+
+    def _on_skin(self, cls, skin):
+        return patch.object(cls, 'home_ui', new_callable=PropertyMock, return_value=skin)
 
     def _task(self, cls):
         task = self.task(cls)
@@ -35,10 +37,6 @@ class TowerFrameTest(VisionFrameTest):
         self.assertIsNotNone(town)
         return 2 if town.name.startswith('Fox_') else 1
 
-    def _entry_rects(self, cls, skin):
-        with patch.object(cls, 'home_ui', new_callable=PropertyMock, return_value=skin):
-            return self._task(cls)._entry_rects()
-
     def _inside(self, rect, center, margin=0.02):
         left, top, right, bottom = rect
         return left + margin < center[0] < right - margin and top + margin < center[1] < bottom - margin
@@ -49,24 +47,42 @@ class TowerFrameTest(VisionFrameTest):
         from tests._vision_frames import ASSETS
         return {number: _load_image(find_asset(ASSETS, number)) for number in numbers}
 
-    @requires_local_frames('394', '395', '396', '79', '175', '203', '204', '205')
-    def test_entry_position_follows_the_courtyard_skin_and_lands_on_the_icon(self):
-        for number, (skin, center) in self.ICONS.items():
-            with self.subTest(frame=number):
-                self.set_frame(number)
-                self.assertEqual(self._skin(self._task(GameEventsBattleTask)), skin)
-                rects = self._entry_rects(GameEventsBattleTask, skin)
-                own, other = rects[:2], rects[2:]          # 当前皮肤的两个位置在前，另一个皮肤在后
-                self.assertTrue(any(self._inside(rect, center) for rect in own), (rects, center))
-                if number in ('394', '395', '396'):        # 当期的图标落在第一个位置上
-                    self.assertTrue(self._inside(own[0], center), own[0])
-                self.assertFalse(any(self._inside(rect, center) for rect in other))
-        # 庭院不是活动页：七张庭院帧（含旧蓝鸟入口时的三张）都不认成已经进去
+    @requires_local_frames('79', '171', '394', '406', '174', '175')
+    def test_the_event_sign_is_recognised_on_every_skin_and_lands_on_it(self):
+        """进活动的入口是右上角的「活动」灯笼，不随皮肤和镜头变：三种皮肤、昼夜六张帧
+        都认得出（圆盘上半当模板，两张裁片），点击区落在灯笼的字条上。"""
         task = self._task(GameEventsBattleTask)
-        for number in ('394', '395', '396', '79', '175', '203', '204', '205'):
+        for number in self.SIGN_FRAMES:
             with self.subTest(frame=number):
                 self.set_frame(number)
-                self.assertIsNone(task._event_entry_state())
+                rect = task._sign_rect()
+                self.assertIsNotNone(rect)
+                center = ((rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2)
+                self.assertAlmostEqual(center[0], 0.927, delta=0.005)
+                self.assertTrue(0.20 < center[1] < 0.28, center)
+                self.assertTrue(self._inside(rect, center, margin=0))
+
+    @requires_local_frames('79', '174', '175')
+    def test_the_event_signs_two_templates_cover_day_and_night(self):
+        """两张裁片各管一种光线：白天那张在夜 frames 上过不了阈值，反之亦然——
+        所以要两张。"""
+        task = self._task(GameEventsBattleTask)
+        from src.tasks.mixins.scrolling_list import ScrollingListMixin
+        from tools.ocr_audit import _load_image
+        from tools.tpl_match import find_asset
+        from tests._vision_frames import ASSETS
+        templates = [ScrollingListMixin._load_template(name) for name in task.SIGN_TEMPLATES]
+        self.assertTrue(all(t is not None for t in templates))
+        for tpl, light in zip(templates, ('白天', '夜晚'), strict=False):
+            for number in ('79', '174', '175'):
+                image = _load_image(find_asset(ASSETS, number))
+                scores = cv2.matchTemplate(image, tpl, cv2.TM_CCOEFF_NORMED)
+                best = float(scores.max())
+                with self.subTest(template=light, frame=number):
+                    if (light == '白天') == (number == '79'):
+                        self.assertGreater(best, task.SIGN_MIN_SCORE, best)
+                    else:
+                        self.assertLess(best, task.SIGN_MIN_SCORE, best)
 
     @requires_local_frames('397', '398', '399', '206')
     def test_daily_reward_pages_and_the_home_card(self):
