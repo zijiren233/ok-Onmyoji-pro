@@ -249,6 +249,13 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                 self.log_warning(f"「{entry_text}」面板没有打开（没看到「{go_text}」按钮）", screenshot=True)
                 return False
 
+        # 面板已开：先按特征自动识别卡片列/分组列/滑槽（与静态标定几乎一致，面板挪位或
+        # 新页面不改常量也能用），哪项识别不出就沿用哪项的静态框
+        detected = self._detect_panel_geometry(name_box, log=entry_text)
+        group_box = detected[1] or group_box
+        name_box = detected[0] or name_box
+        scrollbar = detected[2] if detected[2] is not None else scrollbar
+
         if group_name:
             grp = self._locate_in_column(group_name, group_box)
             if grp is None:

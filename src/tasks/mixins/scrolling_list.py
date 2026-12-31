@@ -113,6 +113,127 @@ class ScrollingListMixin:
                 best = (float(score), center)
         return best
 
+    # 「队伍预设」面板的螺母滑块（六角螺母，各玩法同一颗）：模板按 1920x1080 量取，
+    # 裁自 84 帧碎片面板螺母中心 (0.850,0.363)，用户重裁的干净版（不带轨道头）。
+    PANEL_THUMB_TEMPLATE = 'Panel_Scroll_Thumb_1920x1080_850_363'
+
+    def _detect_panel_geometry(self, name_box, log=''):
+        """按特征识别「队伍预设」面板的卡片列/分组列/滑槽，返回 (name, group, scrollbar)，
+        每项识别不出为 None，调用方逐项回退静态标定框。只依赖形状与颜色，不读文字
+        （分组名玩家可随意取）：卡片列是静态框外扩窗口（横 ±0.08、上 0.05、下 0.02）里
+        最宽的亮列段，亮行带的首尾即列表上下界；分组按钮列紧贴卡片列左侧，先找按钮行带、
+        再只在带内行上取最靠右的亮列段（面板外的亮页面隔着实色边距，不会连成一段）；
+        滑槽是卡片列右侧红减蓝高、偏暗的细列，行程下锚按槽尾+0.025（RB 亮行比真槽
+        短约 0.05，半螺母 0.05）；螺母中心用模板匹配定位，面板刚开时列表在顶、
+        螺母所在处即行程顶锚。识别值与各玩法静态标定几乎一致，新页面/面板挪位不改常量也能用。
+        log 传玩法名时把识别结果写进日志。"""
+        frame = self.frame
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3:
+            return None, None, None
+        h, w = frame.shape[:2]
+        def px(v, total):
+            return max(0, min(total, int(v * total)))
+
+        def region_bright(region):
+            base, high = np.percentile(region, [30, 90])
+            return region > base + max(15, (high - base) * 0.45)
+
+        def frac_mask(profile, floor=0.12, rel=0.35):
+            if profile.max() < floor:
+                return np.zeros_like(profile, dtype=bool)
+            return profile > max(floor, profile.max() * rel)
+
+        # ---- 卡片列 ----
+        x0, x1 = px(name_box[0] - 0.08, w), px(name_box[2] + 0.08, w)
+        ya, yb = px(name_box[1] - 0.05, h), px(name_box[3] + 0.02, h)
+        lum = _luminance(frame[ya:yb, x0:x1])
+        col_frac = region_bright(lum).mean(axis=0)
+        cols = np.flatnonzero(frac_mask(col_frac))
+        runs = [r for r in np.split(cols, np.flatnonzero(np.diff(cols) > 4) + 1) if r.size]
+        run = max(runs, key=lambda r: r[-1] - r[0]) if runs else None
+        if run is None:
+            return None, None, None
+        # 编号徽章列/空槽位列/图标列亮度低一档但属于卡片列，向两端外延
+        a, b = int(run[0]), int(run[-1])
+        while a > 0 and col_frac[a - 1] >= 0.08:
+            a -= 1
+        while b < len(col_frac) - 1 and col_frac[b + 1] >= 0.08:
+            b += 1
+        card_x0, card_x1 = (x0 + a) / w, (x0 + b + 1) / w
+        if not 0.15 <= card_x1 - card_x0 <= 0.45:
+            return None, None, None
+        row_frac = region_bright(lum[:, a:b + 1]).mean(axis=1)
+        bands = [r for r in _runs(frac_mask(row_frac)) if (r[1] - r[0] + 1) / h >= 0.022]
+        if not bands:
+            return None, None, None
+        name = (card_x0, (ya + bands[0][0]) / h, card_x1, (ya + bands[-1][1] + 1) / h)
+
+        # ---- 分组列 ----
+        gx0, gx1 = px(name[0] - 0.16, w), px(name[0] - 0.005, w)
+        gmask = region_bright(_luminance(frame[ya:yb, gx0:gx1]))
+        grows = gmask.mean(axis=1)
+        gbands = [r for r in _runs(frac_mask(grows, floor=0.04, rel=0.5))
+                  if (r[1] - r[0] + 1) / h >= 0.022 and (ya + r[0]) / h >= name[1] - 0.02]
+        group = None
+        if gbands:
+            rows_on = np.zeros(gmask.shape[0], dtype=bool)
+            for lo, hi in gbands:
+                rows_on[lo:hi + 1] = True
+            gcol = gmask[rows_on].mean(axis=0)
+            picks = np.flatnonzero(gcol > 0.30)
+            gruns = [r for r in np.split(picks, np.flatnonzero(np.diff(picks) > 4) + 1) if r.size]
+            # 按钮列必贴着卡片列：取最靠右的合格段（页背景列在按钮列左侧）
+            grun = next((r for r in reversed(gruns) if 0.03 <= (r[-1] - r[0] + 1) / w <= 0.13), None)
+            if grun is not None:
+                group = ((gx0 + grun[0]) / w, min(name[1], (ya + gbands[0][0]) / h),
+                         (gx0 + grun[-1] + 1) / w, max(name[3], (ya + gbands[-1][1] + 1) / h))
+
+        # ---- 滑槽：卡片列右侧红减蓝高、偏暗的细列；行程下锚 = RB 槽尾 + 0.025 ----
+        tx0, tx1 = px(name[2] + 0.006, w), px(name[2] + 0.10, w)
+        ty0, ty1 = px(name[1] - 0.02, h), px(name[3] + 0.12, h)
+        strip = frame[ty0:ty1, tx0:tx1].astype(np.int16)
+        rb = strip[..., 2] - strip[..., 0]
+        col_rb = np.percentile(rb, 70, axis=0)
+        col_r = np.percentile(strip[..., 2], 70, axis=0)
+        tcols = np.flatnonzero((col_rb > 26) & (col_r < 100))
+        tmax = round(0.012 * w)
+        tcands = [r for r in np.split(tcols, np.flatnonzero(np.diff(tcols) > 3) + 1)
+                  if r.size and 2 <= r[-1] - r[0] + 1 <= tmax]
+        trun = max(tcands, key=lambda r: r[-1] - r[0]) if tcands else None
+        scrollbar = None
+        if trun is not None:
+            track_x0, track_x1 = (tx0 + trun[0]) / w, (tx0 + trun[-1] + 1) / w
+            track_rb = np.median(rb[:, trun[0]:trun[-1] + 1], axis=1)
+            base, high = np.percentile(track_rb, [30, 90])
+            slots = [r for r in _runs(track_rb > base + max(3, (high - base) * 0.25))
+                     if (r[1] - r[0] + 1) / h >= 0.10]
+            if slots:
+                slot = max(slots, key=lambda r: r[-1] - r[0])
+                slot_y0, slot_y1 = (ty0 + slot[0]) / h, (ty0 + slot[1] + 1) / h
+                anchor = slot_y0 + 0.05
+                window = frame[px(max(0.0, slot_y0 - 0.09), h):px(slot_y1, h),
+                               px(track_x0 - 0.012, w):px(track_x1 + 0.012, w)]
+                template = self._load_template(self.PANEL_THUMB_TEMPLATE)
+                if template is not None and window.shape[0] > template.shape[0] \
+                        and window.shape[1] > template.shape[1]:
+                    scores = cv2.matchTemplate(window, template, cv2.TM_CCOEFF_NORMED)
+                    _, score, _, (mx, my) = cv2.minMaxLoc(scores)
+                    if score >= 0.55:
+                        anchor = (max(0.0, slot_y0 - 0.09) * h + my + template.shape[0] / 2) / h
+                scrollbar = (track_x0, track_x1, anchor, slot_y1 + 0.025)
+        def sane(box):
+            return box is not None and all(0.0 < v < 1.0 for v in box)
+
+        name = name if sane(name) else None
+        group = group if sane(group) else None
+        scrollbar = scrollbar if sane(scrollbar) else None
+        if log and (name or group or scrollbar):
+            parts = [f'卡片列 x {name[0]:.2f}~{name[2]:.2f}'] if name else []
+            parts += [f'分组列 x {group[0]:.2f}~{group[2]:.2f}'] if group else []
+            parts += [f'滑槽 x {scrollbar[0]:.3f}~{scrollbar[1]:.3f}'] if scrollbar else []
+            self.log_info(f'「{log}」面板按特征识别：{"、".join(parts)}')
+        return name, group, scrollbar
+
     def _thumb_ratio(self, scrollbar, frame=None):
         return self._scrollbar_thumb_ratio(*scrollbar, frame=frame) if scrollbar is not None else None
 
