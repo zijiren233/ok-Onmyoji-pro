@@ -206,6 +206,7 @@ class AreaBossTask(BaseBattleTask):
     _SCORE_BOX = (0.755, 0.585, 0.90, 0.665)
     _SCORE_RE = re.compile(r'评分\s*([0-9][0-9,]*)')
     _CHEST_WAIT = 2                # 评分说今天打过：等这么久看有没有亮着的奖励位
+    _CHEST_LIT_WAIT = 8            # 打赢回到详情页：达摩要过一会儿才亮起来，亮了立刻往下走
     # 点了「挑战」却没开战：换下一只，连续这么多次就收尾（正常不该发生，防的是页面变了还在一只只点）
     MAX_STALLS = 3
     # 见过「每日最多挑战N个鬼王」提示的游戏日（进程内跨次启动共享，换日自动失效）：当天再跑直接收尾
@@ -917,6 +918,23 @@ class AreaBossTask(BaseBattleTask):
             self.sleep(0.3)
         return None
 
+    def _reopen_boss_for_claim(self, name):
+        """详情页被红叉模板误点「✕」关掉了：回列表把这只鬼王重新点开，接着领奖励。
+        列表打不开、卡片被刷走或点不开就放弃——下次任务进它的详情页会按「今天打过」
+        把奖励领掉。"""
+        if not self._list_open() and not self._open_list():
+            self.log_warning("回列表重开鬼王失败：列表面板打不开", screenshot=True)
+            return False
+        for title, _rule, cy in self._list_cards():
+            if title != name and name not in title and title not in name:
+                continue
+            if self._open_card(title, cy) in (None, self.LOCKED):
+                return False
+            self.log_info(f"详情页被误关了，重新打开「{name}」接着领挑战奖励")
+            return True
+        self.log_info(f"列表上没找到「{name}」，这只的挑战奖励下次再领")
+        return False
+
     def _claim_chests(self, name, wait=0):
         """详情页底部亮着的达摩是这只鬼王没领的挑战奖励：点最左边一格领取，再点掉「获得奖励」卷轴
         （基类 dismiss_reward_scroll）。点了没弹卷轴就不再点。wait>0 先等详情页和亮着的奖励位出来。
@@ -1093,15 +1111,21 @@ class AreaBossTask(BaseBattleTask):
                 self.log_warning("战斗超时！！")
                 return False
 
-            # 胜利后收尾：胜利 → 奖励掉落 → 回详情页，没有「开启礼包」弹窗；
-            # 弹窗出现（部分账号有日常弹窗）则顺手关掉。「极」难度打完会多停一页「分享」，
-            # 点返回珠回胜利页把奖励领掉
+            # 胜利后收尾：胜利 → 奖励掉落 → 回详情页；「开启礼包」日常弹窗（部分账号有）
+            # 顺手关掉。红叉模板和详情页自己的「✕」太像（三张无弹窗详情帧都命中它），
+            # 没弹窗时会把它误当弹窗点掉，面板一关奖励就没得领——点完确认详情页还开着，
+            # 被误关就回列表重开这只鬼王
             self._leave_share_page()
             self.wait_click_feature('Daily_New_Cancel', threshold=0.7,
                                     box=self.B('Daily_New_Cancel'),
                                     raise_if_not_found=False, time_out=2, after_sleep=1)
-            # 胜利回到详情页：底部亮着的达摩是这只鬼王的挑战奖励，领掉再换下一只
-            self._claim_chests(self._boss, wait=4)
+            if not self._detail_open():
+                self._reopen_boss_for_claim(self._boss)
+            if self._detail_open():
+                # 胜利回到详情页：底部亮着的达摩是这只鬼王的挑战奖励，打赢后游戏过一会儿
+                # 才把它亮出来（实机：打完等 4 秒没亮，稍后重进详情页就是亮的），等它亮了
+                # 领掉再换下一只
+                self._claim_chests(self._boss, wait=self._CHEST_LIT_WAIT)
             self.log_info(f"第 {self.count} 次战斗结束 总共{self._attack_total_text} 第 {self.trigger_count} 次战斗")
             self.count += 1
             self.trigger_count += 1

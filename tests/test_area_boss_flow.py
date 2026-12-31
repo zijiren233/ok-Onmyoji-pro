@@ -4,7 +4,7 @@ import unittest
 from itertools import chain, repeat
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, PropertyMock, call, patch
+from unittest.mock import ANY, Mock, PropertyMock, call, patch
 
 import numpy as np
 
@@ -52,6 +52,10 @@ class AreaBossFlowTest(unittest.TestCase):
         task.Find_finish = Mock(return_value=1)
         task._leave_share_page = Mock(return_value=False)
         task.wait_click_feature = Mock(return_value=False)
+        # 「✕」被红叉模板误点后的重开路径：列表默认开着、这一屏的卡片默认没有
+        task._list_open = Mock(return_value=True)
+        task._list_cards = Mock(return_value=[])
+        task._open_card = Mock(return_value='甲')
         # 详情页底部亮着的奖励位（桩里没有画面）与点它、等卷轴的动作；详情页上自己的评分读不到
         task._glowing_chests = Mock(return_value=[])
         task._detail_score = Mock(return_value=None)
@@ -119,6 +123,68 @@ class AreaBossFlowTest(unittest.TestCase):
         self.assertTrue(task.Battle())
         task.click_relative.assert_not_called()
         self.assertFalse(any(call.kwargs.get('time_out') == 3 for call in task.dismiss_reward_scroll.call_args_list))
+
+    def test_a_mis_clicked_cross_reopens_the_boss_and_claims(self):
+        """红叉模板会把详情页自己的「✕」当弹窗点掉（实机两场都中）：点完确认面板还开着，
+        被误关就回列表重开这只鬼王，接着等达摩亮起来领掉，这一场照常记打过。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        task._detail_open = Mock(return_value=False)
+
+        def open_card(title, cy):
+            task._detail_open = Mock(return_value=True)     # 点开卡片详情页就回来了
+            return title
+        task._open_card = Mock(side_effect=open_card)
+        task._list_cards = Mock(return_value=[('甲', '限定67回合', 0.4)])
+        task.wait_until = Mock(side_effect=lambda cond, **kw: cond())
+        task._glowing_chests = Mock(side_effect=[self.SLOTS, self.SLOTS, []])
+        task.dismiss_reward_scroll = Mock(return_value=True)
+        self.assertTrue(task.Battle())
+        task._open_card.assert_called_once_with('甲', 0.4)
+        task.click_relative.assert_called_once_with(0.467, 0.917, after_sleep=0.5)
+        task.log_info.assert_any_call("详情页被误关了，重新打开「甲」接着领挑战奖励")
+        # 领奖的等待窗口是打赢后那档（达摩过一会儿才亮），不是「今天打过」的重开短等
+        task.wait_until.assert_any_call(ANY, time_out=task._CHEST_LIT_WAIT,
+                                        settle_time=0, raise_if_not_found=False)
+        self.assertEqual(task._fought_today(), {'甲'})
+
+    def test_a_real_popup_click_keeps_the_detail_open(self):
+        """真有日常弹窗时红叉关掉的是弹窗：详情页一直开着，不回列表重开，照常领奖。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        task._detail_open = Mock(return_value=True)
+        task.wait_until = Mock(side_effect=lambda cond, **kw: cond())
+        task._glowing_chests = Mock(side_effect=[self.SLOTS, self.SLOTS, []])
+        task.dismiss_reward_scroll = Mock(return_value=True)
+        self.assertTrue(task.Battle())
+        task._open_card.assert_not_called()
+        task.click_relative.assert_called_once_with(0.467, 0.917, after_sleep=0.5)
+        task.log_info.assert_any_call("「甲」的挑战奖励已领取")
+
+    def test_a_boss_that_cannot_be_reopened_is_still_recorded(self):
+        """误关后列表上找不到这只鬼王：放弃领奖（下次任务按「今天打过」领掉），这一场
+        照常记打过、收尾不拖。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        task._detail_open = Mock(return_value=False)
+        task._list_cards = Mock(return_value=[('乙', None, 0.5)])
+        self.assertTrue(task.Battle())
+        task._open_card.assert_not_called()
+        task.click_relative.assert_not_called()
+        task.log_info.assert_any_call("列表上没找到「甲」，这只的挑战奖励下次再领")
+        self.assertEqual(task._fought_today(), {'甲'})
+
+    def test_when_the_list_cannot_be_reopened_the_run_still_finishes(self):
+        """误关后连列表都打不开：这一场照常记打过、按完成收尾（打过的算完成），奖励下次
+        任务进这只的详情页再领。"""
+        task = self.task
+        task._pick_boss = Mock(side_effect=['甲', None])
+        task._detail_open = Mock(return_value=False)
+        task._list_open = Mock(return_value=False)
+        task._open_list = Mock(side_effect=[True, False, True])   # 只有重开那一下打不开
+        self.assertTrue(task.Battle())
+        task.log_warning.assert_any_call("回列表重开鬼王失败：列表面板打不开", screenshot=True)
+        self.assertEqual(task._fought_today(), {'甲'})
 
     def test_a_boss_with_unclaimed_chests_is_claimed_instead_of_fought(self):
         """挑鬼王时进到详情页，评分读不到、却看到亮着的挑战奖励：亮着的只属于今天打过的鬼王——领掉就算打过，
@@ -335,6 +401,7 @@ class AreaBossFlowTest(unittest.TestCase):
         task._card_ready = Mock(return_value=True)
         task._open_card = Mock(return_value='乙')
         task._detail_rule = Mock(return_value='治疗效果下降80%')
+        task._detail_open = Mock(return_value=True)      # 打赢后面板开着（没被红叉误关）
         self.assertTrue(task.Battle())
         task._open_card.assert_called_once_with('乙', 0.62)
         self.assertEqual(self.saved_names(), ['乙', '甲'])
