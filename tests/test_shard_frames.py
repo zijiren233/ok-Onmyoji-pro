@@ -146,6 +146,26 @@ class ShardPageFramesTest(VisionFrameTest):
         self.assertEqual(clicks, [])
         self.assertEqual(task.log_warning.call_count, 3)
 
+    def test_the_preset_panel_swipes_stay_inside_the_panel(self):
+        """碎片页「队伍预设」面板（帧 84）实测占 y 0.306~0.84：名字列里读得到队伍；找不存在
+        的队伍触发滚动时，每一滑的起止点都留在面板里——起手滑到面板外，面板对触摸外部即
+        收起（实机：一次都没滚动成功，面板先被关掉）。"""
+        task = self.task(ShardChallengeTask)
+        self.set_frame('84')
+        page = task.ocr(box=task.box_of_screen(*task._PRESET_NAME_BOX)) or []
+        self.assertTrue(any('挖土' in hit.name for hit in page),
+                        [hit.name for hit in page])
+        self.assertIsNotNone(task._locate_in_column('默认分组', task._PRESET_GROUP_BOX))
+        swipes = []
+        task._swipe = lambda x, y, to_x, to_y, duration=0: swipes.append((x, min(y, to_y), max(y, to_y)))
+        self.assertIsNone(task._find_in_scrolling_list('不存在的一支队伍', task._PRESET_NAME_BOX))
+        self.assertTrue(swipes)
+        left, top, right, bottom = 0.44, 0.31, 0.85, 0.84
+        for x, y_top, y_bottom in swipes:
+            with self.subTest(swipe=(x, y_top, y_bottom)):
+                self.assertTrue(left < x < right and top < y_top < bottom, (x, y_top))
+                self.assertTrue(left < x < right and top < y_bottom < bottom, (x, y_bottom))
+
 
 @_requires_ok
 @requires_local_frames(*SHARD_FRAMES, *MAP_FRAMES, '48', '49', '50')
