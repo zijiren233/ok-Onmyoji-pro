@@ -254,12 +254,14 @@ class ShardFlowTest(_FlowCase):
         self.assertEqual(world.fights, 1)
 
     def test_row_that_will_not_select_fails_without_fighting(self):
-        task = _fake_task(AttackNumber=1, **CUSTOM, Index=2)
+        """点了目标行竖条上的名字还是别的（点了没换选中）：补点一次仍对不上，不进战斗按
+        失败收尾。"""
+        task = _fake_task(AttackNumber=1)
         world = _World(task, selected=(1, '山兔'), select_stuck=True)
         self.assertFalse(task._run_impl())
         self.assertEqual(world.fights, 0)
-        self.assertEqual(_rel_clicks(task), [(0.8, 0.331)] * 2)
-        self.assertIn('竖条上读不到第 2 个式神', _logged(task.log_warning))
+        self.assertEqual(_rel_clicks(task), [(0.8, 0.455)] * 2)
+        self.assertIn('与「镰鼬」对不上', _logged(task.log_warning))
 
     def test_name_that_does_not_match_the_banner_fails(self):
         task = _fake_task(AttackNumber=1)

@@ -23,7 +23,8 @@ def chapter_number(text):
 
 class ShardPageMixin:
     """式神挑战页（章节页左栏「挑战」组点「式神碎片」进来）：右侧是本章可挑战的式神
-    （每行右侧写等级，没发现的写「未发现」），左侧竖条写选中式神的序号和名字，右下
+    （每行右侧写等级，没发现的写「未发现」），左侧竖条写选中式神的名字（上面的数字是它
+    的等级，和位置无关），右下
     「挑战」每场消耗挑战券。悬赏封印从线索行「前往」直达章节页，式神碎片任务自己翻
     章节列表进来，两边都在这里点页签、选式神、开打。"""
 
@@ -90,11 +91,11 @@ class ShardPageMixin:
         return sorted(rows)
 
     def shard_banner(self, frame=None):
-        """左侧竖条上的序号和式神名 (number, name)；竖条不在或读不出时对应项为 None。"""
+        """左侧竖条上竖排的式神名；竖条不在或读不出时返回 None。竖条上的数字是选中式神的
+        等级，和它在列表里的位置无关，不参与核对。"""
         hits = self.ocr(box=self.box_of_screen(*self.SHARD_BANNER_BOX), frame=frame) or []
-        number = self._first_int(' '.join(hit.name for hit in hits if hit.name.strip().isdigit()))
         name = ''.join(hit.name for hit in hits if re.search(r'[\u4e00-\u9fff]', hit.name))
-        return number, name or None
+        return name or None
 
     def shard_undiscovered_toast(self, frame=None):
         """点了「未发现」式神的「挑战」后游戏给的提示。"""
@@ -102,10 +103,11 @@ class ShardPageMixin:
                              box=self.box_of_screen(0.25, 0.29, 0.76, 0.37), frame=frame))
 
     def select_shard_row(self, index, name=None):
-        """点右侧列表的第 index 行并核对左侧竖条。返回 'undiscovered'（这一行还没发现，
-        什么都不点）、False（行数不够或核对不上）或 True。竖条上已经是它就不再点。
-        式神名模式传 name：竖条上的名字偶尔认错一两个字，只要有对得上的字就放行，
-        一个字都对不上就写明原因按核对失败处理（表里的章节或位置记错了）。"""
+        """点右侧列表的第 index 行选中它。返回 'undiscovered'（这一行还没发现，什么都不点）、
+        False（行数不够，或式神名模式核对不上）或 True。式神名模式传 name：竖条上的名字
+        已经是它就不再点；点完竖条上的名字偶尔认错一两个字，只要有对得上的字就放行，一个
+        字都对不上就再点一次，还不行写明原因按核对失败处理（表里的章节或位置记错了）。
+        竖条上的数字是等级，和位置无关，不参与核对。"""
         rows = self.shard_rows()
         if len(rows) < index:
             self.log_warning(f"这一章的式神列表只有 {len(rows)} 行，没有第 {index} 个", screenshot=True)
@@ -120,18 +122,15 @@ class ShardPageMixin:
                 return False
             return True
 
+        if name and banner_matches(self.shard_banner()):
+            return True
         for attempt in range(2):
-            number, shown = self.shard_banner()
-            if number == index:
-                return banner_matches(shown)
             self.click_rect_random((self.SHARD_ROW_CLICK[0], y - 0.03, self.SHARD_ROW_CLICK[1], y + 0.03),
                                    after_sleep=1)
-            number, shown = self.shard_banner()
-            if number == index:
-                return banner_matches(shown)
+            if banner_matches(self.shard_banner()):
+                return True
             if attempt == 0:
-                self.log_info(f"点了第 {index} 行，竖条上读到的序号是 {number}，再点一次")
-        self.log_warning(f"点了第 {index} 行，左侧竖条上读不到第 {index} 个式神", screenshot=True)
+                self.log_info(f"点了第 {index} 行，竖条上的名字还不是「{name}」，再点一次")
         return False
 
     def shard_preset_swap(self):

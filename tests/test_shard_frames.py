@@ -1,4 +1,4 @@
-"""式神挑战页与探索地图章节列表的真实帧回放：页面量取（章节名、页签、行标签、竖排名、挑战券）
+"""式神挑战页与探索地图章节列表的真实帧回放：页面量取（章节名、页签、行标签、竖条等级、挑战券）
 与章节列表翻页、进章节的真实 OCR 链路。需要本地素材库与应用 OCR（缺失时整模块跳过）。"""
 import os
 import sys
@@ -16,7 +16,7 @@ if _requires_ok:
     from src.tasks.mixins.shard_page import chapter_number
 
 MAP_FRAMES = ('380', '381', '382')
-SHARD_FRAMES = ('377', '378', '379')
+SHARD_FRAMES = ('377', '378', '379', '407')
 
 
 class ChapterNumberTest(unittest.TestCase):
@@ -48,10 +48,11 @@ class ShardPageFramesTest(VisionFrameTest):
     def test_shard_page_reads_chapter_rows_banner_and_tickets(self):
         task = self.task(WantedQuestsTask)
         for number, chapter, rows, banner, tickets in (
-                ('377', 18, [(0.206, True), (0.331, True), (0.455, True)], (3, '镰鼬'), 746),
-                ('378', 8, [(0.206, True), (0.331, False)], (None, None), 746),
-                ('379', 8, [(0.206, True), (0.331, False)], (None, None), 746),
-                ('83', 7, [(0.206, True), (0.330, True), (0.456, True)], (3, '鲤鱼烤'), 600)):
+                ('377', 18, [(0.206, True), (0.331, True), (0.455, True)], '镰鼬', 746),
+                ('378', 8, [(0.206, True), (0.331, False)], None, 746),
+                ('379', 8, [(0.206, True), (0.331, False)], None, 746),
+                ('407', 18, [(0.206, True), (0.331, True), (0.455, True)], '镰鼬', 745),
+                ('83', 7, [(0.206, True), (0.330, True), (0.456, True)], '鲤鱼烤', 600)):
             with self.subTest(frame=number):
                 self.set_frame(number)
                 self.assertEqual(task.shard_chapter(), chapter)
@@ -61,14 +62,28 @@ class ShardPageFramesTest(VisionFrameTest):
                 self.assertEqual(task.shard_tickets(), tickets)
                 self.assertEqual(task.shard_cost(), 1)
                 self.assertEqual(task.shard_undiscovered_toast(), number == '379')
-        # 第七章那帧竖条上的名字认错了一个字：对得上一部分就放行
+        # 第七章那帧被选中的是第二行（3 级鲤鱼精）；名字认错了一个字：对得上一部分就放行，
+        # 不再去点
         self.set_frame('83')
-        task.click_rect_random = lambda *args, **kwargs: self.fail('竖条已经是第 3 个，不该再点')
-        self.assertIs(task.select_shard_row(3, '鲤鱼精'), True)
+        task.click_rect_random = lambda *args, **kwargs: self.fail('竖条上的名字已经是它，不该再点')
+        self.assertIs(task.select_shard_row(2, '鲤鱼精'), True)
 
-    def test_selected_row_is_checked_by_the_banner(self):
-        """竖条写着 3 和「镰鼬」：选第 3 个不用再点；选第 1 个点了两下竖条还是 3 就按核对
-        失败处理；式神名对不上一个字同样失败，而且不去点。"""
+    def test_selecting_the_third_row_on_the_18_chapter_frame(self):
+        """18 章第三行（4 级镰鼬、竖条写 4）：名字对得上就直接开打，一下都不点——竖条上的
+        数字是等级不是序号，不拿它做核对。没配名字时点第 1 行一下就完，竖条写什么都行。"""
+        task = self.task(WantedQuestsTask)
+        rec = _Recorder()
+        task.click_rect_random = rec
+        self.set_frame('407')
+        self.assertIs(task.select_shard_row(3, '镰鼬'), True)
+        self.assertEqual(rec.points, [])
+        self.assertIs(task.select_shard_row(1), True)
+        self.assertEqual(rec.points, [0.206])
+
+    def test_selected_row_is_checked_by_the_banner_name(self):
+        """377 帧选中的第三行写着「镰鼬」：选第 3 个不用再点；竖条上的名字已经是目标时
+        不管第几个都直接开打（名字是唯一的强信号）；配置名对不上一个字时补点两下仍对不上，
+        按核对失败处理。"""
         task = self.task(WantedQuestsTask)
         rec = _Recorder()
         task.click_rect_random = rec
@@ -76,11 +91,11 @@ class ShardPageFramesTest(VisionFrameTest):
         self.assertIs(task.select_shard_row(3, '镰鼬'), True)
         self.assertEqual(rec.points, [])
         self.assertIs(task.select_shard_row(3, '山兔'), False)
-        self.assertEqual(rec.points, [])
+        self.assertEqual(rec.points, [0.455, 0.455])
         task.log_warning.assert_called()
         rec.points.clear()
-        self.assertIs(task.select_shard_row(1), False)
-        self.assertEqual(rec.points, [0.206, 0.206])       # 点在第一行的位置，补点一次
+        self.assertIs(task.select_shard_row(1, '镰鼬'), True)
+        self.assertEqual(rec.points, [])
 
     def test_undiscovered_rows_are_not_clicked(self):
         task = self.task(WantedQuestsTask)
@@ -101,12 +116,12 @@ class ShardPageFramesTest(VisionFrameTest):
                 # 地图上挑战券不在章节页那一格，框进去只剩半截数字
                 self.assertNotEqual(task.shard_tickets(), 746)
                 self.assertEqual(nav._map_tickets(), 746)
-        for number in SHARD_FRAMES:
+        for number, tickets in (('377', 746), ('378', 746), ('379', 746), ('407', 745)):
             with self.subTest(frame=number):
                 self.set_frame(number)
                 # 反过来：章节页的数字也不在地图那一格
-                self.assertNotEqual(nav._map_tickets(), 746)
-                self.assertEqual(task.shard_tickets(), 746)
+                self.assertNotEqual(nav._map_tickets(), tickets)
+                self.assertEqual(task.shard_tickets(), tickets)
         self.set_frame('50')
         self.assertEqual(task.shard_chapter(), 28)          # 第二十八章章节页的探索页签：有章节名、没有「挑战」
         self.assertIsNone(task.shard_challenge_button())
