@@ -18,9 +18,12 @@ class HuntTask(BaseBattleTask):
     # 右侧预设卡片列、底部「出战」；与觉醒/御魂选层页同一面板布局。
     _PRESET_ENTRY_BOX = (0.55, 0.92, 0.90, 1.0)     # 底部图标行整排文字（实机 OCR 会把 协战/阴阳术/队伍预设/式神录 读成一行合并文本，窄框会切断匹配——19:36 悬赏同类教训）
     _PRESET_ENTRY_POINT = (0.744, 0.908)            # 入口图标中心（OCR 框偏低，点图标不点文字框）
-    _PRESET_GROUP_BOX = (0.465, 0.33, 0.535, 0.81)  # 面板左栏分组按钮列
-    _PRESET_NAME_BOX = (0.565, 0.30, 0.665, 0.72)   # 面板右侧预设卡片名称列
+    _PRESET_GROUP_BOX = (0.465, 0.33, 0.535, 0.81)  # 面板左栏分组按钮列（74 帧文字 0.472-0.528 / 0.345-0.797）
+    _PRESET_NAME_BOX = (0.564, 0.319, 0.853, 0.757) # 面板右侧预设卡片整列（74 帧卡边 x 0.564-0.853，队名文字在其中）
     _PRESET_GO_BOX = (0.66, 0.765, 0.75, 0.845)     # 面板底部「出战」按钮
+    # 卡列右缘滑槽：暗红轨道 cx 0.8695（74 帧裁片定 x），螺母（滑块）中心 0.375、
+    # 槽到 0.764，行程下锚=槽尾-半螺母 0.739
+    _PRESET_SCROLLBAR = (0.864, 0.875, 0.375, 0.74)
     # 详情页「挑战」按钮（ (0.878,0.825,0.960,0.907)）；今日打完变「已挑战」（78 号）
     DETAIL_CHALLENGE_BOX = (0.87, 0.81, 0.97, 0.92)
     TITLE_BOX = (0.06, 0.01, 0.24, 0.11)
@@ -177,7 +180,8 @@ class HuntTask(BaseBattleTask):
             return False
         if team_name := self._preset_swap_team():
             group_name = str(self.config.get("Group Name") or "").strip()
-            if not self.switch_team_by_page_preset(team_name, group_name=group_name):
+            if not self.switch_team_by_page_preset(team_name, group_name=group_name,
+                                                   scrollbar=self._PRESET_SCROLLBAR):
                 self.log_warning("狩猎战「队伍预设」面板换队失败（找不到队伍或面板未响应），结束任务")
                 return False
             buttons = self.wait_ocr(match="挑战", box=button_box, time_out=2, raise_if_not_found=False)

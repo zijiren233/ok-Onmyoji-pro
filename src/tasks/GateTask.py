@@ -181,11 +181,14 @@ class GateTask(BaseBattleTask):
                         str(self.config.get("Group Name") or "").strip(),
                         entry_box=self.PRESET_ENTRY_BOX,
                         entry_point=self.PRESET_ENTRY_POINT,
-                        # 分组列延伸到面板底 ≈0.74（行距 ≈0.07，旧值 0.42 连分组3 的
-                        # 中心 ≈0.44 都盖不住）；底端「队伍预设/式神录」图标行 ≈0.90 需排除
-                        group_box=(0.02, 0.25, 0.12, 0.74),
-                        name_box=(0.13, 0.25, 0.45, 0.72),
-                        go_box=(0.23, 0.70, 0.33, 0.79)):
+                        # 分组列 x 0.029-0.116（文字 0.046-0.098 / 0.286-0.383，这一版只有
+                        # 默认分组/分组2）；卡片列 x 0.131-0.427（队名文字 0.169-0.387 / 0.269-0.704）
+                        group_box=(0.029, 0.266, 0.116, 0.742),
+                        name_box=(0.131, 0.266, 0.427, 0.705),
+                        go_box=(0.23, 0.70, 0.33, 0.79),
+                        # 卡列右缘滑槽：暗红轨道 cx 0.4412（用户裁片定 x），螺母（滑块）中心
+                        # 0.298、槽到 0.707，行程下锚=槽尾-半螺母 0.682
+                        scrollbar=(0.436, 0.447, 0.298, 0.68)):
                     self.log_warning("阴界之门「队伍预设」面板换队失败（找不到队伍或面板未响应），结束任务")
                     return False
             if not self.wait_click_ocr(match=re.compile('挑战'), box=self.box_of_screen(*self.MAIN_CHALLENGE_BOX),

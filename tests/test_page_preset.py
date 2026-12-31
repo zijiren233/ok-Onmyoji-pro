@@ -221,7 +221,8 @@ class PrepPanelScrollbarThreadTest(unittest.TestCase):
         t.click_relative = lambda *a, **k: None
         ok = t.switch_team_by_page_panel(
             "金币", entry_box=(0.015, 0.90, 0.085, 1.0), entry_point=(0.047, 0.95),
-            group_box=(0.02, 0.26, 0.135, 0.90), name_box=(0.20, 0.30, 0.31, 0.88),
+            group_box=BaseBattleTask.PREP_PANEL_GROUP_BOX,
+            name_box=BaseBattleTask.PREP_PANEL_NAME_BOX,
             go_box=(0.27, 0.88, 0.40, 0.97), entry_text="预设",
             scrollbar=BaseBattleTask.PREP_PANEL_SCROLLBAR)
         self.assertTrue(ok)

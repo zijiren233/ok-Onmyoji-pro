@@ -143,12 +143,16 @@ class BondlingTask(BaseBattleTask):
         "藤原道长": (0.87, 0.35),
     }
     # 结契页「队伍预设」面板几何（44b_契灵_结契页_队伍预设面板打开 实测 1920x1080）：
-    # 分组列 x≈0.328-0.411；卡名列（⑬麒麟/⑭金币/⑮月魔兔）x≈0.476-0.529；出战 (0.536-0.622, 0.676-0.722)；
+    # 分组列 x 0.333-0.418（文字 0.346-0.402 / 0.229-0.679）；卡片列 x 0.430-0.727
+    # （队名文字 0.451-0.522）；出战 (0.536-0.622, 0.676-0.722)；
     # 确认弹窗沿用全游戏同版式取消/确定（05/09/40/43 实证）
     _PRESET_GO_BOX = (0.52, 0.65, 0.64, 0.73)
-    _PRESET_NAME_BOX = (0.43, 0.20, 0.62, 0.65)
-    _PRESET_GROUP_BOX = (0.33, 0.21, 0.42, 0.68)
+    _PRESET_NAME_BOX = (0.430, 0.206, 0.727, 0.644)
+    _PRESET_GROUP_BOX = (0.333, 0.213, 0.418, 0.724)
     _PRESET_CONFIRM_BOX = (0.38, 0.55, 0.72, 0.70)
+    # 卡列右缘滑槽：暗红轨道 cx 0.7435（用户裁片定 x），螺母（滑块）中心 0.263、
+    # 槽到 0.652，行程下锚=槽尾-半螺母 0.627
+    _PRESET_SCROLLBAR = (0.738, 0.749, 0.263, 0.63)
     # 探查首页（契灵之境）「队伍预设」面板几何（实测 1920x1080，面板整体
     # 比结契页偏右）：分组列 x≈0.465-0.555；卡名列（①葛叶土单…行名文字 0.602-0.672）
     # 右缘 0.85（滑槽 0.867-0.885 实测差分，R3 真图自适应命中 cx 0.876）；出战
@@ -820,7 +824,8 @@ class BondlingTask(BaseBattleTask):
             team_name, group_name,
             entry_box=self.PRESET_BTN_BOX, entry_point=self.PRESET_BTN_POS,
             group_box=self._PRESET_GROUP_BOX, name_box=self._PRESET_NAME_BOX,
-            go_box=self._PRESET_GO_BOX, confirm_box=self._PRESET_CONFIRM_BOX)
+            go_box=self._PRESET_GO_BOX, confirm_box=self._PRESET_CONFIRM_BOX,
+            scrollbar=self._PRESET_SCROLLBAR)
 
     def _stone_screen(self, frame=None):
         """同帧读取前景标题，奖励、购买和设置层优先于下方页面。"""

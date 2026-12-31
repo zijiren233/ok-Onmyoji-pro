@@ -597,8 +597,11 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
     # （御魂走式神录 A 类），左下「加成」相邻但被名称框排除
     PREP_PANEL_ENTRY_BOX = (0.015, 0.90, 0.085, 1.0)
     PREP_PANEL_ENTRY_POINT = (0.047, 0.95)
-    PREP_PANEL_GROUP_BOX = (0.02, 0.26, 0.135, 0.90)
-    PREP_PANEL_NAME_BOX = (0.20, 0.30, 0.31, 0.88)
+    # 两框按 256 帧实测：分组列 x 0.023-0.132（文字 0.043-0.111 / 0.353-0.914，旧值底 0.90
+    # 连分组7 的字底 0.914 都盖不住）；卡片列 x 0.152-0.518（队名文字 0.163-0.493 / 0.330-0.877，
+    # 旧框 0.20-0.31 只罩住卡片左边一条）
+    PREP_PANEL_GROUP_BOX = (0.023, 0.324, 0.132, 0.969)
+    PREP_PANEL_NAME_BOX = (0.152, 0.328, 0.518, 0.879)
     PREP_PANEL_GO_BOX = (0.27, 0.88, 0.40, 0.97)
     # 准备页面板共用滑块行程（单人、妖气组队、御魂组队同一面板），仅用于回顶。
     PREP_PANEL_SCROLLBAR = (0.534, 0.560, 0.3868, 0.8237)

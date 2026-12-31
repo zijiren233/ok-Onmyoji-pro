@@ -41,11 +41,16 @@ class ShardPageMixin:
     # 碎片页底部的「阴阳术」「队伍预设」「式神录」可能被 OCR 合成一行。
     _PRESET_ENTRY_BOX = (0.60, 0.92, 0.88, 1.0)      # 底部图标行整排文字
     _PRESET_ENTRY_POINT = (0.742, 0.90)              # 入口图标中心（OCR 框偏低，点图标不点文字框）
-    # 面板实测占 y 0.306~0.84：这两个框的滚动贴边余量（顶 +0.06、底 -0.08）必须留在面板里，
-    # 起手滑到面板外，面板对触摸外部即收起（实机：滚动一次都没成功、面板先被关掉）
-    _PRESET_GROUP_BOX = (0.435, 0.28, 0.52, 0.82)    # 面板左栏分组列（默认分组~分组7 整列）
-    _PRESET_NAME_BOX = (0.54, 0.27, 0.67, 0.78)      # 预设卡片名称列（右界避开人数/菜单图标列；下界含第 4 位卡名）
-    _PRESET_GO_BOX = (0.66, 0.765, 0.75, 0.845)      # 面板底部「出战」按钮
+    # 面板实测占 y 0.306~0.84：这两框的滚动贴边余量（顶 +0.06、底 -0.08）必须留在面板里，
+    # 起手滑到面板外，面板对触摸外部即收起（实机：滚动一次都没成功、面板先被关掉）。
+    # 84 帧实测：分组列 x 0.438-0.519（文字 0.453-0.508 / 0.330-0.780）、卡片列 x 0.542-0.835
+    # （队名文字 0.577-0.643 / 0.315-0.747）
+    _PRESET_GROUP_BOX = (0.438, 0.311, 0.519, 0.829)  # 面板左栏分组列（默认分组~分组7 整列）
+    _PRESET_NAME_BOX = (0.542, 0.310, 0.835, 0.752)   # 预设卡片整列（右界含卡上的 ×6/菜单图标列）
+    _PRESET_GO_BOX = (0.66, 0.765, 0.75, 0.845)       # 面板底部「出战」按钮
+    # 卡列右缘滑槽：暗红轨道 cx 0.8495（用户裁片定 x），螺母（滑块）中心 0.363、
+    # 槽到 0.752，行程下锚=槽尾-半螺母 0.727
+    _PRESET_SCROLLBAR = (0.844, 0.855, 0.363, 0.73)
 
     def shard_chapter(self, frame=None):
         """页首的章节序号；不在章节页返回 None。"""
@@ -142,7 +147,8 @@ class ShardPageMixin:
         if not team_name:
             return None
         group_name = str(self.config.get("Group Name") or "").strip()
-        if not self.switch_team_by_page_preset(team_name, group_name=group_name):
+        if not self.switch_team_by_page_preset(team_name, group_name=group_name,
+                                               scrollbar=self._PRESET_SCROLLBAR):
             self.log_warning("挑战页「队伍预设」面板换队失败（找不到队伍或面板未响应）", screenshot=True)
             return False
         return True

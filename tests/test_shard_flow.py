@@ -390,7 +390,8 @@ class ShardFlowTest(_FlowCase):
         world = _World(task)
         task.switch_team_by_page_preset = Mock(return_value=True)
         self.assertTrue(task._run_impl())
-        task.switch_team_by_page_preset.assert_called_once_with('碎片队', group_name='')
+        task.switch_team_by_page_preset.assert_called_once_with('碎片队', group_name='',
+                                                               scrollbar=task._PRESET_SCROLLBAR)
         self.assertEqual(world.fights, 2)
         task = _fake_task(AttackNumber=2, **{"Preset Enable": True, "Team Name": "碎片队"})
         world = _World(task)
@@ -450,7 +451,8 @@ class WantedShardRouteTest(_FlowCase):
         self.assertTrue(task.wanted_battle())
         self.assertIn(('box', '前往'), task.clicks)
         self.assertIn(('ocr', '式神碎片'), task.clicks)
-        task.switch_team_by_page_preset.assert_called_once_with('碎片队', group_name='')
+        task.switch_team_by_page_preset.assert_called_once_with('碎片队', group_name='',
+                                                               scrollbar=task._PRESET_SCROLLBAR)
         task.Lock_team.assert_called_once()
         self.assertEqual(_rel_clicks(task), [CHALLENGE_POINT])
         task.Find_finish.assert_called_once()
