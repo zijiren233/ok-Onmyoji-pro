@@ -241,10 +241,16 @@ class SceneCatalogFrameTest(VisionFrameTest):
 
     @requires_local_frames('337')
     def test_trial_panel_preset_and_go_button(self):
-        """罪狱试炼改版面板（337 实帧）：分组列/预设卡/「出战」按钮落在各识别框内。"""
+        """罪狱试炼改版面板（337 实帧）：面板位置每期都挪，分组列/预设卡按特征识别，
+        文字落在识别框内；「出战」按钮在宽容搜索带里。"""
         task = self.task(GameEventsBattleTask)
-        self.assert_ocr(task, '337', '分组', task.PRESET_GROUP_BOX)
-        self.assert_ocr(task, '337', '葛叶土单', task.PRESET_NAME_BOX)
+        self.set_frame('337')
+        name_box, group_box, scrollbar = task._detect_panel_geometry(GameEventsBattleTask._PANEL_SEARCH_BOX)
+        self.assertIsNotNone(name_box)
+        self.assertIsNotNone(group_box)
+        self.assertIsNotNone(scrollbar)
+        self.assert_ocr(task, '337', '分组', group_box)
+        self.assert_ocr(task, '337', '葛叶土单', name_box)
         self.assert_ocr(task, '337', '^出战$', task.PRESET_GO_BOX)
 
     @requires_local_frames('338')

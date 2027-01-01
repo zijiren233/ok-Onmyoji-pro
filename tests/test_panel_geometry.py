@@ -60,7 +60,8 @@ class PanelGeometryDetectTest(VisionFrameTest):
         self.set_frame('380')
         for box in task._detect_panel_geometry((0.542, 0.310, 0.835, 0.752)):
             if box is not None:
-                self.assertTrue(all(0.0 < v < 1.0 for v in box), box)
+                # 滑槽元组第 5 位是螺母模板名，坐标合法性只看前 4 位
+                self.assertTrue(all(0.0 < v < 1.0 for v in box[:4]), box)
 
 
 if __name__ == '__main__':

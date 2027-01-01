@@ -96,17 +96,14 @@ class GameEventsBattleTask(BaseBattleTask):
     # 连读成一行，入口按「队伍预设」四个字在行里的位置定位，点它上方的图标。
     PRESET_LABEL_ROW_BOX = (0.54, 0.78, 0.84, 0.88)
     PRESET_ENTRY_ICON_Y = 0.797
-    # 两框按 401 本期实测（用户圈定）：分组列 x 0.442-0.527（默认分组文字 0.455-0.508，本期
-    # 只配了一组）；卡片列 x 0.540-0.833（队名文字 0.549-0.763）。名字列左界留到 0.534，
-    # 兼顾 337 罪狱改版面板（其队名文字 0.534 起）。分组列左界 2027-01 复测 337 帧后从
-    # 0.442 放宽到 0.408（337 默认分组文字 0.4156 起，旧左界切掉前两个字、那一期换不了
-    # 默认分组；401 期该侧是面板空白，不受影响）
-    PRESET_GROUP_BOX = (0.408, 0.216, 0.527, 0.722)
-    PRESET_NAME_BOX = (0.534, 0.214, 0.833, 0.653)
-    PRESET_GO_BOX = (0.585, 0.66, 0.75, 0.75)
-    PRESET_HINT_BOX = (0.54, 0.64, 0.86, 0.77)   # 选中的队伍不满员时「出战」让位给一行提示
-    # 队伍列右缘的滑块条和它的行程（两端是滑块中心在顶、底时的位置），面板挪了位置就重测
-    PRESET_SCROLLBAR = (0.846, 0.854, 0.258, 0.607)
+    # 面板每期位置都会挪（337 罪狱改版 vs 401 当期实测分组列就差了 0.03+），固定框换一期就
+    # 错：分组列/卡片列/滑槽一律走共享层特征识别（switch_team_by_page_panel
+    # panel_static=False），识别不出按换队失败收，不再回退某一期的静态框。这个框只是
+    # 识别的锚窗（识别在其外扩 ±0.08/0.05 窗口里找），不是任何一期的范围
+    _PANEL_SEARCH_BOX = (0.48, 0.20, 0.86, 0.68)
+    # 出战/不满员提示两框放宽成宽容搜索带：面板挪位后按钮文字仍要在带里
+    PRESET_GO_BOX = (0.52, 0.65, 0.80, 0.77)
+    PRESET_HINT_BOX = (0.50, 0.63, 0.90, 0.78)   # 选中的队伍不满员时「出战」让位给一行提示
     MAX_LOSE_STREAK = 3
 
     def __init__(self, *args, **kwargs):
@@ -495,9 +492,9 @@ class GameEventsBattleTask(BaseBattleTask):
         return self.switch_team_by_page_panel(
             team_name, str(self.config.get("Group Name") or "").strip(),
             entry_box=entry_box, entry_point=entry_point,
-            group_box=self.PRESET_GROUP_BOX, name_box=self.PRESET_NAME_BOX,
+            group_box=None, name_box=self._PANEL_SEARCH_BOX, panel_static=False,
             go_box=self.PRESET_GO_BOX, open_re=_PRESET_HINT_RE, open_box=self.PRESET_HINT_BOX,
-            entry_text=_PRESET_ENTRY_RE.pattern, scrollbar=self.PRESET_SCROLLBAR,
+            entry_text=_PRESET_ENTRY_RE.pattern,
         )
 
     def _preset_entry(self):

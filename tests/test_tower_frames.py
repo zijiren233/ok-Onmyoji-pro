@@ -207,29 +207,47 @@ class TowerFrameTest(VisionFrameTest):
             self.assert_ocr(task, number, '才能出战', task.PRESET_HINT_BOX)
             self.assert_ocr(task, number, '^出战$', task.PRESET_GO_BOX, expected=False)
         self.assert_ocr(task, '337', '^出战$', task.PRESET_GO_BOX)
-        for number in ('401', '337'):
-            self.assert_ocr(task, number, '分组', task.PRESET_GROUP_BOX)
-        self.assert_ocr(task, '401', '队伍1', task.PRESET_NAME_BOX)
-        self.assert_ocr(task, '208', '队伍1', task.PRESET_NAME_BOX)
+        # 分组列/卡片列没有固定框（面板每期挪位）：特征识别出来之后，文字必须落在识别框里
+        detected = {}
+        for number in ('401', '337', '208'):
+            self.set_frame(number)
+            name_box, group_box, _ = task._detect_panel_geometry(GameEventsBattleTask._PANEL_SEARCH_BOX)
+            self.assertIsNotNone(name_box, number)
+            self.assertIsNotNone(group_box, number)
+            detected[number] = (name_box, group_box)
+        self.assert_ocr(task, '401', '分组', detected['401'][1])
+        self.assert_ocr(task, '337', '分组', detected['337'][1])
+        self.assert_ocr(task, '208', '分组', detected['208'][1])
+        self.assert_ocr(task, '401', '队伍1', detected['401'][0])
+        self.assert_ocr(task, '208', '队伍1', detected['208'][0])
+        self.assert_ocr(task, '337', '葛叶土单', detected['337'][0])
 
     @requires_local_frames('401', '402', '403', '404', '405')
     def test_preset_panel_scrollbar(self):
-        """面板右缘的滑块：面板刚开时在顶，滑过一屏到中段，到底后不再动；没给标定的玩法
-        靠滑动前后的帧差在行区右缘带里也找得到这枚滑块（行区一直画到滑块旁边），几帧上的
-        读数和标定的一致。"""
+        """面板右缘的滑块：滑槽/行程/卡片列按特征识别（面板每期挪位、没有固定标定），
+        面板刚开时滑块在顶，滑过一屏到中段，到底后不再动；滑动前后帧差在识别出的行区
+        右缘带里同样找得到这枚滑块。"""
         task = self._task(GameEventsBattleTask)
-        geom = GameEventsBattleTask.PRESET_SCROLLBAR
+
+        def detect(number):
+            self.set_frame(number)
+            name_box, _, scrollbar = task._detect_panel_geometry(GameEventsBattleTask._PANEL_SEARCH_BOX)
+            self.assertIsNotNone(name_box, number)
+            self.assertIsNotNone(scrollbar, number)
+            return name_box, scrollbar
+
+        # 底态读数 0.87~0.89：识别口径的行程底锚按不含螺母的槽尾+0.025，比静态口径短
         for number, (low, high) in {'401': (0, 0.05), '402': (0, 0.05), '403': (0.2, 0.6),
-                                    '404': (0.95, 1), '405': (0.95, 1)}.items():
+                                    '404': (0.85, 1), '405': (0.85, 1)}.items():
             with self.subTest(frame=number):
-                self.set_frame(number)
-                ratio = task._scrollbar_thumb_ratio(*geom)
+                ratio = task._scrollbar_thumb_ratio(*detect(number)[1])
                 self.assertTrue(low <= ratio < high, ratio)
         frames = self._images('402', '403', '404', '405')
+        name_402, _ = detect('402')
         for before, after in (('402', '403'), ('403', '404')):
             with self.subTest(swipe=f'{before}->{after}'):
                 self.set_image(frames[after])
-                strip = task._follow_thumb(GameEventsBattleTask.PRESET_NAME_BOX, frames[before])
+                strip = task._follow_thumb(name_402, frames[before])
                 self.assertIsNotNone(strip)
                 self.assertTrue(0.83 < strip[0] < strip[1] < 0.862, strip)
                 readings = {}
@@ -241,7 +259,7 @@ class TowerFrameTest(VisionFrameTest):
                 self.assertGreater(readings['404'], 0.8)
                 self.assertLess(abs(readings['405'] - readings['404']), 0.02)   # 到底后再滑不再动
         self.set_image(frames['405'])
-        self.assertIsNone(task._follow_thumb(GameEventsBattleTask.PRESET_NAME_BOX, frames['404']))
+        self.assertIsNone(task._follow_thumb(name_402, frames['404']))
 
     @requires_local_frames('402', '403')
     def test_preset_panel_without_calibration_still_drags_back_to_top(self):
@@ -250,7 +268,9 @@ class TowerFrameTest(VisionFrameTest):
         frames = self._images('402', '403')
         top, middle = frames['402'], frames['403']
         task = self.task(GameEventsBattleTask)
-        box = GameEventsBattleTask.PRESET_NAME_BOX
+        self.set_frame('403')
+        box, _, _ = task._detect_panel_geometry(GameEventsBattleTask._PANEL_SEARCH_BOX)
+        self.assertIsNotNone(box)
         self.set_image(middle)
         self.assertIsNone(task._detect_scrollbar_thumb(box, top))
         gestures = []
@@ -270,10 +290,14 @@ class TowerFrameTest(VisionFrameTest):
 
     @requires_local_frames('402', '404')
     def test_panel_reopened_away_from_the_top_is_dragged_back_in_one_gesture(self):
-        """游戏记着面板上次的滚动位置：面板停在底部再打开时，按标定拖一下滑块就回到顶上，
-        不逐屏往回滑。"""
+        """游戏记着面板上次的滚动位置：面板停在底部再打开时，按识别出的滑槽标定拖一下
+        滑块就回到顶上，不逐屏往回滑。"""
         frames = self._images('402', '404')
         task = self.task(GameEventsBattleTask)
+        self.set_frame('402')
+        name_box, _, scrollbar = task._detect_panel_geometry(GameEventsBattleTask._PANEL_SEARCH_BOX)
+        self.assertIsNotNone(scrollbar)
+        mid_x = (name_box[0] + name_box[2]) / 2
         self.set_image(frames['404'])
         gestures = []
 
@@ -281,7 +305,8 @@ class TowerFrameTest(VisionFrameTest):
             gestures.append((round(x / 1920, 3), round(y / 1080, 3), round(to_y / 1080, 3), duration))
             self.set_image(frames['402'])
         task.swipe = drag
-        self.assertTrue(task._swipe_list_to_top(0.66, 0.25, 0.58, scrollbar=GameEventsBattleTask.PRESET_SCROLLBAR))
+        self.assertTrue(task._swipe_list_to_top(
+            mid_x, name_box[1] + 0.06, name_box[3] - 0.08, scrollbar=scrollbar))
         self.assertEqual(len(gestures), 1)
         x, y, to_y, duration = gestures[0]
         self.assertTrue(0.84 < x < 0.855, x)              # 拖的是滑块条
@@ -295,6 +320,10 @@ class TowerFrameTest(VisionFrameTest):
         每轮的文字都在变（回弹抖动），文字判据帮不上忙。"""
         frames = self._images('402', '403', '404', '405')
         task = self.task(GameEventsBattleTask)
+        self.set_frame('402')
+        name_box, _, scrollbar = task._detect_panel_geometry(GameEventsBattleTask._PANEL_SEARCH_BOX)
+        self.assertIsNotNone(scrollbar)
+        mid_x = (name_box[0] + name_box[2]) / 2
         self.set_image(frames['402'])
         shown = iter(('403', '404', '405'))
         swipes = []
@@ -305,13 +334,14 @@ class TowerFrameTest(VisionFrameTest):
         task._swipe = swipe
         counter = iter(range(100))
         self.assertTrue(task._swipe_list_to_bottom(
-            0.66, 0.25, 0.58, lambda: ('p', next(counter)), lambda: False,
-            scrollbar=GameEventsBattleTask.PRESET_SCROLLBAR))
+            mid_x, name_box[1] + 0.06, name_box[3] - 0.08,
+            lambda: ('p', next(counter)), lambda: False, scrollbar=scrollbar))
         self.assertEqual(len(swipes), 4)
         self.assertTrue(all(args[-1] == 0.8 for args in swipes))   # 逐屏慢滑，不是拖滑块
 
-    def test_team_switch_receives_the_panel_scrollbar(self):
-        """换队把面板滑块的标定传给共享入口：面板开着时不滑动就确认在顶，到底时按滑块收工。"""
+    def test_team_switch_uses_panel_detection_without_static_fallback(self):
+        """换队把「只认特征识别、无静态回退」的口径传给共享入口：识别锚窗是搜索窗不是
+        任何一期的固定框，滑块标定不再传（由识别给出）。"""
         task = self.task(GameEventsBattleTask)
         seen = {}
         task._preset_entry = lambda: ((0, 0, 1, 1), (0.5, 0.5))
@@ -319,4 +349,7 @@ class TowerFrameTest(VisionFrameTest):
         task.config[task.PRESET_ENABLE_KEY] = True
         task.config["Team Name"] = '刻'
         self.assertTrue(task._select_tower_team())
-        self.assertEqual(seen.get('scrollbar'), GameEventsBattleTask.PRESET_SCROLLBAR)
+        self.assertEqual(seen.get('name_box'), GameEventsBattleTask._PANEL_SEARCH_BOX)
+        self.assertIsNone(seen.get('group_box'))
+        self.assertIsNone(seen.get('scrollbar'))
+        self.assertFalse(seen.get('panel_static'))

@@ -124,8 +124,10 @@ class ScrollingListMixin:
         最宽的亮列段，亮行带的首尾即列表上下界；分组按钮列紧贴卡片列左侧，先找按钮行带、
         再只在带内行上取最靠右的亮列段（面板外的亮页面隔着实色边距，不会连成一段）；
         滑槽是卡片列右侧红减蓝高、偏暗的细列，行程下锚按槽尾+0.025（RB 亮行比真槽
-        短约 0.05，半螺母 0.05）；螺母中心用模板匹配定位，面板刚开时列表在顶、
-        螺母所在处即行程顶锚。识别值与各玩法静态标定几乎一致，新页面/面板挪位不改常量也能用。
+        短约 0.05，半螺母 0.05）；螺母中心用模板匹配定位，只有螺母贴着槽顶（面板刚开、
+        列表在顶）时才把螺母中心当行程顶锚——游戏记着列表滚动位置，滚到底重开的面板上
+        螺母在别处，行程锚不能跟着螺母跑。识别值与各玩法静态标定几乎一致，
+        新页面/面板挪位不改常量也能用；滑槽元组第 5 位是螺母模板名（读数走模板法）。
         log 传玩法名时把识别结果写进日志。"""
         frame = self.frame
         if not isinstance(frame, np.ndarray) or frame.ndim != 3:
@@ -147,33 +149,49 @@ class ScrollingListMixin:
         x0, x1 = px(name_box[0] - 0.08, w), px(name_box[2] + 0.08, w)
         ya, yb = px(name_box[1] - 0.05, h), px(name_box[3] + 0.02, h)
         lum = _luminance(frame[ya:yb, x0:x1])
-        col_frac = region_bright(lum).mean(axis=0)
-        cols = np.flatnonzero(frac_mask(col_frac))
-        runs = [r for r in np.split(cols, np.flatnonzero(np.diff(cols) > 4) + 1) if r.size]
-        run = max(runs, key=lambda r: r[-1] - r[0]) if runs else None
-        if run is None:
-            return None, None, None
-        # 编号徽章列/空槽位列/图标列亮度低一档但属于卡片列，向两端外延
-        a, b = int(run[0]), int(run[-1])
-        while a > 0 and col_frac[a - 1] >= 0.08:
-            a -= 1
-        while b < len(col_frac) - 1 and col_frac[b + 1] >= 0.08:
-            b += 1
-        card_x0, card_x1 = (x0 + a) / w, (x0 + b + 1) / w
-        if not 0.15 <= card_x1 - card_x0 <= 0.45:
-            return None, None, None
-        row_frac = region_bright(lum[:, a:b + 1]).mean(axis=1)
-        bands = [r for r in _runs(frac_mask(row_frac)) if (r[1] - r[0] + 1) / h >= 0.022]
-        if not bands:
-            return None, None, None
-        name = (card_x0, (ya + bands[0][0]) / h, card_x1, (ya + bands[-1][1] + 1) / h)
+
+        def card_box(col_frac):
+            cols = np.flatnonzero(frac_mask(col_frac))
+            runs = [r for r in np.split(cols, np.flatnonzero(np.diff(cols) > 4) + 1) if r.size]
+            run = max(runs, key=lambda r: r[-1] - r[0]) if runs else None
+            if run is None:
+                return None
+            # 编号徽章列/空槽位列/图标列亮度低一档但属于卡片列，向两端外延
+            a, b = int(run[0]), int(run[-1])
+            while a > 0 and col_frac[a - 1] >= 0.08:
+                a -= 1
+            while b < len(col_frac) - 1 and col_frac[b + 1] >= 0.08:
+                b += 1
+            card_x0, card_x1 = (x0 + a) / w, (x0 + b + 1) / w
+            if not 0.15 <= card_x1 - card_x0 <= 0.45:
+                return None
+            row_frac = region_bright(lum[:, a:b + 1]).mean(axis=1)
+            bands = [r for r in _runs(frac_mask(row_frac)) if (r[1] - r[0] + 1) / h >= 0.022]
+            if not bands:
+                return None
+            return (card_x0, (ya + bands[0][0]) / h, card_x1, (ya + bands[-1][1] + 1) / h)
+
+        name = card_box(region_bright(lum).mean(axis=0))
+        if name is None:
+            # 空列表态（如当期爬塔面板只剩一队预设，其余是暗色空槽）：亮行只占窗口一小截，
+            # 整窗列占比会碎成短段。先圈亮行带，再只在带内行上找最宽亮列段。
+            on_rows = np.flatnonzero(frac_mask(region_bright(lum).mean(axis=1)))
+            if on_rows.size:
+                name = card_box(region_bright(lum[on_rows[0]:on_rows[-1] + 1]).mean(axis=0))
+            if name is None:
+                return None, None, None
 
         # ---- 分组列 ----
         gx0, gx1 = px(name[0] - 0.16, w), px(name[0] - 0.005, w)
         gmask = region_bright(_luminance(frame[ya:yb, gx0:gx1]))
         grows = gmask.mean(axis=1)
+        # 按钮行带须与列表行区间（下探 0.08）相交：列表滚到底重开的面板上，按钮带顶
+        # 会比卡片首带高出一截，按带首对齐判会把按钮行一起刷掉；分组列也比卡片列长，
+        # 带尾低过列表底的行带仍是分组按钮；面板外的页面亮带够不着列表行区间
         gbands = [r for r in _runs(frac_mask(grows, floor=0.04, rel=0.5))
-                  if (r[1] - r[0] + 1) / h >= 0.022 and (ya + r[0]) / h >= name[1] - 0.02]
+                  if (r[1] - r[0] + 1) / h >= 0.022
+                  and (ya + r[1] + 1) / h >= name[1]
+                  and (ya + r[0]) / h <= name[3] + 0.08]
         group = None
         if gbands:
             rows_on = np.zeros(gmask.shape[0], dtype=bool)
@@ -190,7 +208,8 @@ class ScrollingListMixin:
 
         # ---- 滑槽：卡片列右侧红减蓝高、偏暗的细列；行程下锚 = RB 槽尾 + 0.025 ----
         tx0, tx1 = px(name[2] + 0.006, w), px(name[2] + 0.10, w)
-        ty0, ty1 = px(name[1] - 0.02, h), px(name[3] + 0.12, h)
+        # 截窗下缘保底罩住全程轨道：空列表态的列表底远高于轨道底
+        ty0, ty1 = px(name[1] - 0.02, h), px(max(name[3] + 0.12, name[1] + 0.42), h)
         strip = frame[ty0:ty1, tx0:tx1].astype(np.int16)
         rb = strip[..., 2] - strip[..., 0]
         col_rb = np.percentile(rb, 70, axis=0)
@@ -204,12 +223,26 @@ class ScrollingListMixin:
         if trun is not None:
             track_x0, track_x1 = (tx0 + trun[0]) / w, (tx0 + trun[-1] + 1) / w
             track_rb = np.median(rb[:, trun[0]:trun[-1] + 1], axis=1)
-            base, high = np.percentile(track_rb, [30, 90])
-            slots = [r for r in _runs(track_rb > base + max(3, (high - base) * 0.25))
-                     if (r[1] - r[0] + 1) / h >= 0.10]
+            high = np.percentile(track_rb, 90)
+            # 轨道是一条贯穿全程的细线，RB 剖面沿程几乎不变，按绝对下限取槽；随暗行占比
+            # 走的自适应阈值在截窗变短（列表滚到底）时失去对比，会把整条槽吞掉。
+            # 螺母的暗行会把槽拦腰断成两段，断口不超过螺母高度（0.06h）的先并回来
+            merged = []
+            for r in _runs(track_rb > min(26.0, high - 3)):
+                if merged and r[0] - merged[-1][1] <= round(0.06 * h):
+                    merged[-1] = (merged[-1][0], r[1])
+                else:
+                    merged.append(r)
+            slots = [r for r in merged if (r[1] - r[0] + 1) / h >= 0.10]
             if slots:
                 slot = max(slots, key=lambda r: r[-1] - r[0])
                 slot_y0, slot_y1 = (ty0 + slot[0]) / h, (ty0 + slot[1] + 1) / h
+                # 槽尾扣除螺母行（比轨道红得多，R 90+），行程底锚才不随螺母当前位置漂
+                track_r = np.percentile(strip[slot[0]:slot[1] + 1, trun[0]:trun[-1] + 1][..., 2],
+                                        70, axis=1)
+                plain = np.flatnonzero(track_r < 85)
+                if plain.size:
+                    slot_y1 = (ty0 + slot[0] + plain[-1] + 1) / h
                 anchor = slot_y0 + 0.05
                 window = frame[px(max(0.0, slot_y0 - 0.09), h):px(slot_y1, h),
                                px(track_x0 - 0.012, w):px(track_x1 + 0.012, w)]
@@ -219,10 +252,17 @@ class ScrollingListMixin:
                     scores = cv2.matchTemplate(window, template, cv2.TM_CCOEFF_NORMED)
                     _, score, _, (mx, my) = cv2.minMaxLoc(scores)
                     if score >= 0.55:
-                        anchor = (max(0.0, slot_y0 - 0.09) * h + my + template.shape[0] / 2) / h
-                scrollbar = (track_x0, track_x1, anchor, slot_y1 + 0.025)
+                        cand = (max(0.0, slot_y0 - 0.09) * h + my + template.shape[0] / 2) / h
+                        # 刚开态螺母中心距槽顶约 0.06；列表滚过之后螺母在行程中别处，
+                        # 距槽顶 0.1 开外，按这个差距把「跟螺母跑」的假顶锚拒掉
+                        if cand <= slot_y0 + 0.08:
+                            anchor = cand
+                # 第 5 位带螺母模板名：读数经 _scrollbar_thumb_ratio(*scrollbar) 走模板法，
+                # 亮度剖面法在螺母贴底、截窗偏短时读不出也读不准
+                scrollbar = (track_x0, track_x1, anchor, slot_y1 + 0.025, self.PANEL_THUMB_TEMPLATE)
         def sane(box):
-            return box is not None and all(0.0 < v < 1.0 for v in box)
+            # 滑槽元组第 5 位是模板名（str），坐标合法性只看前 4 位
+            return box is not None and all(0.0 < v < 1.0 for v in box[:4])
 
         name = name if sane(name) else None
         group = group if sane(group) else None

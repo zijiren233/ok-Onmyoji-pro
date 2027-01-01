@@ -190,7 +190,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
                                   open_re=None, open_box=None,
                                   confirm_box=(0.38, 0.52, 0.72, 0.72),
                                   entry_text="队伍预设", go_text="出战", max_pages=4,
-                                  scrollbar=None, confirm_dialogs=True):
+                                  scrollbar=None, confirm_dialogs=True, panel_static=True):
         """按队伍名选择预设，面板收起后返回成功。
 
         点击卡片直接出战的面板使用 open_re 和 open_box 判断开合。
@@ -200,6 +200,9 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         算开着，照常去点目标队伍，不在入口上再点一下把它收起来。
         失败时面板原样留着，不点入口去收：面板开着时再点一下入口图标，它关了立刻又开
         （各玩法都一样）。调用方都按失败收尾，面板留给回庭院时的退场识别去关。
+        panel_static=False：面板每期位置会挪的玩法（如当期爬塔）只认特征识别——name_box
+        退化为识别锚窗（识别只在它外扩的窗口里找），卡片列识别不出按换队失败收，分组列/
+        滑槽识别不出也不回退传入的静态框（静态框在别的期就是错的）。
         """
         if go_box is None and (open_re is None or open_box is None):
             raise ValueError("go_box 为空时必须提供 open_re 与 open_box（面板开启判据）")
@@ -252,9 +255,20 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         # 面板已开：先按特征自动识别卡片列/分组列/滑槽（与静态标定几乎一致，面板挪位或
         # 新页面不改常量也能用），哪项识别不出就沿用哪项的静态框
         detected = self._detect_panel_geometry(name_box, log=entry_text)
-        group_box = detected[1] or group_box
-        name_box = detected[0] or name_box
-        scrollbar = detected[2] if detected[2] is not None else scrollbar
+        if panel_static:
+            group_box = detected[1] or group_box
+            name_box = detected[0] or name_box
+            scrollbar = detected[2] if detected[2] is not None else scrollbar
+        else:
+            if detected[0] is None:
+                self.log_warning(f"「{entry_text}」面板特征识别不出卡片列，换队失败", screenshot=True)
+                return False
+            name_box = detected[0]
+            group_box = detected[1]
+            scrollbar = detected[2]
+            if group_name and group_box is None:
+                self.log_warning(f"「{entry_text}」面板特征识别不出分组列，换队失败", screenshot=True)
+                return False
 
         if group_name:
             grp = self._locate_in_column(group_name, group_box)
