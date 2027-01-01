@@ -15,6 +15,8 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
     TEAM_SESSION = True
     TEAM_ROLES = ("队长", "自动匹配", "公开组队")
     LOCK_BOX = None  # 石距房间左下角是「发言」。
+    # 匹配房一场打完就散、房主是陌生人不会有重新邀请：散了直接回大厅重新匹配，不空等
+    MATCH_MEMBER_REINVITE = False
     # 队长私房等好友就位、公开房等任意路人、空房不点「挑战」、房间被收走后重建，
     # 均由基类 leader_battle 与 FriendInviterMixin._gather_team 负责
 
@@ -33,9 +35,7 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
   到时仍有人未进队就退出房间结束任务。需要填写好友；不邀请好友请用「公开组队」或「自动匹配」。
 - 「自动匹配」加入系统匹配的队伍。排队超时会取消匹配（取消的时候刚好匹配成功的照常进房）；排队中手动停止任务会先取消匹配再回庭院。
   房主未开战或房间解散时，还有场次就重新匹配；
-  一场打完房间散了，先等房主重新邀请（20 秒内），接到就回同一个队接着打，等不到再重新匹配——
-  回主页、进大厅、排队的路上房主才邀请的也同样接回房，不必非得匹配进别的队。
-  接到时房主已经开战的，人会直接落在战斗准备页，任务在那里点「准备」跟上。
+  匹配房一场打完就散，房主是匹配来的陌生人、不会再发邀请：房间散了直接回大厅重新匹配，不在原地等邀请。
   进房时是队员、等人途中房主走了，本方接任房主：有队友入队就点「挑战」替全场开战（空房不点），续场从回到
   房间起最多等 30 秒让上一场的队友回房再开；接任后房里只剩自己、房间又是不公开的（路人进不来），连等 8 秒
   就退房重新匹配。房主不开打、房间解散、接任后没人来，退房重配连续三间房都没能开战就结束任务。
@@ -56,8 +56,7 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
             ("自动匹配", [
                 ("step", "自动匹配进房，等待开战"),
                 ("step", "房主未开战或房间解散时，剩余场次重新匹配",
-                 "解散后先等房主重新邀请，接到就回房续打；等不到再匹配，路上见到房主的邀请就直接接回房；"
-                 "接到时房主已开战，在准备页点「准备」跟上"),
+                 "一场打完房间散了就直接回大厅重新匹配：匹配房是陌生人，不会再有重新邀请"),
                 ("step", "等人途中原房主退出、本方接任房主：有队友入队就点「挑战」替全场开战，空房不点",
                  "房里只剩自己、房间不公开 → 连等 8 秒退房重新匹配；连续三间房没能开战 → 结束任务"),
             ]),
@@ -140,10 +139,6 @@ class SekijiTask(YoukaiCardMixin, TeamHubNavigator, MatchedRoomBattleMixin, Base
         return bool(self.leader_battle())
 
     # ---------- 差异钩子 ----------
-
-    def _reinvite_target(self):
-        """只接石距的重新邀请。"""
-        return "石距"
 
     def _invite_targets(self):
         """公开组队等任意路人入队，不按好友名单等待/邀请。"""

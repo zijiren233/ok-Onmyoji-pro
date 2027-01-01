@@ -7,6 +7,10 @@ class MatchedRoomBattleMixin:
     # 队员在房里等房主开战的上限：None=与 MATCH_READY_WAIT 相同。到点会自动开战的房间（妖气封印）
     # 挂着不动也一定会开战，玩法可以给到一个房间寿命那么长
     MATCH_MEMBER_ROOM_WAIT = None
+    # 匹配房一场打完散了，队员等不等房主的重新邀请（MEMBER_REINVITE_WAIT）：跨区房主打完会散队、
+    # 每场都重新邀请的玩法（御魂/妖气封印）留着等；石距/年兽这类一场一间的匹配房全是陌生人，
+    # 根本不会有邀请，等满 20 秒纯属空耗——直接回大厅重新匹配
+    MATCH_MEMBER_REINVITE = True
     # 连续这么多间房进了却没能开战（房主不开打、接任房主后没人来）就结束任务，不再来回重配
     STUCK_ROOM_ROUNDS = 3
     _round_entered = False      # 本轮已看到准备页或战斗界面
@@ -34,7 +38,8 @@ class MatchedRoomBattleMixin:
             else:
                 page = 'room' if self._still_in_room() else 'rejoin'
             self._late_reinvite = False
-            if page == 'rejoin' and self.count > 1 and self._round_host is False:
+            if (page == 'rejoin' and self.count > 1 and self._round_host is False
+                    and self.MATCH_MEMBER_REINVITE):
                 if rejoined := self._member_room_or_reinvite():
                     # 上一场是跟着别人打的：房间散了房主可能随即重新邀请（跨区房主打完就散队），
                     # 先接它回同一个队接着打，等不到再走下面的重新匹配。接到时房主手快、人一进房

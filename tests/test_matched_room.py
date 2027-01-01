@@ -1,6 +1,7 @@
 """匹配房间战斗骨架（MatchedRoomBattleMixin）桩单测。
 
-不启动窗口、不截图、不连接游戏：以年兽任务为宿主（最小配置面，唯一战斗路=匹配骨架），
+不启动窗口、不截图、不连接游戏：以年兽任务为宿主（最小配置面，唯一战斗路=匹配骨架；
+散房后不等重新邀请，_ReinviteHost 借壳开回邀请给御魂/妖气封印口径的机器用例），
 用可编程 Fake 桩复现素材实测状态（193 协战房间标题 / Challenge_Featrue 挑战钮 /
 真蛇同框准备页 / 队友名牌框），断言：房间存活判据、空房不点「挑战」而队友位有人才点、
 挑战钮缺位=成员跟随（准备页置位链路标记）、战斗链未开启快速失败不空等单场超时、
@@ -52,13 +53,23 @@ class _RoomPrimitives(FakePrimitives):
         return False
 
 
-def _make_task(**config):
+class _ReinviteHost(NianBeastTask):
+    """借年兽壳把散房后的重新邀请开着（年兽/石距已关，御魂/妖气封印口径）：
+    重新邀请机器本身的用例挂在这上面验。"""
+    MATCH_MEMBER_REINVITE = True
+
+    def _reinvite_target(self):
+        """只接年兽的重新邀请（生产年兽已关邀请路，目标核对随壳还原给机器用例）。"""
+        return "年兽"
+
+
+def _make_task(host=NianBeastTask, **config):
     stub = type("StubExecutor", (), {"scene": None})()
     # frame 用类属性遮蔽框架只读 property（test_team_hub 同款手法）
-    task_cls = type("RoomFake", (_RoomPrimitives, NianBeastTask), {"frame": None})
+    task_cls = type("RoomFake", (_RoomPrimitives, host), {"frame": None})
     t = task_cls.__new__(task_cls)
     _RoomPrimitives.__init__(t)
-    NianBeastTask.__init__(t, stub, None)
+    host.__init__(t, stub, None)
     t.config = dict(t.default_config)
     t.config.update(config)
     return t
@@ -80,8 +91,8 @@ class GreyFrame:
 class MatchedRoomBattleTest(unittest.TestCase):
     """匹配房间骨架契约（房间同族判据）。"""
 
-    def _room_task(self, in_room=True):
-        t = _make_task(AttackNumber=2)
+    def _room_task(self, in_room=True, host=NianBeastTask):
+        t = _make_task(host=host, AttackNumber=2)
         t.count = 1
         if in_room:
             t.add_text(0.122, 0.057, "协战队伍")  # 193 房间标题实测同位
@@ -419,10 +430,10 @@ class MatchedRoomBattleTest(unittest.TestCase):
         self.assertFalse(t._attempts_exhausted)
         self.assertEqual(t.in_home_calls, 1)      # 收尾统一回主页一次
 
-    def test_a_matched_member_takes_the_hosts_new_invite_before_rematching(self):
-        """匹配进的房本方是队员：打完一场房间散了，房主多半会重新邀请——年兽的邀请条一出就点
-        「接受」回同一个队接着打，不退回大厅重新匹配；条上写的是别的副本就不接，照旧重新匹配。"""
-        for card, done, matches in (('年兽', True, 0), ('石距', False, 1)):
+    def test_a_matched_member_rematches_directly_when_the_room_disbands(self):
+        """匹配进的房本方是队员：年兽/石距一场打完房间就散，匹配房是陌生人根本不会有重新邀请——
+        不等也不接邀请条，直接回大厅重新匹配。"""
+        for card in ('年兽', '石距'):
             with self.subTest(card=card):
                 t = self._room_task(in_room=True)
                 t.config["AttackNumber"] = 2
@@ -437,18 +448,45 @@ class MatchedRoomBattleTest(unittest.TestCase):
                     rounds.append(page)
                     t.remove_text('协战队伍')                    # 打完即散，人回庭院
                     t.features = [(0.5, 0.4, 'Home_Town')]
-                    if len(rounds) == 1:                         # 房主的重新邀请
-                        t.features.append((0.11, 0.505, 'Invitation_Confirm'))
-                        t.add_text(0.33, 0.55, card)
+                    t.features.append((0.11, 0.505, 'Invitation_Confirm'))   # 条压在屏上也不接
+                    t.add_text(0.33, 0.55, card)
                     return True
 
                 t._matched_round = fake_round
-                t.on_click = lambda kind, key: (t.features.clear(), t.add_text(0.122, 0.057, '协战队伍'))
+                t.on_click = lambda kind, key: self.fail(f'不该点任何东西：{key}')
                 match = Mock(return_value=False)
-                self.assertEqual(t._matched_room_battle(match), done)
-                self.assertEqual(match.call_count, matches)
-                self.assertEqual(rounds, ['room', 'room'] if done else ['room'])
-                self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')] if done else [])
+                self.assertFalse(t._matched_room_battle(match))  # 第二轮匹配没成，按散房收尾
+                self.assertEqual(match.call_count, 1)
+                self.assertEqual(rounds, ['room'])
+                self.assertEqual(t.clicks, [])
+
+    def test_a_reinvite_is_still_taken_where_hosts_do_reinvite(self):
+        """御魂/妖气封印这类跨区房主打完散队会重新邀请的（MATCH_MEMBER_REINVITE 开着）：邀请条一出
+        就点「接受」回同一个队接着打，不退回大厅重新匹配。"""
+        t = self._room_task(in_room=True, host=_ReinviteHost)
+        t.config["AttackNumber"] = 2
+        t.frame = FakeFrame()
+        t.ready_drum_button = lambda rect=None: None     # 人在庭院：没有准备鼓
+        t.battle_controls_visible = lambda: False
+        t._round_host = False                            # 上一场是队员视角
+        t._lock_team = Mock()
+        rounds = []
+
+        def fake_round(page):
+            rounds.append(page)
+            t.remove_text('协战队伍')                    # 打完即散，人回庭院
+            t.features = [(0.5, 0.4, 'Home_Town')]
+            t.features.append((0.11, 0.505, 'Invitation_Confirm'))
+            t.add_text(0.33, 0.55, '年兽')
+            return True
+
+        t._matched_round = fake_round
+        t.on_click = lambda kind, key: (t.features.clear(), t.add_text(0.122, 0.057, '协战队伍'))
+        match = Mock(return_value=False)
+        self.assertTrue(t._matched_room_battle(match))
+        match.assert_not_called()                        # 接到了邀请，没有重新匹配
+        self.assertEqual(rounds, ['room', 'room'])
+        self.assertEqual(t.clicks, [('box', 'Invitation_Confirm')])
 
     def test_a_matched_host_who_lost_the_room_rematches_without_waiting_for_an_invite(self):
         """上一场本方是房主：没人会给房主发邀请，散了直接重新匹配，邀请条在也不点。"""
@@ -471,9 +509,9 @@ class MatchedRoomBattleTest(unittest.TestCase):
     # ---------- 等满才来的重新邀请：重新匹配的路上接 ----------
 
     def _followed_task(self):
-        """跟着房主打过一场的年兽任务：打完即散，人在庭院，正要回主页重新匹配。
-        返回 (task, 单场记录)；接邀请时的点击会让房间画出来。"""
-        t = self._room_task(in_room=True)
+        """跟着房主打过一场的任务（挂 _ReinviteHost：散房等重新邀请的口径）：打完即散，人在庭院，
+        正要回主页重新匹配。返回 (task, 单场记录)；接邀请时的点击会让房间画出来。"""
+        t = self._room_task(in_room=True, host=_ReinviteHost)
         t.config["AttackNumber"] = 2
         t.frame = FakeFrame()
         t.ready_drum_button = lambda rect=None: None
@@ -620,7 +658,7 @@ class MatchedRoomBattleTest(unittest.TestCase):
     def test_a_fresh_run_matches_at_once_whatever_the_last_run_left_behind(self):
         """任务实例复用时，上一次运行跟着房主打的那场身份还留着：新一轮开头还没打过，第一场靠匹配
         进房，不等重新邀请。"""
-        t = self._room_task(in_room=False)
+        t = self._room_task(in_room=False, host=_ReinviteHost)
         t.config["AttackNumber"] = 1
         t._round_host = False                           # 上一次运行留下的
         t._member_room_or_reinvite = Mock(side_effect=AssertionError("新一轮还没打过，没有人会来重新邀请"))
