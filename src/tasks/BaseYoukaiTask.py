@@ -28,10 +28,13 @@ class BaseYoukaiTask(YoukaiCardMixin, TeamHubNavigator, FriendInviterMixin, Buff
     ALONE_SETTLE_RECT: tuple[float, float, float, float] | None = None
 
     # 妖气建队弹窗有两列。蓝色勾选标记位于权限文字左侧，需要单独检查。
-    HUB_DLG_TITLE_BOX = (0.38, 0.21, 0.62, 0.31)
-    HUB_PRIVATE_BOX = (0.28, 0.55, 0.56, 0.65)
+    # 163 帧（经验妖怪建队弹窗）像素复测：标题「创建队伍」y0.245-0.312（旧底 0.31 切字底）；
+    # 「不公开（仅邀请）」行文字到 x0.575（旧右界 0.56 切掉右括号）；「创建」牌匾
+    # x0.425-0.655/y0.683-0.775（旧框 0.66/0.78 右缘牌匾外、顶比牌匾高 0.023）
+    HUB_DLG_TITLE_BOX = (0.38, 0.21, 0.62, 0.325)
+    HUB_PRIVATE_BOX = (0.28, 0.55, 0.59, 0.65)
     HUB_PRIVATE_CHECK_PATCH = (0.322, 0.570, 0.350, 0.612)
-    HUB_CREATE_BTN_BOX = (0.40, 0.66, 0.62, 0.78)
+    HUB_CREATE_BTN_BOX = (0.40, 0.675, 0.665, 0.785)
     # auto_match 等匹配进房上限（190：点匹配回主页等匹配成功自动进房；
     # 与组件默认 AUTO_MATCH_TIMEOUT、石距/年兽「匹配等待上限」默认 120 同口径）
     MATCH_WAIT_SECONDS = 120

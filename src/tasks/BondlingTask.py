@@ -57,7 +57,9 @@ class BondlingTask(BaseBattleTask):
         "针女": 0, "薙魂": 1, "月魔兔": 2, "狐火": 3,
     }
     SUMMON_TITLE_BOX = (0.35, 0.06, 0.65, 0.16)  # 「请选择鸣契的契灵数量」标题框
-    TARGET_NAME_BOX = (0.248, 0.28, 0.325, 0.475)  # 鸣契/结契页契灵左侧的竖排名称
+    # 竖排名条实测（44b「月魔兔」）：名条 x0.245-0.318，三字 y0.305-0.535（旧底 0.475 切「兔」上半）；
+    # 名条下缘 0.585 处是「首领」徽记，框到 0.56 为止
+    TARGET_NAME_BOX = (0.248, 0.275, 0.325, 0.56)  # 鸣契/结契页契灵左侧的竖排名称
     SUMMON_BTN_BOX = (0.42, 0.83, 0.58, 0.94)    # 「1 鸣契」按钮框
     SUMMON_STOCK_BOX = (0.891, 0.007, 0.954, 0.077)  # 鸣契面板右上鸣契石 x/30
     SUMMON_STONE_PLUS_BOX = (0.945, 0.009, 0.988, 0.082)
@@ -72,7 +74,9 @@ class BondlingTask(BaseBattleTask):
     STONE_REMAINING = r'[（(]?剩余\s*(\d+)\s*个[）)]?'
 
     # ── 界面定位框（box_of_screen 端点坐标约定） ──
-    PAGE_TITLE_BOX = (0.04, 0.002, 0.26, 0.074)
+    # 页面标题暗条+字实测（102/44b 连通域）：暗条 x0.109-0.268/y0.018-0.082，「契灵之境」
+    # 字 x0.121-0.245/y0.030-0.074——旧框 (0.04,0.002,0.26,0.074) 左半罩在返回珠上、右缘切「境」
+    PAGE_TITLE_BOX = (0.10, 0.015, 0.27, 0.09)
     PANEL_TITLE_BOX = (0.335, 0.072, 0.67, 0.40)
     PANEL_ACTION_BOX = (0.50, 0.55, 0.76, 0.73)  # 预设出战、式盘较少提示和确认弹窗
     AREA_LINK_BOXES = ((0.02, 0.34, 0.15, 0.48), (0.85, 0.34, 0.98, 0.48))
@@ -166,7 +170,9 @@ class BondlingTask(BaseBattleTask):
     # 探查首页 4 个契灵槽位中心
     BALL_SLOTS = [(0.19, 0.72), (0.35, 0.75), (0.55, 0.69), (0.74, 0.70)]
     MANUAL_PLATE_BOX = (0.42, 0.50, 0.60, 0.78)
-    CAP_RESULT_BOX = (0.20, 0.30, 0.96, 0.94)  # 结契失败（放弃/再次结契）与结契成功展示页（联结成功/升至 N 级解锁）合并框
+    # 结契失败（放弃/再次结契）与结契成功展示页（联结成功/升至 N 级解锁）合并框。
+    # 145 帧实测提示横幅字 y0.282 起（旧顶 0.30 切掉横幅上半），顶部提到 0.26
+    CAP_RESULT_BOX = (0.20, 0.26, 0.96, 0.94)
     CAP_ABANDON_BOX = (0.27, 0.77, 0.51, 0.95)
     CAP_ABANDON_RE = re.compile(r'^(?:放弃结契|放弃)$')
 
@@ -894,7 +900,10 @@ class BondlingTask(BaseBattleTask):
     def _target_matches(self):
         hits = self.ocr(box=self.box_of_screen(*self.TARGET_NAME_BOX))
         name = ''.join(''.join(hit.name.split()) for hit in hits)
-        return bool(name) and name == self.config.get('Bondling Class')
+        # 名条下缘随名字长度浮动、鸣契页名条下端还有放大镜图标：框放大后 OCR 常混入
+        # 一两个杂字。类名互不为子串，按「读到串包含完整类名」判同，不再要求全等
+        target = self.config.get('Bondling Class')
+        return bool(name) and bool(target) and target in name
 
     def _click_one_summon(self):
         if self._stone_screen() != 'summon' or not self._target_matches():
