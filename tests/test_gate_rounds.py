@@ -8,13 +8,16 @@ from tests.test_team_hub import FakeFrame, FakePrimitives
 if not OK_AVAILABLE:
     raise unittest.SkipTest('需要 ok-script 框架')
 
+from src.tasks.BaseBattleTask import BaseBattleTask
 from src.tasks.GateTask import GateTask
 
 DRUM = (0.91, 0.85, '准备')
 TITLE = (0.49, 0.09, '阴界之门')
 SETTLE = (0.727, 0.403, '共击退了51轮妖怪')
 CONFIRM = (0.589, 0.607, '确定')   # 退出确认弹窗「确定」（POPUP_OK_BOX 内，实机 19:27）
-EXIT_CENTER = (0.03, 0.049)        # BATTLE_EXIT_RECT 中心（基类单源）
+# 中心按 3 位小数取整：桩 click_relative 落账同口径取整，两边才能精确相等
+EXIT_CENTER = (round((BaseBattleTask.BATTLE_EXIT_RECT[0] + BaseBattleTask.BATTLE_EXIT_RECT[2]) / 2, 3),
+               round((BaseBattleTask.BATTLE_EXIT_RECT[1] + BaseBattleTask.BATTLE_EXIT_RECT[3]) / 2, 3))
 CONTINUE_CENTER = (0.51, 0.89)     # 结算页点屏幕继续矩形中心
 
 

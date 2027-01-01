@@ -64,6 +64,7 @@ def _set_vision_frame(task, frame_id, size=None):
 if OK_AVAILABLE:
     from src.tasks.abyss_ledger import AbyssLedger
     from src.tasks.AbyssShadowsTask import AbyssShadowsTask
+    from src.tasks.BaseBattleTask import BaseBattleTask
     from tests.test_team_hub import FakeFrame, FakePrimitives
 
 
@@ -85,7 +86,10 @@ GO_BTN = (0.906, 0.875, '前往')                   # 怪物页菱形前往
 CHALLENGE_BTN = (0.904, 0.874, '挑战')            # 怪物页菱形挑战（就近怪/走图后）
 CONFIRM = (0.588, 0.608, '确定')                  # 退出确认弹窗
 EXIT_DIALOG = [(0.5, 0.40, '确认退出战斗吗？'), (0.41, 0.61, '取消'), CONFIRM]
-EXIT_CENTER = (0.030, 0.049)                      # BATTLE_EXIT_RECT 中心
+# BATTLE_EXIT_RECT 中心（基类单源推导；桩 click_relative 落账按 3 位小数取整，同口径取整后再比）
+EXIT_CENTER = (0.028, 0.048) if not OK_AVAILABLE else (
+    (round((BaseBattleTask.BATTLE_EXIT_RECT[0] + BaseBattleTask.BATTLE_EXIT_RECT[2]) / 2, 3),
+     round((BaseBattleTask.BATTLE_EXIT_RECT[1] + BaseBattleTask.BATTLE_EXIT_RECT[3]) / 2, 3)))
 SCORE_LABEL = (0.085, 0.141, '当前成绩')
 SCORE_NUM = (0.162, 0.186, '5000000')             # 战斗内当前成绩 500 万
 BATTLE_HP = (0.5, 0.044, '29532328/33600000')
@@ -854,11 +858,12 @@ class BattleScoreTargetTest(unittest.TestCase):
                 task.texts = [(0.5, 0.044, bar), SCORE_LABEL, SCORE_NUM]
 
                 def on_click(kind, key):
-                    if kind == 'rel' and key == EXIT_CENTER:
+                    k = (round(key[0], 3), round(key[1], 3)) if kind == 'rel' else key
+                    if kind == 'rel' and k == EXIT_CENTER:
                         task.texts.extend(EXIT_DIALOG)
                     elif kind == 'box' and key == '确定':
                         task.texts = [SETTLE_TXT, DAMAGE_NUM, TIP]   # 点中确认弹窗消失（消失信号口径）
-                    elif kind == 'rel' and key == CONTINUE_CENTER:
+                    elif kind == 'rel' and k == CONTINUE_CENTER:
                         task.texts.clear()
 
                 task.on_click = on_click
@@ -904,11 +909,12 @@ class BattleScoreTargetTest(unittest.TestCase):
             return 'battle'
 
         def click(kind, value):
-            if kind == 'rel' and value == EXIT_CENTER:
+            k = (round(value[0], 3), round(value[1], 3)) if kind == 'rel' else value
+            if kind == 'rel' and k == EXIT_CENTER:
                 task.texts.extend(EXIT_DIALOG)
             elif kind == 'box' and value == '确定':
                 task.texts = [SETTLE_TXT, (0.508, 0.657, '1'), TIP]   # 点中确认弹窗消失
-            elif kind == 'rel' and value == CONTINUE_CENTER:
+            elif kind == 'rel' and k == CONTINUE_CENTER:
                 task.texts.clear()
 
         task._start_challenge = start
@@ -2015,13 +2021,14 @@ class FightFlowTest(unittest.TestCase):
                 task.texts = [TAG, CHALLENGE_BTN, (0.502, 0.750, hp_text), SCORE_LABEL, score]
 
                 def on_click(kind, key):
+                    k = (round(key[0], 3), round(key[1], 3)) if kind == 'rel' else key
                     if kind == 'box' and key == '挑战':
                         task.texts = [SCORE_LABEL, score, BATTLE_HP]
-                    elif kind == 'rel' and key == EXIT_CENTER:
+                    elif kind == 'rel' and k == EXIT_CENTER:
                         task.texts.extend(EXIT_DIALOG)
                     elif kind == 'box' and key == '确定':
                         task.texts.extend([SETTLE_TXT, DAMAGE_NUM, TIP])     # 提前退出即结算
-                    elif kind == 'rel' and key == CONTINUE_CENTER:
+                    elif kind == 'rel' and k == CONTINUE_CENTER:
                         task.texts.clear()
 
                 task.on_click = on_click

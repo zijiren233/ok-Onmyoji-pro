@@ -203,7 +203,10 @@ class SecretBattleSwapTest(unittest.TestCase):
         self.assertFalse(res)
         self.assertEqual(task.battles, 0)
         self.assertEqual(task.order, ['panel'])
-        self.assertIn(('rel', (0.035, 0.05)), task.clicks)   # PREP_BACK_RECT 盲点退回层表页
+        # PREP_BACK_RECT 盲点退回层表页（断言落在矩形内，不锁具体随机点）
+        px0, py0, px1, py1 = task.PREP_BACK_RECT
+        self.assertTrue(any(k == 'rel' and px0 <= p[0] <= px1 and py0 <= p[1] <= py1
+                            for k, p in task.clicks), task.clicks)
         kind, (x, y) = task.clicks[-1]
         self.assertEqual(kind, 'rel')
         self.assertTrue(RACE_BACK_RECT[0] <= x <= RACE_BACK_RECT[2])

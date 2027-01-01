@@ -617,13 +617,13 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
     # 离线复测更正（审计 C）：仓库 Back 模板裁片本身是灯笼罩式，对式神录三帧 HIT 0.937、
     # 仅准备页真 MISS（0.544）；实机 Back_Home 能否穿透式神录待验（NEEDS LIVE）——盲点
     # 链保留为统一口径（同区域点击 + 复验，两态都安全），收尾前先把现场带出的原则不变
-    SHIKIGAMI_BACK_RECT = (0.022, 0.028, 0.060, 0.095)
-    PREP_BACK_RECT = (0.015, 0.025, 0.055, 0.075)
+    SHIKIGAMI_BACK_RECT = (0.010, 0.013, 0.053, 0.084)
+    PREP_BACK_RECT = (0.010, 0.015, 0.047, 0.080)
     # 副本/战斗内左上退出按钮（↩ 圆钮，实机同位两处：契灵结契战斗内与阴界之门副本内，
     # 图标可见圈 x0.008-0.047/y0.011-0.083 中心 ≈(0.027,0.047)）：点击弹「确定/取消」
     # 确认弹窗（全游戏确认弹窗同版式，OK 位通用 POPUP_OK_BOX；语义=放弃本次挑战，
     # 与 PREP_BACK_RECT 的「页面返回无弹窗」是两种职责，不共用）
-    BATTLE_EXIT_RECT = (0.014, 0.020, 0.046, 0.078)
+    BATTLE_EXIT_RECT = (0.010, 0.015, 0.047, 0.080)
     # 全游戏确认弹窗同版式「确定」钮通用位（实测跨场景恒 @(0.588,0.608)）：狭间开启/零奖励、
     # 阴界之门轮数确认与 _exit_via_topleft_confirm 缺省框共用。基类单源声明，子类不再各自
     # 重复定义（曾导致漏声明的子类走缺省框时 AttributeError 的隐患）

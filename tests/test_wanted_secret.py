@@ -30,6 +30,11 @@ if OK_AVAILABLE:
     from src.tasks.WantedQuestsTask import WantedQuestsTask
     from src.tasks.mixins import navigation
     from tests.test_team_hub import FakeFrame, FakePrepDrum, FakePrimitives
+    # 式神录左上箭头盲点中心（基类单源推导；桩 click_relative 落账按 3 位小数取整，同口径）
+    _S_BACK = BaseBattleTask.SHIKIGAMI_BACK_RECT
+    SHIKI_BACK_CENTER = (round((_S_BACK[0] + _S_BACK[2]) / 2, 3), round((_S_BACK[1] + _S_BACK[3]) / 2, 3))
+    _P_BACK = BaseBattleTask.PREP_BACK_RECT
+    PREP_BACK_CENTER = (round((_P_BACK[0] + _P_BACK[2]) / 2, 3), round((_P_BACK[1] + _P_BACK[3]) / 2, 3))
 
 
 class _EntryClock:
@@ -476,7 +481,7 @@ class SecretRecommendedBattleTest(unittest.TestCase):
         task = self._task(post_battle_landing='none')
         res = task._secret_recommended_battle(dict(self.PICK))
         self.assertIs(res, True)
-        self.assertIn(('rel', (0.035, 0.05)), task.clicks)   # PREP_BACK_RECT 盲点
+        self.assertIn(('rel', PREP_BACK_CENTER), task.clicks)   # PREP_BACK_RECT 盲点
         self.assertEqual(len(task.exit_calls), 1)
         self.assertFalse(task.exit_calls[0])
 
@@ -1041,7 +1046,8 @@ class ApplySoulsFromSecretPageTest(unittest.TestCase):
                 task.texts.append((0.58, 0.62, '确定'))
             elif key == '确定':
                 task.texts = [t for t in task.texts if t[2] != '确定']
-            elif isinstance(key, tuple) and abs(key[0] - 0.041) < 0.005:   # 式神录左上箭头盲点（SHIKIGAMI_BACK_RECT 中心）
+            elif isinstance(key, tuple) and abs(key[0] - SHIKI_BACK_CENTER[0]) < 0.01 \
+                    and abs(key[1] - SHIKI_BACK_CENTER[1]) < 0.02:   # 式神录左上箭头盲点（SHIKIGAMI_BACK_RECT 中心）
                 if back_lands_on_dungeon:
                     task.texts.append((0.920, 0.643, '式神录'))   # 回副本页
                 else:
