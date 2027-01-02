@@ -348,8 +348,11 @@ def deploy_ref(root, repo, ref_type, ref, proxy=None, mirror=None, force=True):
             _save_state(root, {**state, "commit": ""})
         copied = _overlay_directory(src_root, root)
         stale = _mirror_delete_stale(src_root, root, os.path.join("assets", "templates"))
-        # ok/ 已 vendor 进仓库：随版本覆盖 + 镜像清理，老安装残留的上游旧框架文件一并清掉
+        # ok/ 已 vendor 进仓库：随版本覆盖 + 镜像清理，老安装残留的上游旧框架文件一并清掉；
+        # 代码目录同样按版本镜像（版本里删掉的文件不得留在安装副本，旧测试/死代码会误导复跑）
         stale += _mirror_delete_stale(src_root, root, "ok")
+        for code_dir in ("src", "tests", "tools"):
+            stale += _mirror_delete_stale(src_root, root, code_dir)
         _stamp_version(root, ref_type, ref)
         new_state = {
             "repo": repo,
