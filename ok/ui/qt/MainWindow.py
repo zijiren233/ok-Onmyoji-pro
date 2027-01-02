@@ -175,8 +175,10 @@ class MainWindow(KitWindow):
             self.add_page(tab_obj, tab_obj.icon, self.app.tr(tab_obj.name), SECTION_GAME)
 
         if self.og.task_manager.has_custom:
-            from ok.ui.qt.tasks.EditTaskTab import EditTaskTab
-            self.edit_task_tab = EditTaskTab(app=app)
+            def edit_task_tab():
+                from ok.ui.qt.tasks.EditTaskTab import EditTaskTab
+                return EditTaskTab(app=app)
+            self.edit_task_tab = LazyPage(edit_task_tab)
             self.add_page(self.edit_task_tab, "pen", self.tr('Script'), SECTION_DEVELOP)
 
         # Settings, Templates and global config pages are rarely opened, so they are
@@ -188,8 +190,12 @@ class MainWindow(KitWindow):
             self.template_tab = LazyPage(template_tab)
             self.add_page(self.template_tab, "image", self.tr('Templates'), SECTION_DEVELOP)
 
-        from ok.ui.qt.debug.diagnosis_page import DiagnosisPage
-        self.diagnosis_page = DiagnosisPage(exit_event, debug=debug, app=app)
+        # Diagnosis, About and the log page are rarely opened; like the settings
+        # pages they build on first use to keep window construction fast.
+        def diagnosis_page():
+            from ok.ui.qt.debug.diagnosis_page import DiagnosisPage
+            return DiagnosisPage(exit_event, debug=debug, app=app)
+        self.diagnosis_page = LazyPage(diagnosis_page)
         self.add_page(self.diagnosis_page, "pulse", self.tr('Diagnosis'), SECTION_DEVELOP)
 
         self._add_plugin_tab()
@@ -209,12 +215,16 @@ class MainWindow(KitWindow):
         # 添加计划任务Tab（不要求任务 visible，未显示在 GUI 的任务也可计划调度）
         any_support_schedule = any(task.support_schedule_task for task in self.executor.onetime_tasks)
         if any_support_schedule:
-            from ok.ui.qt.tasks.ScheduleTaskTab import ScheduleTaskTab
-            self.schedule_tab = ScheduleTaskTab(config=self.config, app=app)
+            def schedule_tab():
+                from ok.ui.qt.tasks.ScheduleTaskTab import ScheduleTaskTab
+                return ScheduleTaskTab(config=self.config, app=app)
+            self.schedule_tab = LazyPage(schedule_tab)
             self.add_page(self.schedule_tab, "calendar", self.tr('Schedule'), SECTION_RUN)
 
-        from ok.ui.qt.shell.log_page import LogPage
-        self.log_page = LogPage(app=app)
+        def log_page():
+            from ok.ui.qt.shell.log_page import LogPage
+            return LogPage(app=app)
+        self.log_page = LazyPage(log_page)
         self.add_page(self.log_page, "file", self.tr('Log'), SECTION_RUN)
 
         notification_tab = None
@@ -247,13 +257,16 @@ class MainWindow(KitWindow):
         self.setting_tab = LazyPage(settings_page)
         self.add_page(self.setting_tab, "gear", self.tr('Settings'), bottom=True)
 
-        from ok.ui.qt.about.AboutTab import AboutTab
-        self.about_tab = AboutTab(config, exit_event=exit_event, app=app)
+        def about_tab():
+            from ok.ui.qt.about.AboutTab import AboutTab
+            tab = AboutTab(config, exit_event=exit_event, app=app)
+            if tab.update_card is not None:
+                tab.update_card.update_available_changed.connect(self._set_about_update_available)
+                tab.update_card.new_version_available.connect(self._show_new_version_toast)
+            return tab
+        self.about_tab = LazyPage(about_tab)
         self.add_page(self.about_tab, "info", self.tr('About'), bottom=True)
         self.update_toast = None
-        if self.about_tab.update_card is not None:
-            self.about_tab.update_card.update_available_changed.connect(self._set_about_update_available)
-            self.about_tab.update_card.new_version_available.connect(self._show_new_version_toast)
 
         dev = self.tr('Debug')
         profile = config.get('profile', "")
@@ -352,7 +365,11 @@ class MainWindow(KitWindow):
         )
 
     def _startup_update_check(self):
-        if self.about_tab.update_card is None:
+        if not self.about_tab.is_built():
+            # The About tab (pyappify version machinery included) builds on its
+            # first visit; pulling it in here would cost more than the check.
+            return
+        if self.about_tab.page().update_card is None:
             return
         if self._game_starting_or_started():
             logger.info('skip startup pyappify update check because the game is starting or started')
@@ -424,8 +441,8 @@ class MainWindow(KitWindow):
         """Apply the saved theme mode, window backdrop and the Windows accent color."""
         kit_theme.set_theme(KitTheme(ui_config.theme_mode))
         kit_theme.set_backdrop(ui_config.backdrop)
-        if accent := self._system_accent():
-            kit_theme.set_accent(accent)
+        from ok.ui.qt.util.app import sync_system_accent
+        sync_system_accent()
 
     def _apply_system_theme_change(self):
         """Pick up a new Windows accent; the kit follows light/dark itself in system mode."""

@@ -131,11 +131,14 @@ def install_favorite_patch():
         layout.insertWidget(layout.count() - 1, badge, 0, Qt.AlignmentFlag.AlignVCenter)
         badge.setVisible(_countable(task, config_folder=_task_folder(task)))
 
-    def task_row_refresh_with_badge(self):
+    def task_row_refresh_with_badge(self, favorites=None):
         original_task_row_refresh(self)
         badge = getattr(self, 'favorite_badge', None)
         if badge is not None:
-            badge.setVisible(_countable(self.task, config_folder=_task_folder(self.task)))
+            # favorites 由调用方整页读一次传入（秒级 tick 传；事件驱动的单次刷新就地读）
+            if favorites is None:
+                favorites = load_favorites(_task_folder(self.task))
+            badge.setVisible(_countable(self.task, favorites=favorites))
 
     TP.TaskRow.__init__ = row_init_with_badge
     TP.TaskRow.refresh = task_row_refresh_with_badge
@@ -318,12 +321,14 @@ def install_favorite_patch():
 
     def tick_visible_rows_only(self):
         """每秒的行状态刷新只处理可见行（被过滤隐藏的行先跳过，恢复可见时
-        下一拍即同步）——页面上通常只有 1/3 的行可见，省掉大半逐行开销。"""
+        下一拍即同步）——页面上通常只有 1/3 的行可见，省掉大半逐行开销。
+        收藏集合整页读一次复用，避免逐行走缓存键查询。"""
         if not self.isVisible():
             return
+        favorites = load_favorites(_page_folder(self))
         for row in self.rows.values():
             if not row.isHidden():
-                row.refresh()
+                row.refresh(favorites)
         self.detail.refresh()
 
     TasksPage._tick = tick_visible_rows_only

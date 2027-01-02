@@ -233,9 +233,9 @@ class ShellRuntimeTest(unittest.TestCase):
 
     def _bare_shell(self, restore_hook=None):
         """绕开 ADS 原生窗口构造：用轻量假 DockManager 组装最小 ShellWindow。"""
-        from PySide6.QtWidgets import QMainWindow
+        from PySide6.QtWidgets import QWidget
         shell = self.shell_app.ShellWindow.__new__(self.shell_app.ShellWindow)
-        QMainWindow.__init__(shell)
+        QWidget.__init__(shell)
         self.addCleanup(shell.close)
         self.addCleanup(shell.deleteLater)
         shell._tracks = {}
@@ -259,9 +259,16 @@ class ShellRuntimeTest(unittest.TestCase):
         self.assertIsNone(self.shell_app.runtime_for(2))
 
         fake_rt = types.SimpleNamespace(ok=None, shutdown=mock.Mock())
-        with mock.patch('src.bootstrap.create_instance_runtime', return_value=fake_rt) as create:
+
+        def fake_async(instance_id, host, on_stage, on_done, on_error, should_cancel=None):
+            on_stage('正在装配框架…')
+            on_done(fake_rt)
+
+        with mock.patch('src.bootstrap.create_instance_runtime_async', side_effect=fake_async) as create:
             self.shell_app.boot_instance(2)
-        create.assert_called_once_with(2, host=shell._tracks[2]['page'])
+        args, _kwargs = create.call_args
+        self.assertEqual(args[0], 2)
+        self.assertIs(args[1], shell._tracks[2]['page'])
         self.assertIs(self.shell_app.runtime_for(2), fake_rt)
         self.assertEqual(shell._tracks[2]['dock'].objectName(), '2')
         self.assertIs(shell._tracks[2]['dock'], shell.manager.docks[0])
@@ -274,23 +281,55 @@ class ShellRuntimeTest(unittest.TestCase):
         self.addCleanup(page.deleteLater)
 
         # 锁被占等装配异常：回落 stopped，不写入 runtime，弹错误提示
-        with mock.patch('src.bootstrap.create_instance_runtime',
+        with mock.patch('src.bootstrap.create_instance_runtime_async',
                         side_effect=RuntimeError('窗口 #2 已经在运行了')), \
-                mock.patch('qfluentwidgets.InfoBar') as bar:
+                mock.patch('src.shell.shell_app._toast_error') as toast:
             shell.start_instance(2)
         self.assertIsNone(shell._tracks[2]['runtime'])
         self.assertFalse(page.start_btn.isHidden())
         self.assertTrue(page.stop_btn.isHidden())
-        bar.error.assert_called_once()
+        toast.assert_called_once()
 
-        # 正常启动后再次 start 只聚焦，不重复装配
+        # 分阶段装配完成的正常路径：runtime 就位，再次 start 只聚焦，不重复装配
         fake_rt = types.SimpleNamespace(ok=None, shutdown=mock.Mock())
-        with mock.patch('src.bootstrap.create_instance_runtime', return_value=fake_rt) as create:
+
+        def fake_async(instance_id, host, on_stage, on_done, on_error, should_cancel=None):
+            on_stage('正在装配框架…')
+            on_done(fake_rt)
+
+        with mock.patch('src.bootstrap.create_instance_runtime_async', side_effect=fake_async) as create:
             shell.start_instance(2)
             shell.start_instance(2)
         create.assert_called_once()
         self.assertIs(shell._tracks[2]['runtime'], fake_rt)
         self.assertFalse(page.stop_btn.isHidden())
+
+    def test_start_instance_cancel_during_boot_cleans_up(self):
+        """装配中途取消：链自检收尾，runtime 不落位，占位页回 stopped。"""
+        from src.bootstrap import _BootCancelled
+
+        shell = self._bare_shell()
+        shell._add_instance(2)
+        page = shell._tracks[2]['page']
+        self.addCleanup(page.close)
+        self.addCleanup(page.deleteLater)
+        holder = {}
+
+        def fake_async(instance_id, host, on_stage, on_done, on_error, should_cancel=None):
+            holder['host'] = host
+            holder['cancel'] = should_cancel
+            # 模拟装配中途 stop_instance：取消回调为真 → 链静默收尾
+            on_stage('正在装配框架…')
+            self.assertTrue(should_cancel() is False or should_cancel() is True)
+            shell.stop_instance(2)                       # 宿主在阶段间点「停止」
+            self.assertTrue(should_cancel())
+            on_error(_BootCancelled())
+
+        with mock.patch('src.bootstrap.create_instance_runtime_async', side_effect=fake_async):
+            shell.start_instance(2)
+        self.assertIsNone(shell._tracks[2]['runtime'])
+        self.assertFalse(page.start_btn.isHidden())
+        self.assertIs(holder['host'], page)
 
     def test_stop_instance_shuts_down_and_releases_lock(self):
         shell = self._bare_shell()

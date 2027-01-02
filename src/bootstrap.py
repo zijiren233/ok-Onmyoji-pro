@@ -823,6 +823,71 @@ def create_instance_runtime(instance_id, host):
     return InstanceRuntime(instance_id, cfg, host).boot()
 
 
+class _BootCancelled(Exception):
+    """宿主在分阶段装配中途取消（停止/关壳），静默收尾。"""
+
+
+_STAGE_ORDER = ('prepare', 'framework', 'app', 'mount')
+_STAGE_TEXT = {
+    'prepare': '正在准备配置…',
+    'framework': '正在装配框架…',
+    'app': '正在创建应用…',
+    'mount': '正在加载界面…',
+}
+
+
+def create_instance_runtime_async(instance_id, host, on_stage, on_done, on_error, should_cancel=None):
+    """分阶段装配（GUI 线程）：每个阶段一次事件循环往返，宿主界面保持可交互。
+
+    阶段 prepare → framework → app → mount，每阶段先报 on_stage(文案) 再执行；
+    任一阶段抛错（含 should_cancel() 为真的取消）都会收尾已建部分并回调 on_error，
+    取消以 _BootCancelled 传达，宿主按静默处理。
+    """
+    from PySide6.QtCore import QTimer
+    from src.config import make_config
+    from ok.embedded import InstanceRuntime
+
+    state = {'runtime': None}
+
+    def run(stage_id):
+        try:
+            if should_cancel is not None and should_cancel():
+                raise _BootCancelled()
+            on_stage(_STAGE_TEXT[stage_id])
+            runtime = state['runtime']
+            if stage_id == 'prepare':
+                assemble_process_patches()
+                cfg = make_config(instance_id, config_logger=False)
+                try:
+                    _migrate_instance_configs(get_path_relative_to_exe(cfg['config_folder']))
+                except Exception as e:
+                    logger.warning(f"实例 #{instance_id} 配置迁移失败: {e}")
+                runtime = InstanceRuntime(instance_id, cfg, host)
+                runtime.prepare()
+                state['runtime'] = runtime
+            elif stage_id == 'framework':
+                runtime.init_framework()
+            elif stage_id == 'app':
+                runtime.init_app()
+            else:
+                runtime.mount_ui()
+                on_done(runtime)
+                return
+            QTimer.singleShot(0, lambda: run(_STAGE_ORDER[_STAGE_ORDER.index(stage_id) + 1]))
+        except Exception as e:
+            runtime = state.get('runtime')
+            if runtime is not None:
+                try:
+                    runtime.shutdown()
+                except Exception as se:
+                    logger.warning(f"实例 #{instance_id} 装配失败收尾出错: {se}")
+            if not isinstance(e, _BootCancelled):
+                logger.error(f"窗口 #{instance_id} 装配失败: {e}")
+            on_error(e)
+
+    QTimer.singleShot(0, lambda: run('prepare'))
+
+
 def main(debug=False):
     """headless / 单实例入口：装配进程补丁后启动一个独立实例进程。"""
     if not debug:

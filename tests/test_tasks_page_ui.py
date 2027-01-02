@@ -64,7 +64,18 @@ class TasksPageUiTest(unittest.TestCase):
             page = TasksPage(title='测试')
         self.addCleanup(page.deleteLater)
         self.addCleanup(page.close)
+        page.show()
+        self._flush_rows(page)
         return page
+
+    def _flush_rows(self, page):
+        """行是分块懒构建的：显示后泵事件循环直到全部建完。"""
+        import time
+
+        deadline = time.time() + 5
+        while page._pending_rows and time.time() < deadline:
+            self.app.processEvents()
+        self.assertEqual(page._pending_rows, [])
 
     def _row(self, page, task):
         return page.rows[task]
@@ -176,10 +187,12 @@ class TasksPageUiTest(unittest.TestCase):
         before = {t: page.rows[t] for t in tasks}
         with patch.object(type(page), 'collect_tasks', return_value=(tasks, [])):
             page.refresh_tasks()
+            self._flush_rows(page)
         for t in tasks:
             self.assertIs(page.rows[t], before[t])   # 同任务集刷新：行对象复用
         with patch.object(type(page), 'collect_tasks', return_value=([removed], [])):
             page.refresh_tasks()
+            self._flush_rows(page)
         self.assertIn(removed, page.rows)
         self.assertNotIn(tasks[0], page.rows)        # 换任务集：只增删差异行
 

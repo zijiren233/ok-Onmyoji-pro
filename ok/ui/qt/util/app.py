@@ -1,6 +1,7 @@
 import sys
 
 from PySide6.QtCore import Qt, QTranslator, QCoreApplication
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
 from ok import Logger
@@ -31,6 +32,37 @@ def install_translator(app):
     return locale
 
 
+def sync_system_accent():
+    """把 Windows 强调色喂给 kit 主题（壳与各实例窗口共用同一来源，取不到不动）。
+
+    MainWindow 自身也会在主题同步时刷新强调色；提前在进程初始化时设一次，是为了
+    嵌入壳的占位页等「任何实例窗口存在之前」的 UI 也用系统强调色而不是默认紫。
+    """
+    from ok.ui.qt.kit import theme
+    color = None
+    try:
+        from ok.rotypes.Windows.UI.ViewManagement import UIColorType, get_color_value
+        value = get_color_value(UIColorType.Accent)
+        color = QColor(value.red, value.green, value.blue)
+    except (ImportError, OSError, TypeError, AttributeError):
+        pass
+    if color is None and sys.platform == 'win32':
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            colorization_color = wintypes.DWORD()
+            opaque_blend = wintypes.BOOL()
+            if ctypes.windll.dwmapi.DwmGetColorizationColor(
+                    ctypes.byref(colorization_color), ctypes.byref(opaque_blend)) == 0:
+                argb = colorization_color.value
+                color = QColor((argb >> 16) & 0xff, (argb >> 8) & 0xff, argb & 0xff)
+        except (AttributeError, OSError):
+            pass
+    if color is not None and color.isValid():
+        theme.set_accent(color)
+
+
 def init_app_config():
     logger.debug(f'resources.qt_resource_name {resources.qt_resource_name} theme {cfg.theme_mode}')
 
@@ -51,6 +83,7 @@ def init_app_config():
     from ok.ui.qt.kit import Theme, theme
     theme.set_theme(Theme(cfg.theme_mode))
     theme.set_backdrop(cfg.backdrop)
+    sync_system_accent()
     return app, locale
 
 

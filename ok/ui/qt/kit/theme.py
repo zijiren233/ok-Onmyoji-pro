@@ -251,10 +251,19 @@ class ThemeManager(QObject):
         """Apply the kit stylesheet to ``root`` now and on every theme change.
 
         ``root`` is a top-level kit widget, or the ``QApplication`` once the
-        whole app uses the kit.
+        whole app uses the kit. A root already covered by an installed
+        ancestor is skipped: per-page roots re-cascade the same subtree once
+        each, and on heavy trees (embedded instance pages in the multi-open
+        shell) every reparent — float, dock back, theme switch — turned into
+        hundreds of thousands of Palette/Font/StyleChange events.
         """
 
         self._watch_system()
+        for ref in self._live_roots():
+            other = ref()
+            if other is not None and other is not root and shiboken6.isValid(other) \
+                    and other.isAncestorOf(root):
+                return
         if not any(ref() is root for ref in self._roots):
             self._roots.append(weakref.ref(root))
         self._apply(root)

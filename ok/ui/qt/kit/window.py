@@ -267,7 +267,8 @@ class KitWindow(QWidget):
         self._native_ready = False
         self._backdrop = None  # unknown until the native frame is set up
         self._backdrop_on = False
-        theme.install(self.title_bar)
+        # 整窗一个样式根：页级 install 会因祖先已覆盖而跳过，重父化时不再逐根重抹
+        theme.install(self)
         theme.changed.connect(self._on_kit_theme_changed)
         if embedded:
             # Tab 里不需要双重标题条；标题栏的 ✕ 会连坐关闭语义，直接藏掉

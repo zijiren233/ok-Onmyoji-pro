@@ -302,6 +302,8 @@ class TaskRow(QFrame):
         self.communicate = app.communicate if app is not None else communicate
         self.task = task
         self.is_trigger = is_trigger
+        self._status_key = None
+        self._action_running = None
         self.setFixedHeight(ROW_HEIGHT)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setProperty("selected", False)
@@ -373,21 +375,27 @@ class TaskRow(QFrame):
                 self.switch.blockSignals(False)
             return
         status = task_status(task, self.og.executor, og=self.og)
-        self.status_pill.setVisible(status is not None)
-        if status is not None:
-            text, tone, tooltip = status
-            self.status_pill.setText(text)
-            self.status_pill.set_tone(tone)
-            self.status_pill.setToolTip(tooltip)
+        key = None if status is None else (status[0], status[1], status[2])
+        if key != self._status_key:
+            self._status_key = key
+            self.status_pill.setVisible(status is not None)
+            if status is not None:
+                text, tone, tooltip = status
+                self.status_pill.setText(text)
+                self.status_pill.set_tone(tone)
+                self.status_pill.setToolTip(tooltip)
         running = task_active(task, og=self.og)
-        self.action_button.set_icon("stop" if running else "play")
-        self.action_button.set_variant("secondary")
-        if running:
-            self.action_button.setToolTip(_t("TaskCard", "Stop"))
-        elif task.enabled and task.paused:
-            self.action_button.setToolTip(_t("TaskCard", "Resume"))
-        else:
-            self.action_button.setToolTip(_t("TaskCard", "Start"))
+        if running != self._action_running:
+            # 每秒的整页刷新里绝大多数行状态不变：图标与 tooltip 只在状态翻转时重设
+            # （set_icon 重新渲染图标、setToolTip 触发布局，逐行每拍做一次开销很大）
+            self._action_running = running
+            self.action_button.set_icon("stop" if running else "play")
+            if running:
+                self.action_button.setToolTip(_t("TaskCard", "Stop"))
+            elif task.enabled and task.paused:
+                self.action_button.setToolTip(_t("TaskCard", "Resume"))
+            else:
+                self.action_button.setToolTip(_t("TaskCard", "Start"))
 
     def _on_action(self) -> None:
         task = self.task
@@ -466,6 +474,24 @@ class TaskSection(Card):
             self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
         self.shown = len(self.rows)
         self.count_label.setText(str(len(self.rows)))
+
+    def append_rows(self, rows) -> None:
+        """Attach lazily-built rows without touching the ones already listed."""
+        for row in rows:
+            self.rows.append(row)
+            self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
+
+    def drop_rows(self, keep) -> None:
+        """Remove rows whose task is no longer listed (``keep`` is a set)."""
+        kept = []
+        for row in self.rows:
+            if row.task in keep:
+                kept.append(row)
+                continue
+            self.rows_layout.removeWidget(row)
+            row.setParent(None)
+            row.deleteLater()
+        self.rows = kept
 
     def set_count_text(self, text: str) -> None:
         if self.count_label.text() != text:
@@ -799,11 +825,20 @@ class TasksPage(QWidget):
         self.og = app.og if app is not None else og
         self.communicate = app.communicate if app is not None else communicate
         self.setObjectName("TasksPage")
+        # 切页动画会把整页包进 QGraphicsOpacityEffect（每帧全页光栅化）——对这张
+        # 上千控件的大页代价过高，跳过过渡直接切换。
+        self.setProperty("skip_transition", True)
         self.onetime_tasks = []
         self.trigger_tasks = []
         self.rows = {}
         self.groups = {}
         self.selected_task = None
+        # Rows stream in after the page is shown: building a widget row per task
+        # up front costs seconds on large task sets and bloats the whole window
+        # tree (slower show, drag-out and docking for every embed).
+        self._pending_rows = []
+        self._build_scheduled = False
+        self._build_on_show = False
 
         folder = (self.og.config or {}).get("config_folder") if self.og is not None else None
         self.state = Config(self.state_name, {"filter": KIND_ALL}, folder=folder)
@@ -860,7 +895,7 @@ class TasksPage(QWidget):
         return bool(self.onetime_tasks or self.trigger_tasks)
 
     def has_task(self, task) -> bool:
-        return task in self.rows
+        return task in self.rows or task in self.onetime_tasks or task in self.trigger_tasks
 
     def collect_tasks(self):
         """``(onetime, triggers)`` this page lists."""
@@ -868,17 +903,58 @@ class TasksPage(QWidget):
 
     def refresh_tasks(self) -> None:
         self.onetime_tasks, self.trigger_tasks = self.collect_tasks()
-        self.rows = {}
-        onetime_rows = [self._make_row(task, False) for task in self.onetime_tasks]
-        trigger_rows = [self._make_row(task, True) for task in self.trigger_tasks]
-        self.onetime_section.set_rows(onetime_rows)
-        self.trigger_section.set_rows(trigger_rows)
+        alive = self.onetime_tasks + self.trigger_tasks
+        keep = set(alive)
+        for section in (self.onetime_section, self.trigger_section):
+            section.drop_rows(keep)
+        self.rows = {task: row for task, row in self.rows.items() if task in keep}
+        self._pending_rows = [(task, False) for task in self.onetime_tasks if task not in self.rows]
+        self._pending_rows += [(task, True) for task in self.trigger_tasks if task not in self.rows]
         self._build_filters()
-        selected = self.selected_task if self.selected_task in self.rows else None
-        if selected is None and (self.onetime_tasks or self.trigger_tasks):
-            selected = (self.onetime_tasks or self.trigger_tasks)[0]
+        selected = self.selected_task if self.selected_task in keep else None
+        if selected is None and alive:
+            selected = alive[0]
         self.select_task(selected)
         self._apply_filter()
+        self._schedule_build()
+
+    # --- lazy row building ------------------------------------------------------
+
+    def _schedule_build(self) -> None:
+        if not self._pending_rows:
+            return
+        if not self.isVisible():
+            self._build_on_show = True       # a hidden page builds nothing yet
+            return
+        if not self._build_scheduled:
+            self._build_scheduled = True
+            QTimer.singleShot(0, self._build_chunk)
+
+    def _build_chunk(self) -> None:
+        """Build the next chunk of task rows; one chunk per event-loop pass."""
+        self._build_scheduled = False
+        if not self._pending_rows:
+            return
+        chunk, self._pending_rows = self._pending_rows[:16], self._pending_rows[16:]
+        by_section = {id(self.onetime_section): [], id(self.trigger_section): []}
+        for task, is_trigger in chunk:
+            if task not in self.onetime_tasks and task not in self.trigger_tasks:
+                continue                     # the task list changed while queued
+            row = self._make_row(task, is_trigger)
+            by_section[id(self.trigger_section if is_trigger else self.onetime_section)].append(row)
+        for section in (self.onetime_section, self.trigger_section):
+            rows = by_section[id(section)]
+            if rows:
+                section.append_rows(rows)
+        self._apply_filter()
+        if self._pending_rows:
+            self._schedule_build()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self.isVisible() and self._build_on_show:
+            self._build_on_show = False
+            self._schedule_build()
 
     def _make_row(self, task, is_trigger: bool) -> TaskRow:
         if _accepts_kwarg(TaskRow.__init__, 'app'):
@@ -939,38 +1015,39 @@ class TasksPage(QWidget):
         holder = self.list_holder
         updates_enabled = holder.updatesEnabled()
         holder.setUpdatesEnabled(False)
-        sections = (self.onetime_section, self.trigger_section)
+        sections = ((self.onetime_section, self.onetime_tasks, False),
+                    (self.trigger_section, self.trigger_tasks, True))
         try:
             key = self.current_filter()
-            for section in sections:
-                shown = 0
+            for section, tasks, is_trigger in sections:
                 for row in section.rows:
-                    visible = matches_filter(row.task, key, row.is_trigger)
-                    row.setVisible(visible)
-                    shown += visible
-                section.shown = shown
-                section.set_count_text(str(shown))
+                    row.setVisible(matches_filter(row.task, key, row.is_trigger))
+                # Count from the task list: rows stream in lazily, so row widgets
+                # lag behind and would show a growing number.
+                section.shown = len([task for task in tasks if matches_filter(task, key, is_trigger)])
+                section.set_count_text(str(section.shown))
                 # Sections collapse only in the All view; a single category is one list.
                 section.set_collapsible(key == KIND_ALL)
 
-            for section in sections:
+            for section, _tasks, _trigger in sections:
                 if not section.shown:
                     section.hide()
             self._layout_sections()
             self._title_sections(key)
-            for section in sections:
+            for section, _tasks, _trigger in sections:
                 if section.shown:
                     section.show()
 
             if self.selected_task in self.rows and self.rows[self.selected_task].isHidden():
-                first = next((row for section in sections for row in section.rows if not row.isHidden()), None)
+                first = next((row for section, _t, _g in sections for row in section.rows if not row.isHidden()),
+                             None)
                 if first is not None:
                     section = self.trigger_section if first.is_trigger else self.onetime_section
                     section.scroll.verticalScrollBar().setValue(0)
                 self.select_task(first.task if first is not None else None, scroll_to=False)
 
             self.list_column.activate()
-            for section in sections:
+            for section, _tasks, _trigger in sections:
                 if section.shown:
                     self._settle_scrollbars(section.scroll)
         finally:
@@ -1046,7 +1123,7 @@ class TasksPage(QWidget):
                         section.scroll.ensureWidgetVisible(row)
 
                 QTimer.singleShot(0, row, ensure_selected_visible)
-        self.detail.show_task(task, row.is_trigger if row is not None else False)
+        self.detail.show_task(task, row.is_trigger if row is not None else task in self.trigger_tasks)
 
     def _on_task_event(self, task=None) -> None:
         if task is not None and task in self.rows:

@@ -281,17 +281,35 @@ class InstanceRuntime:
         return self._config
 
     def boot(self):
-        # 实例锁：headless 进程与双开总控窗据此被拦住（同一实例的配置/游戏窗口不可共享）
+        """一次性装配（同步）。壳的分阶段启动改为依次调用下面四个方法，
+        让宿主在阶段之间回到事件循环，界面保持可交互。"""
+        self.prepare()
+        self.init_framework()
+        self.init_app()
+        self.mount_ui()
+        return self
+
+    def prepare(self):
+        """实例锁：headless 进程与双开总控窗据此被拦住（同一实例的配置/游戏窗口不可共享）。"""
         from src.instances import hold_embedded_instance_lock
         if not hold_embedded_instance_lock(self.instance_id, wait=0):
             raise RuntimeError(f'窗口 #{self.instance_id} 已经在运行了')
+
+    def init_framework(self):
+        """装配非 UI 框架栈（设备/截图/特征/执行器/任务管理）。"""
         self.ok = EmbeddedOK(self._config, self.og, self.communicate, self.exit_event)
+
+    def init_app(self):
+        """创建 App（应用层）并接上宿主。"""
         app = self.ok.app
         app.embed_host = self
+
+    def mount_ui(self):
+        """构造 MainWindow 并挂进宿主容器。"""
+        app = self.ok.app
         app.do_show_main()          # _create_main_window → host.set_main_widget
         self.main_window = app.main_window
         logger.info(f'embedded runtime #{self.instance_id} booted')
-        return self
 
     def set_main_widget(self, widget):
         self._widget = widget

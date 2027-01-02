@@ -24,6 +24,16 @@ class LazyPage(QWidget):
             self._layout.addWidget(self._page)
         return self._page
 
+    def __getattr__(self, name):
+        # Forward to the real page so callers can treat the LazyPage as the page
+        # itself (e.g. ``window.about_tab.update_card`` builds on first touch).
+        if name.startswith('_'):
+            raise AttributeError(name)
+        page = self.__dict__.get('_page')
+        if page is None:
+            page = self.page()
+        return getattr(page, name)
+
     def dispose(self) -> None:
         if self._page is None:
             return

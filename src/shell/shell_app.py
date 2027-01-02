@@ -6,6 +6,12 @@ ok.embedded.InstanceRuntime 直接装配每个实例的框架栈，实例 UI（M
 就是 Dock 里的真 Tab 内容——裁剪、z 序、DPI、焦点、键盘全部 Qt 原生，没有跨进程
 窗口管理（旧版受控弹窗方案整体退役，见 ok/embedded.py 的取舍说明）。
 
+壳与实例共用一套 Fluent 观感：壳本体是 kit 无边框窗（自定义标题栏、明暗模式与
+强调色联动），ADS 的 Tab/分割线经 src/shell/ads_theme 用同一套主题令牌着色，
+占位页是 kit 组件。实例装配分阶段进行（src.bootstrap.create_instance_runtime_async），
+每个阶段之间回到事件循环——加载中壳保持可交互（可切 Tab、拖动、取消），不再出现
+整窗无响应。
+
 Tab 没有关闭钮（ADS 关掉的 dock 没有 UI 途径再打开）：占位页常在，启动/停止/状态
 都在页上；实例自身任务在后台继续跑，切走 Tab 不影响执行。壳进程退出时按序停掉
 全部运行中的实例；壳崩溃则整个进程连同实例一起结束——任务计划与配置持续落盘，
@@ -18,16 +24,17 @@ import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QIcon
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
 import src.instances as instances
+from ok.ui.qt.kit import KitWindow
 from ok.util.file import read_json_file
 from src.config_store import write_json_atomic
 
 logger = logging.getLogger("ok")
 
 LAYOUT_FILE = 'configs/shell_window.json'
-LAUNCH_HINT = '点「启动窗口」加载，一般要十几秒'
+LAUNCH_HINT = '点「启动窗口」加载这个实例'
 WINDOW_TITLE = instances.APP_NAME
 
 _shell_window = None       # 进程内唯一的 ShellWindow（供实例 UI 反向操作壳）
@@ -57,6 +64,12 @@ def boot_instance(instance_id):
     window.focus_instance(instance_id)
 
 
+def _toast_error(parent, title, message):
+    """kit 风格的错误提示（独立函数便于测试打桩）。"""
+    from ok.ui.qt.kit.feedback import show_toast
+    show_toast(parent, message, title, tone='danger', duration=8000)
+
+
 class _InstancePage(QStackedWidget):
     """Dock 的内容：占位页与（启动后的）实例主控件二选一显示。
 
@@ -67,24 +80,35 @@ class _InstancePage(QStackedWidget):
         super().__init__()
         self._instance_id = instance_id
         self._widget = None
-        from qfluentwidgets import SubtitleLabel, CaptionLabel, PrimaryPushButton, PushButton
+        from ok.ui.qt.kit.buttons import Button
+        from ok.ui.qt.kit.feedback import ProgressRing
+        from ok.ui.qt.kit.labels import Label
+        from ok.ui.qt.kit.theme import theme
 
         placeholder = QWidget()
         layout = QVBoxLayout(placeholder)
+        layout.setSpacing(12)
         layout.addStretch(2)
-        self.title_label = SubtitleLabel(self._name())
+        self.title_label = Label(self._name(), "display")
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.title_label)
-        self.state_label = CaptionLabel('')
+        self.state_label = Label('', "secondary")
         self.state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.state_label)
-        layout.addSpacing(8)
+        self.ring = ProgressRing(22)
+        ring_row = QHBoxLayout()
+        ring_row.addStretch(1)
+        ring_row.addWidget(self.ring)
+        ring_row.addStretch(1)
+        layout.addLayout(ring_row)
+        self.ring.setVisible(False)
         buttons = QHBoxLayout()
+        buttons.setSpacing(10)
         buttons.addStretch(1)
-        self.start_btn = PrimaryPushButton('启动窗口')
+        self.start_btn = Button('启动窗口', 'power', 'primary')
         self.start_btn.clicked.connect(lambda: start_callback(self._instance_id))
         buttons.addWidget(self.start_btn)
-        self.stop_btn = PushButton('停止窗口')
+        self.stop_btn = Button('停止窗口', 'stop', 'secondary')
         self.stop_btn.clicked.connect(lambda: stop_callback(self._instance_id))
         self.stop_btn.setVisible(False)
         buttons.addWidget(self.stop_btn)
@@ -93,6 +117,7 @@ class _InstancePage(QStackedWidget):
         layout.addStretch(3)
         self.placeholder = placeholder
         self.addWidget(placeholder)
+        theme.install(placeholder)
         self.set_stopped()
 
     def _name(self):
@@ -105,16 +130,19 @@ class _InstancePage(QStackedWidget):
 
     def set_stopped(self):
         self.state_label.setText(LAUNCH_HINT)
+        self.ring.setVisible(False)
         self.start_btn.setVisible(True)
         self.stop_btn.setVisible(False)
 
-    def set_starting(self):
-        self.state_label.setText(f'加载中… {LAUNCH_HINT}')
+    def set_starting(self, stage=None):
+        self.state_label.setText(stage or f'加载中… {LAUNCH_HINT}')
+        self.ring.setVisible(True)
         self.start_btn.setVisible(False)
         self.stop_btn.setVisible(False)
 
     def set_running(self):
         self.state_label.setText('运行中 · 本 Tab 就是窗口，可随时拖出')
+        self.ring.setVisible(False)
         self.start_btn.setVisible(False)
         self.stop_btn.setVisible(True)
 
@@ -139,20 +167,25 @@ class _InstancePage(QStackedWidget):
         self.setCurrentWidget(self.placeholder)
 
 
-class ShellWindow(QMainWindow):
+class ShellWindow(KitWindow):
     def __init__(self, auto_start=True):
         super().__init__()
         self._tracks = {}           # instance_id → {'dock','page','runtime','name'}
         self._restarting = False
         self.setWindowTitle(WINDOW_TITLE)
-        central = QWidget()
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        self.setCentralWidget(central)
 
         import PySide6QtAds as ads
         self._ads = ads
         self.manager = ads.CDockManager(self)
+        # 区域 ✕ 会把整组 Tab 一起收掉且没有任何 UI 途径再打开：不给这个按钮
+        # （Tab 本身也没有关闭钮，见 d6332b7；收起实例只能靠占位页的「停止窗口」）
+        self.manager.setConfigFlag(ads.CDockManager.eConfigFlag.DockAreaHasCloseButton, False)
+        self._apply_ads_theme()
+        from ok.ui.qt.kit.theme import theme as kit_theme
+        kit_theme.changed.connect(self._on_kit_theme_changed)
+        body_layout = QVBoxLayout(self.body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.addWidget(self.manager, 1)
 
         self._restore_window_geometry()
         for instance in instances.list_instances():
@@ -164,6 +197,13 @@ class ShellWindow(QMainWindow):
         # 1 号是主窗口：总控窗作为默认界面打开时自动加载它（run() 传 auto_start=False 以便先显窗再加载）
         if auto_start and self._tracks.get(1, {}).get('runtime') is None:
             self.start_instance(1)
+
+    def _on_kit_theme_changed(self):
+        self._apply_ads_theme()
+
+    def _apply_ads_theme(self):
+        from src.shell import ads_theme
+        ads_theme.apply(self.manager)
 
     # ---------- Tab 组装 ----------
 
@@ -195,44 +235,77 @@ class ShellWindow(QMainWindow):
         if st is not None:
             st['dock'].deleteLater()
 
-    # ---------- 启动 / 停止（进程内装配） ----------
+    # ---------- 启动 / 停止（进程内分阶段装配） ----------
 
     def start_instance(self, instance_id):
+        """分阶段加载一个实例：阶段之间回到事件循环，壳保持可交互、可取消。"""
         st = self._tracks.get(instance_id)
         if st is None:
             return
         if st['runtime'] is not None:
             self.focus_instance(instance_id)
             return
-        st['page'].set_starting()
-        QApplication.processEvents()    # 装配要几秒，先让「加载中」画出来
-        from src.bootstrap import create_instance_runtime
-        try:
-            runtime = create_instance_runtime(instance_id, host=st['page'])
-        except Exception as e:
-            logger.error(f"总控窗加载窗口 #{instance_id} 失败: {e}")
-            st['page'].set_stopped()
-            from qfluentwidgets import InfoBar, InfoBarPosition
-            InfoBar.error("启动失败", f"窗口 #{instance_id} 加载失败：{e}",
-                          position=InfoBarPosition.TOP, duration=8000, parent=self)
+        if st.get('_booting'):
             return
-        st['runtime'] = runtime
-        st['page'].set_running()
-        logger.info(f"总控窗已加载窗口 #{instance_id}")
+        st['_booting'] = True
+        st['_cancel'] = False
+        page = st['page']
+        page.set_starting()
+        logger.info(f"总控窗开始加载窗口 #{instance_id}")
+        from src.bootstrap import _BootCancelled, create_instance_runtime_async
+
+        def on_stage(text):
+            page.set_starting(text)
+
+        def on_done(runtime):
+            st['_booting'] = False
+            st['runtime'] = runtime
+            if st.get('_cancel'):
+                # 取消来得太晚（最后一阶段已挂载）：补停，别把「停止」吞掉
+                self.stop_instance(instance_id)
+                return
+            page.set_running()
+            logger.info(f"总控窗已加载窗口 #{instance_id}")
+
+        def on_error(e):
+            st['_booting'] = False
+            page.set_stopped()
+            if not isinstance(e, _BootCancelled):
+                logger.error(f"总控窗加载窗口 #{instance_id} 失败: {e}")
+                _toast_error(self, '启动失败', f"窗口 #{instance_id} 加载失败：{e}")
+
+        try:
+            create_instance_runtime_async(instance_id, page, on_stage, on_done, on_error,
+                                          should_cancel=lambda: st.get('_cancel', False))
+        except Exception as e:
+            st['_booting'] = False
+            page.set_stopped()
+            logger.error(f"总控窗加载窗口 #{instance_id} 失败: {e}")
+            _toast_error(self, '启动失败', f"窗口 #{instance_id} 加载失败：{e}")
 
     def stop_instance(self, instance_id):
         st = self._tracks.get(instance_id)
-        if st is None or st['runtime'] is None:
+        if st is None:
+            return
+        if st.get('_booting'):
+            st['_cancel'] = True        # 装配链在下一阶段前自检并静默收尾
+            return
+        if st['runtime'] is None:
             return
         runtime = st['runtime']
         st['runtime'] = None
-        st['page'].set_starting()
-        QApplication.processEvents()
+        st['page'].set_starting('正在停止…')
+        QApplication.processEvents()    # 先让「正在停止」画出来
         runtime.shutdown()              # UI dispose → 实例 quit（停任务/释放设备）
         instances.release_embedded_instance_lock(instance_id)
         st['page'].refresh_name()
         st['page'].set_stopped()
         logger.info(f"总控窗已停止窗口 #{instance_id}")
+
+    def _stop_all_instances(self):
+        for instance_id, st in list(self._tracks.items()):
+            if st.get('_booting') or st['runtime'] is not None:
+                self.stop_instance(instance_id)
 
     def refresh_name(self, instance_id):
         """实例改名后的即时同步：Dock 标题、占位页标题、运行时窗口标题。"""
@@ -317,9 +390,7 @@ class ShellWindow(QMainWindow):
         if not getattr(self, '_restarting', False):
             self.save_layout()
         # 有序停掉全部运行中的实例（停任务 → 释放设备 → 摘控件），再关壳
-        for instance_id, st in list(self._tracks.items()):
-            if st['runtime'] is not None:
-                self.stop_instance(instance_id)
+        self._stop_all_instances()
         event.accept()
 
     def restart(self):
@@ -329,9 +400,7 @@ class ShellWindow(QMainWindow):
             return
         self._restarting = True
         self.save_layout()
-        for instance_id, st in list(self._tracks.items()):
-            if st['runtime'] is not None:
-                self.stop_instance(instance_id)
+        self._stop_all_instances()
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         main_py = os.path.join(root, 'main.py')
         instances.release_shell_lock()
