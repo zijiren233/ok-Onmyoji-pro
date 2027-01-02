@@ -65,6 +65,7 @@ class _FakeDock:
         self._title = name
         self._closed = False
         self._current = False
+        self._area = None
         self.features = {}
         self.widget = None
         self.deleted = False
@@ -74,6 +75,9 @@ class _FakeDock:
 
     def setObjectName(self, name):
         self._object_name = name
+
+    def dockAreaWidget(self):
+        return self._area
 
     def setFeature(self, feature, on):
         self.features[feature] = on

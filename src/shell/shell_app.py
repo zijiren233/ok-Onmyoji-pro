@@ -366,12 +366,12 @@ class ShellWindow(KitWindow):
                 self.manager.restoreState(bytes.fromhex(data['layout']))
             except Exception as e:
                 logger.warning(f"总控窗布局恢复失败: {e}")
-        # 布局里可能还挂着已删除实例的 dock：restoreState 会为它们造出关闭态的
-        # 幽灵占位，占着半边窗口的空区域——不属于现有实例的一律清掉
+        # 布局里可能还挂着已删除实例的 dock（objectName=实例 id 字符串）：清出布局
+        track_names = {str(instance_id) for instance_id in self._tracks}
         try:
             for dock in list(self.manager.dockWidgets()):
                 name = dock.objectName()
-                if name and name not in self._tracks:
+                if name and name not in track_names:
                     self.manager.removeDockWidget(dock)
                     dock.deleteLater()
         except Exception as e:
@@ -380,6 +380,21 @@ class ShellWindow(KitWindow):
         for st in self._tracks.values():
             if st['dock'].isClosed():
                 st['dock'].toggleView(True)
+        # 恢复结果里现役 Tab 一个都不在 Dock 区域里（旧结构残留/全浮动布局）：
+        # 放弃这份布局，全部收回同一个 Tab 栏
+        anchored = [st['dock'] for st in self._tracks.values()
+                    if st['dock'].dockAreaWidget() is not None and not st['dock'].isClosed()]
+        target_area = anchored[0].dockAreaWidget() if anchored else None
+        for st in self._tracks.values():
+            dock = st['dock']
+            if dock.dockAreaWidget() is not None:
+                continue
+            if target_area is not None and hasattr(target_area, 'addDockWidget'):
+                target_area.addDockWidget(dock)
+            else:
+                self.manager.addDockWidgetTab(self._ads.DockWidgetArea(1), dock)
+                if dock.dockAreaWidget() is not None:
+                    target_area = dock.dockAreaWidget()
 
     @staticmethod
     def _layout_path():
