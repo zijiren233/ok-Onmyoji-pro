@@ -1,8 +1,9 @@
 my_key.txt
 ok_templates/
-updates/
+/updates/
 working/
-update/
+/update/
+update.bat
 tesseract
 models
 fonts
