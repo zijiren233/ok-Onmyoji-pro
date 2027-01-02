@@ -108,15 +108,22 @@ class ShellProcessExclusionTest(unittest.TestCase):
 
 
 def _fake_win32(windows):
-    """win32gui / win32process 桩：windows = {hwnd: (进程号, 所有者, (l, t, r, b), 标题)}。"""
+    """win32gui / win32process 桩：windows = {hwnd: (进程号, 所有者, (l, t, r, b), 标题
+    [, 是否可见])}。可见性缺省视为可见。"""
     import types
     proc = types.SimpleNamespace()
     proc.GetWindowThreadProcessId = lambda hwnd: (0, windows[hwnd][0])
+
+    def visible(hwnd):
+        spec = windows[hwnd]
+        return spec[4] if len(spec) > 4 else True
+
     gui = types.SimpleNamespace(
         EnumWindows=lambda fn, _arg: [fn(hwnd, None) for hwnd in list(windows)],
         GetWindow=lambda hwnd, _flag: windows[hwnd][1],
         GetWindowRect=lambda hwnd: windows[hwnd][2],
         GetWindowText=lambda hwnd: windows[hwnd][3],
+        IsWindowVisible=visible,
     )
     return gui, proc
 
@@ -157,6 +164,21 @@ class FindInstanceWindowTest(unittest.TestCase):
         with mock.patch.dict(sys.modules, {'psutil': psutil, 'win32gui': gui,
                                            'win32process': proc, 'win32con': con}):
             self.assertEqual(instances.find_instance_window(2), 202)
+
+    def test_skips_hidden_titled_window(self):
+        """隐藏的覆盖/采集窗即使带同前缀标题（版本串退化成分支名时标题构成会变）也不许收：
+        实测它在启动数秒后才有标题，抢在收编前就位就会被摆出来，变成挡在界面上的幽灵窗。"""
+        entry = instances._entry_script()
+        psutil = _fake_psutil([(11, [sys.executable, entry, '--instance', '2'])],
+                              cwd=lambda: REPO_ROOT)
+        gui, proc = _fake_win32({
+            401: (11, 0, (0, 0, 1920, 1080), '工具箱 · 默认 full-fixed - 工具箱 · 默认', False),
+            402: (11, 0, (0, 0, 1200, 800), '工具箱 · 默认 v1.8.3', True),   # 真正的主窗口
+        })
+        con = types.SimpleNamespace(GW_OWNER=4)
+        with mock.patch.dict(sys.modules, {'psutil': psutil, 'win32gui': gui,
+                                           'win32process': proc, 'win32con': con}):
+            self.assertEqual(instances.find_instance_window(2), 402)
 
     def test_falls_back_to_largest_when_no_title_matches(self):
         """没有标题命中的兜底口径与旧版一致（最大无主窗）。"""

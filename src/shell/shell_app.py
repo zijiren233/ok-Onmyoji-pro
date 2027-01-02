@@ -27,7 +27,7 @@ LAYOUT_FILE = 'configs/shell_window.json'
 SYNC_MS = 60            # 弹窗几何/显隐跟随：跟着 Tab 切换与窗口拖动走，要快
 POLL_MS = 1000          # 实例集合与生命周期对账
 LAUNCH_HINT = '等窗口出现后会自动收进 Tab，一般要十几秒'
-WINDOW_TITLE = f'{instances.APP_NAME} · 总控窗'
+WINDOW_TITLE = instances.APP_NAME
 
 
 def _layout_path():
@@ -87,8 +87,8 @@ class InstancePlaceholder(QWidget):
 class ShellWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(WINDOW_TITLE)
-        self._tracks = {}           # instance_id → {'dock','host','hwnd','live'}
+        self._tracks = {}           # instance_id → {'dock','host','hwnd','live'}（必须先于
+        self.setWindowTitle(WINDOW_TITLE)   # setWindowTitle：构造期的 changeEvent 会进 _sync）
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -109,19 +109,23 @@ class ShellWindow(QMainWindow):
         self._poll_timer = QTimer(self)
         self._poll_timer.timeout.connect(self._poll)
         self._poll_timer.start(POLL_MS)
+        # 1 号是主窗口：总控窗作为默认界面打开时自动把它拉起来，落到第一个 Tab
+        if not instances.is_instance_running(1):
+            self._start_instance(1)
 
     # ---------- Tab 组装 ----------
 
     def _add_instance(self, instance_id):
         if instance_id in self._tracks:
             return
-        dock = self._ads.CDockWidget('')
+        name = instances.load_instance_name(instance_id)
+        dock = self._ads.CDockWidget(name)
         dock.setObjectName(str(instance_id))
         placeholder = InstancePlaceholder(instance_id, self._start_instance)
         dock.setWidget(placeholder)
         dock.viewToggled.connect(lambda _on, i=instance_id: self._on_view_toggled(i))
         self.manager.addDockWidgetTab(self._ads.DockWidgetArea(1), dock)
-        st = {'dock': dock, 'host': placeholder, 'hwnd': 0, 'live': False}
+        st = {'dock': dock, 'host': placeholder, 'hwnd': 0, 'live': False, 'name': name}
         self._tracks[instance_id] = st
         self._refresh_track(st, instance_id)
 
@@ -135,6 +139,11 @@ class ShellWindow(QMainWindow):
 
     def _refresh_track(self, st, instance_id):
         """生命周期对账：进程起来没、窗口句柄找没找到、收编与占位页状态。"""
+        name = instances.load_instance_name(instance_id)
+        if name != st['name']:      # 停着的实例被别的窗口改名：Tab 标题与占位页跟着换
+            st['name'] = name
+            st['dock'].setWindowTitle(name)
+            st['host'].refresh_name()
         live = instances.is_instance_running(instance_id)
         if live != st['live']:
             st['live'] = live
@@ -177,6 +186,8 @@ class ShellWindow(QMainWindow):
             embed.show(st['hwnd'], True)
 
     def _sync(self):
+        if not self._tracks:
+            return
         for st in self._tracks.values():
             hwnd = st['hwnd']
             if not embed.is_window(hwnd):
@@ -258,6 +269,18 @@ class ShellWindow(QMainWindow):
             write_json_atomic(_layout_path(), data)
         except OSError as e:
             logger.warning(f"总控窗布局保存失败: {e}")
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        self._sync()                    # 拖动壳窗时弹窗即时跟随，不等 60ms 节拍
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        self._sync()                    # 最小化/恢复：弹窗跟着藏/显
 
     def closeEvent(self, event: QCloseEvent):
         self.save_layout()

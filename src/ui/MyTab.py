@@ -67,7 +67,7 @@ class MyTab(CustomTab):
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(8)
         header_layout.addWidget(TitleLabel("多开助手"))
-        intro = BodyLabel("每个账号使用独立窗口。设置、计划任务和日志按窗口保存。")
+        intro = BodyLabel("每个账号使用独立窗口。设置、计划任务和日志按窗口保存。双击桌面图标打开的就是总控窗：全部窗口收进 Tab，可拖出成独立浮窗。")
         intro.setWordWrap(True)
         header_layout.addWidget(intro)
 

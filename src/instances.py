@@ -476,6 +476,8 @@ def find_instance_window(instance_id):
                 return
             if win32gui.GetWindow(hwnd, win32con.GW_OWNER):
                 return                  # 对话框带所有者；要找的是主窗口
+            if not win32gui.IsWindowVisible(hwnd):
+                return                  # 隐藏的覆盖/采集窗也可能带同前缀标题，绝不能收
             left, top, right, bottom = win32gui.GetWindowRect(hwnd)
             title = win32gui.GetWindowText(hwnd)
         except Exception:
@@ -508,6 +510,8 @@ def activate_instance(instance_id):
                 return
             if win32gui.GetWindow(hwnd, win32con.GW_OWNER):
                 return                  # 对话框带所有者；要找的是主窗口
+            if not win32gui.IsWindowVisible(hwnd):
+                return                  # 隐藏的覆盖/采集窗（见 find_instance_window）
             left, top, right, bottom = win32gui.GetWindowRect(hwnd)
         except Exception:
             return                      # 枚举途中窗口没了

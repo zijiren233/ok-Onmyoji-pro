@@ -26,15 +26,22 @@ LOCK_ID = 7001        # 锁用例的编号：远离真实实例（1 起的小整
 
 
 def _fake_win32(windows):
-    """win32gui / win32process 桩：windows = {hwnd: (进程号, 所有者, (l, t, r, b), 是否最小化)}。
-    返回 (win32gui 桩, win32process 桩)；动作记在 win32gui 桩的 calls 里。"""
+    """win32gui / win32process 桩：windows = {hwnd: (进程号, 所有者, (l, t, r, b), 是否最小化
+    [, 是否可见])}。可见性缺省视为可见。返回 (win32gui 桩, win32process 桩)；动作记在
+    win32gui 桩的 calls 里。"""
     calls = []
     gui = types.SimpleNamespace(calls=calls)
     proc = types.SimpleNamespace()
     proc.GetWindowThreadProcessId = lambda hwnd: (0, windows[hwnd][0])
+
+    def visible(hwnd):
+        spec = windows[hwnd]
+        return spec[4] if len(spec) > 4 else True
+
     gui.EnumWindows = lambda fn, _arg: [fn(hwnd, None) for hwnd in list(windows)]
     gui.GetWindow = lambda hwnd, _flag: windows[hwnd][1]
     gui.GetWindowRect = lambda hwnd: windows[hwnd][2]
+    gui.IsWindowVisible = visible
     gui.IsIconic = lambda hwnd: windows[hwnd][3]
     gui.ShowWindow = lambda hwnd, cmd: calls.append(('show', hwnd, cmd))
 
@@ -631,6 +638,21 @@ class InstanceProcessTest(_LockCase):
             self.assertTrue(instances.activate_instance(3))
             self.assertEqual(gui.calls, [('show', 104, 5), ('foreground', 104)])
             self.assertFalse(instances.activate_instance(9))              # 没有这样的进程
+
+    def test_activate_skips_hidden_overlay(self):
+        """隐藏的覆盖/采集窗比主窗大也不许抬它（见 find_instance_window 的同款判据）。"""
+        from src import instances
+        entry = instances._entry_script()
+        psutil = _fake_psutil([(11, [sys.executable, entry, '--instance', '2'])], cwd=lambda: REPO_ROOT)
+        gui, proc = _fake_win32({
+            105: (11, 0, (0, 0, 1920, 1080), False, False),     # 隐藏的覆盖窗：更大但不能认
+            106: (11, 0, (0, 0, 1200, 800), False, True),       # 真正的主窗口
+        })
+        con = types.SimpleNamespace(GW_OWNER=4, SW_RESTORE=9, SW_SHOW=5)
+        with mock.patch.dict(sys.modules, {'psutil': psutil, 'win32gui': gui,
+                                           'win32process': proc, 'win32con': con}):
+            self.assertTrue(instances.activate_instance(2))
+            self.assertEqual(gui.calls, [('show', 106, 5), ('foreground', 106)])
 
     def test_activate_restores_minimized_and_reports_failures(self):
         from src import instances

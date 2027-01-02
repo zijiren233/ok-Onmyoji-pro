@@ -18,6 +18,7 @@ HWND_TOP = 0
 SW_HIDE = 0
 SW_SHOWNOACTIVATE = 4
 GA_ROOT = 2
+GW_HWNDPREV = 3      # z 序里更高一层的窗口
 
 _user32 = ctypes.windll.user32
 _user32.GetWindowLongPtrW.restype = ctypes.c_longlong
@@ -26,6 +27,8 @@ _user32.SetWindowLongPtrW.restype = ctypes.c_longlong
 _user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_longlong]
 _user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
                                  ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+_user32.GetWindow.argtypes = [wintypes.HWND, ctypes.c_uint]
+_user32.GetWindow.restype = ctypes.c_longlong
 _user32.GetAncestor.restype = ctypes.c_longlong
 _user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
 _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
@@ -76,8 +79,13 @@ def show(hwnd, on):
 
 def place_above(hwnd, ancestor_hwnd, x, y, w, h):
     """把弹窗摆到 ancestor（占位区所在顶层窗口）正上方，几何用物理像素。
-    SWP_NOACTIVATE：摆放不抢前台；user clicks 由系统自然激活弹窗。"""
-    _user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(ancestor_hwnd),
+
+    SetWindowPos 的 hWndInsertAfter 语义是「插到该窗之下」（实测：插完弹窗的
+    GW_HWNDNEXT 正是 ancestor）——要弹窗在 ancestor 之上，得插到 ancestor 的
+    上邻窗口之下；ancestor 已是最顶层时上邻为空，即 HWND_TOP。SWP_NOACTIVATE：
+    摆放不抢前台，使用者点击时由系统自然激活弹窗。"""
+    above = int(_user32.GetWindow(wintypes.HWND(ancestor_hwnd), GW_HWNDPREV) or 0)
+    _user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(above),
                          int(x), int(y), int(w), int(h), SWP_NOACTIVATE)
 
 
