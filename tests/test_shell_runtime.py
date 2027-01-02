@@ -103,17 +103,32 @@ class _FakeDock:
 class _FakeDockManager:
     def __init__(self, restore_hook=None):
         self.docks = []
+        self.restored = []
+        self.removed = []
         self.restored_bytes = None
         self._restore_hook = restore_hook
 
     def addDockWidgetTab(self, _area, dock):
         self.docks.append(dock)
 
+    def dockWidgets(self):
+        return list(self.restored) + list(self.docks)
+
+    def removeDockWidget(self, dock):
+        self.removed.append(dock)
+        if dock in self.restored:
+            self.restored.remove(dock)
+
     def saveState(self):
         return b'dock-state'
 
     def restoreState(self, raw):
         self.restored_bytes = raw
+        # 模拟 restoreState 为布局里已删除实例的 dock 造出的关闭态幽灵占位
+        phantom = _FakeDock('幽灵')
+        phantom.setObjectName('999')
+        phantom._closed = True
+        self.restored.append(phantom)
         if self._restore_hook is not None:
             self._restore_hook()
 
@@ -418,6 +433,8 @@ class ShellRuntimeTest(unittest.TestCase):
         self.assertEqual(shell.manager.restored_bytes, b'abc')
         for st in shell._tracks.values():
             self.assertFalse(st['dock'].isClosed())              # 旧关闭态必须强制展开
+        # 已删除实例的幽灵 dock 被清出布局（不占空区域）
+        self.assertIn('999', [dock.objectName() for dock in shell.manager.removed])
 
     def test_close_event_stops_all_running_instances(self):
         shell = self._bare_shell()

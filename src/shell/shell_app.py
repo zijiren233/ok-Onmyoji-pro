@@ -366,6 +366,16 @@ class ShellWindow(KitWindow):
                 self.manager.restoreState(bytes.fromhex(data['layout']))
             except Exception as e:
                 logger.warning(f"总控窗布局恢复失败: {e}")
+        # 布局里可能还挂着已删除实例的 dock：restoreState 会为它们造出关闭态的
+        # 幽灵占位，占着半边窗口的空区域——不属于现有实例的一律清掉
+        try:
+            for dock in list(self.manager.dockWidgets()):
+                name = dock.objectName()
+                if name and name not in self._tracks:
+                    self.manager.removeDockWidget(dock)
+                    dock.deleteLater()
+        except Exception as e:
+            logger.warning(f"总控窗清理失效布局失败: {e}")
         # 旧版布局可能带着关闭态：逐个拉起，别恢复出一张空页面
         for st in self._tracks.values():
             if st['dock'].isClosed():
