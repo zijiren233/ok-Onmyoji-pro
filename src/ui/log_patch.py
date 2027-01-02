@@ -2,8 +2,8 @@
 
 1. 左侧日志页指向实例日志文件：多开日志分离把各实例日志写到
    logs/{instance}/ok-script.log（含 1 号实例），而框架 LogPage 默认还盯着
-   logs/ok-script.log，导致日志页空白。补丁让 LogPage 默认打开当前实例
-   （--instance N / OK_INSTANCE）的日志文件。
+   logs/ok-script.log，导致日志页空白。补丁从页面所属 app/executor 取
+   instance_id 绑定本实例日志文件（找不到 executor 时回退旧逻辑）。
 
 2. 任务日志按等级保留历史：框架的 log_info/log_warning/log_error 只把最后
    一条写进任务详情的 Log/Warning/Error 三行。补丁给每个任务实例加按等级的
@@ -27,14 +27,41 @@ logger = Logger.get_logger(__name__)
 HISTORY_LIMIT = 10
 
 
-def instance_log_file():
-    """当前实例的 ok-script.log 路径（与 bootstrap 的分目录规则一致）。"""
-    try:
-        from src.config import _get_instance_id
-        iid = _get_instance_id()
-    except Exception:
-        iid = 1
+def instance_log_file(instance_id=None):
+    """指定实例（或当前进程默认实例）的 ok-script.log 路径。"""
+    if instance_id is None:
+        try:
+            from src.config import _get_instance_id
+            iid = _get_instance_id()
+        except Exception:
+            iid = 1
+    else:
+        iid = instance_id
     return Path.cwd() / 'logs' / str(iid) / 'ok-script.log'
+
+
+def _log_file_from_context(self, app=None):
+    """从页面所属 app/executor 取 instance_id 拼日志路径；找不到 executor 时返回 None 回退旧逻辑。"""
+    candidates = []
+    if app is not None:
+        app_og = getattr(app, 'og', None)
+        if app_og is not None:
+            candidates.append(getattr(app_og, 'executor', None))
+        candidates.append(getattr(app, 'executor', None))
+        candidates.append(getattr(app, 'task_executor', None))
+    candidates.append(getattr(self, 'executor', None))
+    page_og = getattr(self, 'og', None)
+    if page_og is not None:
+        candidates.append(getattr(page_og, 'executor', None))
+    for executor in candidates:
+        if executor is None:
+            continue
+        cfg = getattr(executor, 'config', None)
+        if cfg is not None and hasattr(cfg, 'get'):
+            iid = cfg.get('instance_id')
+            if iid is not None:
+                return instance_log_file(iid)
+    return None
 
 
 def install_log_page_patch():
@@ -49,10 +76,12 @@ def install_log_page_patch():
     LogPage._instance_log_patched = True
     original_init = LogPage.__init__
 
-    def init_with_instance_log(self, log_file=None, parent=None):
+    def init_with_instance_log(self, log_file=None, parent=None, *args, **kwargs):
+        app = args[0] if args else kwargs.get('app')
         if log_file is None:
-            log_file = instance_log_file()
-        original_init(self, log_file, parent)
+            # 优先从所属 app/executor 取本实例日志路径（同进程多实例各自看各自日志），找不到再回退旧逻辑
+            log_file = _log_file_from_context(self, app=app) or instance_log_file()
+        original_init(self, log_file, parent, *args, **kwargs)
 
     LogPage.__init__ = init_with_instance_log
     logger.info('LogPage 已指向实例日志文件（logs/{instance}/ok-script.log）')

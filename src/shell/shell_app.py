@@ -1,51 +1,76 @@
-"""总控窗：单窗口多 Tab 管理全部多开实例（python main.py --shell 启动）。
+"""总控窗：单窗口多 Tab 管理全部多开实例——实例 UI 是同进程的真 Qt 控件。
 
-每个实例一个 Tab（Qt Advanced Docking System），Tab 可拖出成独立浮窗、拖回、布局
-自动持久化。实例窗口不真正嵌入（跨进程 WS_CHILD 键盘到不了子进程），而是「受控弹窗」：
-实例进程与输入队列原样独立，壳只负责按当前 Tab 的占位区几何摆放它、切 Tab 时显示/
-隐藏、z 序抬到占位区所在顶层窗口之上——细节与权衡见 src/shell/embed.py。
+裸启动默认进入总控窗。每个实例一个 Tab（Qt Advanced Docking System），Tab 可拖出
+成独立浮窗、拖回、布局自动持久化。实例不再是一个独立进程：总控窗进程内经
+ok.embedded.InstanceRuntime 直接装配每个实例的框架栈，实例 UI（MainWindow 控件）
+就是 Dock 里的真 Tab 内容——裁剪、z 序、DPI、焦点、键盘全部 Qt 原生，没有跨进程
+窗口管理（旧版受控弹窗方案整体退役，见 ok/embedded.py 的取舍说明）。
 
-Tab 不设关闭钮（ADS 里 dock 一旦关掉就没有任何 UI 途径再打开，全关了就是一张空页面，
-而收编态实例的窗口归壳管、Tab 关着它就整个不可见）：切 Tab 即弹窗显隐，占位页常在，
-启动/查状态都在页上。真正退出实例走实例自己的窗口 ✕。壳进程退出时释放全部实例窗口
-（摘 toolwindow、恢复显示）；壳若崩溃，实例侧的收编自适配（src/embed_awareness）靠
-壳的存活互斥量自愈。
+Tab 没有关闭钮（ADS 关掉的 dock 没有 UI 途径再打开）：占位页常在，启动/停止/状态
+都在页上；实例自身任务在后台继续跑，切走 Tab 不影响执行。壳进程退出时按序停掉
+全部运行中的实例；壳崩溃则整个进程连同实例一起结束——任务计划与配置持续落盘，
+重开壳后按盘上状态续跑（这是同进程方案的已接受代价）。
 """
 import logging
+import os
+import subprocess
 import sys
 
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QApplication, QMainWindow, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QCloseEvent, QIcon
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
 import src.instances as instances
 from ok.util.file import read_json_file
 from src.config_store import write_json_atomic
-from src.shell import embed
 
 logger = logging.getLogger("ok")
 
 LAYOUT_FILE = 'configs/shell_window.json'
-SYNC_MS = 60            # 弹窗几何/显隐跟随：跟着 Tab 切换与窗口拖动走，要快
-POLL_MS = 1000          # 实例集合与生命周期对账
-LAUNCH_HINT = '等窗口出现后会自动收进 Tab，一般要十几秒'
+LAUNCH_HINT = '点「启动窗口」加载，一般要十几秒'
 WINDOW_TITLE = instances.APP_NAME
 
-
-def _layout_path():
-    from ok.util.file import get_relative_path
-    return get_relative_path(LAYOUT_FILE)
+_shell_window = None       # 进程内唯一的 ShellWindow（供实例 UI 反向操作壳）
+_fault_log_file = None     # faulthandler 持有的文件句柄（进程存活期间不关）
 
 
-class InstancePlaceholder(QWidget):
-    """Tab 的占位区：壳在跑时它的几何就是弹窗的摆放目标；实例没起来时给出入口。"""
+def shell_window():
+    """当前进程的总控窗（嵌入实例的页面用它做跨实例操作）；未跑时返回 None。"""
+    return _shell_window
 
-    def __init__(self, instance_id, start_callback):
+
+def runtime_for(instance_id):
+    """某实例的运行时（未启动返回 None）。"""
+    window = _shell_window
+    if window is None:
+        return None
+    track = window._tracks.get(instance_id)
+    return track['runtime'] if track else None
+
+
+def boot_instance(instance_id):
+    """供嵌入实例页面调用：确保某个实例在壳内启动并聚焦它的 Tab。"""
+    window = _shell_window
+    if window is None:
+        raise RuntimeError('总控窗未在运行')
+    window.start_instance(instance_id)
+    window.focus_instance(instance_id)
+
+
+class _InstancePage(QStackedWidget):
+    """Dock 的内容：占位页与（启动后的）实例主控件二选一显示。
+
+    同时是 ok.embedded 的宿主协议实现（set_main_widget/remove_main_widget）。
+    """
+
+    def __init__(self, instance_id, start_callback, stop_callback):
         super().__init__()
         self._instance_id = instance_id
-        self._start_callback = start_callback
-        from qfluentwidgets import SubtitleLabel, CaptionLabel, PrimaryPushButton
-        layout = QVBoxLayout(self)
+        self._widget = None
+        from qfluentwidgets import SubtitleLabel, CaptionLabel, PrimaryPushButton, PushButton
+
+        placeholder = QWidget()
+        layout = QVBoxLayout(placeholder)
         layout.addStretch(2)
         self.title_label = SubtitleLabel(self._name())
         self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -54,43 +79,72 @@ class InstancePlaceholder(QWidget):
         self.state_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.state_label)
         layout.addSpacing(8)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
         self.start_btn = PrimaryPushButton('启动窗口')
-        self.start_btn.clicked.connect(self._on_start)
-        layout.addWidget(self.start_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        self.start_btn.clicked.connect(lambda: start_callback(self._instance_id))
+        buttons.addWidget(self.start_btn)
+        self.stop_btn = PushButton('停止窗口')
+        self.stop_btn.clicked.connect(lambda: stop_callback(self._instance_id))
+        self.stop_btn.setVisible(False)
+        buttons.addWidget(self.stop_btn)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
         layout.addStretch(3)
+        self.placeholder = placeholder
+        self.addWidget(placeholder)
         self.set_stopped()
 
     def _name(self):
-        for instance in instances.list_instances():
-            if instance.id == self._instance_id:
-                return instance.name
-        return str(self._instance_id)
+        return instances.load_instance_name(self._instance_id)
+
+    # ---- 占位页状态 ----
 
     def refresh_name(self):
         self.title_label.setText(self._name())
 
-    def set_running(self):
-        self.state_label.setText('运行中 · 切到本 Tab 即显示窗口')
-        self.start_btn.setVisible(False)
-
-    def set_starting(self):
-        self.state_label.setText(f'启动中… {LAUNCH_HINT}')
-        self.start_btn.setVisible(False)
-
     def set_stopped(self):
         self.state_label.setText(LAUNCH_HINT)
         self.start_btn.setVisible(True)
+        self.stop_btn.setVisible(False)
 
-    def _on_start(self):
-        self.set_starting()
-        self._start_callback(self._instance_id)
+    def set_starting(self):
+        self.state_label.setText(f'加载中… {LAUNCH_HINT}')
+        self.start_btn.setVisible(False)
+        self.stop_btn.setVisible(False)
+
+    def set_running(self):
+        self.state_label.setText('运行中 · 本 Tab 就是窗口，可随时拖出')
+        self.start_btn.setVisible(False)
+        self.stop_btn.setVisible(True)
+
+    # ---- ok.embedded 宿主协议 ----
+
+    def set_main_widget(self, widget):
+        old = self._widget
+        if old is not None and old is not widget:
+            self.removeWidget(old)
+            old.deleteLater()
+        self._widget = widget
+        self.addWidget(widget)
+        self.setCurrentWidget(widget)
+
+    def remove_main_widget(self, widget=None):
+        target = widget if widget is not None else self._widget
+        if target is self._widget:
+            self._widget = None
+        if target is not None:
+            self.removeWidget(target)
+            target.deleteLater()
+        self.setCurrentWidget(self.placeholder)
 
 
 class ShellWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, auto_start=True):
         super().__init__()
-        self._tracks = {}           # instance_id → {'dock','host','hwnd','live'}（必须先于
-        self.setWindowTitle(WINDOW_TITLE)   # setWindowTitle：构造期的 changeEvent 会进 _sync）
+        self._tracks = {}           # instance_id → {'dock','page','runtime','name'}
+        self._restarting = False
+        self.setWindowTitle(WINDOW_TITLE)
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -105,15 +159,11 @@ class ShellWindow(QMainWindow):
             self._add_instance(instance.id)
         self._restore_dock_layout()
 
-        self._sync_timer = QTimer(self)
-        self._sync_timer.timeout.connect(self._sync)
-        self._sync_timer.start(SYNC_MS)
-        self._poll_timer = QTimer(self)
-        self._poll_timer.timeout.connect(self._poll)
-        self._poll_timer.start(POLL_MS)
-        # 1 号是主窗口：总控窗作为默认界面打开时自动把它拉起来，落到第一个 Tab
-        if not instances.is_instance_running(1):
-            self._start_instance(1)
+        # 运行中的实例由「多开助手」改名时即时放行（数据层用钩子判断）
+        instances.bind_shell_hooks(lambda instance_id: self._tracks.get(instance_id, {}).get('runtime') is not None)
+        # 1 号是主窗口：总控窗作为默认界面打开时自动加载它（run() 传 auto_start=False 以便先显窗再加载）
+        if auto_start and self._tracks.get(1, {}).get('runtime') is None:
+            self.start_instance(1)
 
     # ---------- Tab 组装 ----------
 
@@ -123,115 +173,94 @@ class ShellWindow(QMainWindow):
         name = instances.load_instance_name(instance_id)
         dock = self._ads.CDockWidget(name)
         dock.setObjectName(str(instance_id))
-        # ADS 的 dock 关掉后 UI 上没有再打开的途径，而收编态实例的窗口归壳管、Tab 关着
-        # 它就整个不可见：去掉关闭钮，切 Tab 本身就是显隐弹窗
+        # ADS 的 dock 关掉后 UI 上没有再打开的途径：去掉关闭钮，切 Tab 即显隐
         dock.setFeature(self._ads.CDockWidget.DockWidgetFeature.DockWidgetClosable, False)
-        placeholder = InstancePlaceholder(instance_id, self._start_instance)
-        dock.setWidget(placeholder)
-        dock.viewToggled.connect(lambda _on, i=instance_id: self._on_view_toggled(i))
-        self.manager.addDockWidgetTab(self._ads.DockWidgetArea(1), dock)
-        st = {'dock': dock, 'host': placeholder, 'hwnd': 0, 'live': False, 'name': name}
-        self._tracks[instance_id] = st
-        self._refresh_track(st, instance_id)
+        page = _InstancePage(instance_id, self.start_instance, self.stop_instance)
+        dock.setWidget(page)
+        # 全部实例收进同一个 Tab 栏：追加到首个 dock 的标签组，而不是按方向区
+        # 反复分栏（addDockWidgetTab 的 area 语义会把后续 dock 拆成并排窗格）
+        first = next((st['dock'] for st in self._tracks.values()), None)
+        area = first.dockAreaWidget() if first is not None and hasattr(first, 'dockAreaWidget') else None
+        if area is not None and hasattr(area, 'addDockWidget'):
+            area.addDockWidget(dock)
+        else:
+            self.manager.addDockWidgetTab(self._ads.DockWidgetArea(1), dock)
+        self._tracks[instance_id] = {'dock': dock, 'page': page, 'runtime': None, 'name': name}
 
-    def _drop_instance(self, instance_id):
+    def _drop_instance_track(self, instance_id):
+        if instance_id not in self._tracks:
+            return
+        self.stop_instance(instance_id)
         st = self._tracks.pop(instance_id, None)
+        if st is not None:
+            st['dock'].deleteLater()
+
+    # ---------- 启动 / 停止（进程内装配） ----------
+
+    def start_instance(self, instance_id):
+        st = self._tracks.get(instance_id)
         if st is None:
             return
-        if embed.is_window(st['hwnd']):
-            embed.release(st['hwnd'])
-        st['dock'].deleteLater()
-
-    def _refresh_track(self, st, instance_id):
-        """生命周期对账：进程起来没、窗口句柄找没找到、收编与占位页状态。"""
-        name = instances.load_instance_name(instance_id)
-        if name != st['name']:      # 停着的实例被别的窗口改名：Tab 标题与占位页跟着换
-            st['name'] = name
-            st['dock'].setWindowTitle(name)
-            st['host'].refresh_name()
-        live = instances.is_instance_running(instance_id)
-        if live != st['live']:
-            st['live'] = live
-            if live:
-                st['host'].set_starting()
-            else:
-                st['host'].set_stopped()
-                if embed.is_window(st['hwnd']):
-                    embed.show(st['hwnd'], False)
-                    embed.release(st['hwnd'])
-                st['hwnd'] = 0
-                st['host'].refresh_name()
-        if live and not embed.is_window(st['hwnd']):
-            hwnd = instances.find_instance_window(instance_id)
-            if hwnd:
-                if not embed.is_managed(hwnd):
-                    embed.take_over(hwnd)
-                st['hwnd'] = hwnd
-                instances.end_starting(instance_id)
-                st['host'].set_running()
-                logger.info(f"总控窗已收编窗口 #{instance_id}（hwnd={hwnd}）")
-
-    def _poll(self):
-        try:
-            ids = {i.id for i in instances.list_instances()}
-            for instance_id in sorted(ids - set(self._tracks)):
-                self._add_instance(instance_id)
-            for instance_id in set(self._tracks) - ids:
-                self._drop_instance(instance_id)
-            for instance_id, st in self._tracks.items():
-                self._refresh_track(st, instance_id)
-        except Exception as e:
-            logger.warning(f"总控窗实例对账异常: {e}")
-
-    # ---------- 受控弹窗同步 ----------
-
-    def _on_view_toggled(self, instance_id):
-        st = self._tracks.get(instance_id)
-        if st is not None and embed.is_window(st['hwnd']) and not st['dock'].isClosed():
-            embed.show(st['hwnd'], True)
-
-    def _sync(self):
-        if not self._tracks:
+        if st['runtime'] is not None:
+            self.focus_instance(instance_id)
             return
-        for st in self._tracks.values():
-            hwnd = st['hwnd']
-            if not embed.is_window(hwnd):
-                continue
-            dock = st['dock']
-            visible = (st['live'] and not dock.isClosed()
-                       and (dock.isFloating() or dock.isCurrentTab())
-                       and (dock.isFloating() or not self.isMinimized()))
-            if visible:
-                # mapToGlobal 是逻辑像素，SetWindowPos 要物理像素：按宿主屏的 DPR 换算
-                host = st['host']
-                dpr = host.devicePixelRatioF()
-                tl = host.mapToGlobal(host.rect().topLeft())
-                br = host.mapToGlobal(host.rect().bottomRight())
-                embed.show(hwnd, True)
-                embed.place_above(hwnd, embed.root_of(int(host.winId().__int__())),
-                                  tl.x() * dpr, tl.y() * dpr,
-                                  (br.x() - tl.x()) * dpr, (br.y() - tl.y()) * dpr)
-            else:
-                embed.show(hwnd, False)
-
-    # ---------- 启动与跳转 ----------
-
-    def _start_instance(self, instance_id):
+        st['page'].set_starting()
+        QApplication.processEvents()    # 装配要几秒，先让「加载中」画出来
+        from src.bootstrap import create_instance_runtime
         try:
-            if not instances.begin_starting(instance_id):
-                return                      # 别的窗口已在启动
-            instances.launch_instance(instance_id)
-            st = self._tracks.get(instance_id)
-            if st is not None:
-                st['host'].set_starting()
-        except (OSError, ValueError) as e:
-            st = self._tracks.get(instance_id)
-            if st is not None:
-                st['host'].set_stopped()
-            logger.warning(f"总控窗启动窗口 #{instance_id} 失败: {e}")
+            runtime = create_instance_runtime(instance_id, host=st['page'])
+        except Exception as e:
+            logger.error(f"总控窗加载窗口 #{instance_id} 失败: {e}")
+            st['page'].set_stopped()
+            from qfluentwidgets import InfoBar, InfoBarPosition
+            InfoBar.error("启动失败", f"窗口 #{instance_id} 加载失败：{e}",
+                          position=InfoBarPosition.TOP, duration=8000, parent=self)
+            return
+        st['runtime'] = runtime
+        st['page'].set_running()
+        logger.info(f"总控窗已加载窗口 #{instance_id}")
+
+    def stop_instance(self, instance_id):
+        st = self._tracks.get(instance_id)
+        if st is None or st['runtime'] is None:
+            return
+        runtime = st['runtime']
+        st['runtime'] = None
+        st['page'].set_starting()
+        QApplication.processEvents()
+        runtime.shutdown()              # UI dispose → 实例 quit（停任务/释放设备）
+        instances.release_embedded_instance_lock(instance_id)
+        st['page'].refresh_name()
+        st['page'].set_stopped()
+        logger.info(f"总控窗已停止窗口 #{instance_id}")
+
+    def refresh_name(self, instance_id):
+        """实例改名后的即时同步：Dock 标题、占位页标题、运行时窗口标题。"""
+        st = self._tracks.get(instance_id)
+        if st is None:
+            return
+        name = instances.load_instance_name(instance_id)
+        st['name'] = name
+        st['dock'].setWindowTitle(name)
+        st['page'].refresh_name()
+        runtime = st['runtime']
+        if runtime is not None and runtime.ok is not None:
+            app = runtime.ok._app
+            cfg = runtime.ok.config
+            old = cfg.get('gui_title') or ''
+            new = instances.window_title(name)
+            cfg['gui_title'] = new
+            window = app.main_window
+            if window is not None:
+                full = window.windowTitle()
+                if full.startswith(old):
+                    window.setWindowTitle(new + full[len(old):])
+                window.title_bar.set_title(new)
+
+    # ---------- 切换 ----------
 
     def focus_instance(self, instance_id):
-        """把某个实例的 Tab 激活（占位区当前即弹窗覆盖处），等价于切到那个窗口。"""
+        """把某个实例的 Tab 激活。"""
         st = self._tracks.get(instance_id)
         if st is None:
             return False
@@ -245,7 +274,7 @@ class ShellWindow(QMainWindow):
 
     def _restore_window_geometry(self):
         try:
-            data = read_json_file(_layout_path())
+            data = read_json_file(self._layout_path())
         except (OSError, ValueError):
             data = None
         geo = data.get('geometry') if isinstance(data, dict) else None
@@ -256,7 +285,7 @@ class ShellWindow(QMainWindow):
 
     def _restore_dock_layout(self):
         try:
-            data = read_json_file(_layout_path())
+            data = read_json_file(self._layout_path())
         except (OSError, ValueError):
             return
         if isinstance(data, dict) and isinstance(data.get('layout'), str):
@@ -264,10 +293,15 @@ class ShellWindow(QMainWindow):
                 self.manager.restoreState(bytes.fromhex(data['layout']))
             except Exception as e:
                 logger.warning(f"总控窗布局恢复失败: {e}")
-        # 旧版布局可能带着关闭态（那时 Tab 有关闭钮）：逐个拉起，别恢复出一张空页面
+        # 旧版布局可能带着关闭态：逐个拉起，别恢复出一张空页面
         for st in self._tracks.values():
             if st['dock'].isClosed():
                 st['dock'].toggleView(True)
+
+    @staticmethod
+    def _layout_path():
+        from ok.util.file import get_relative_path
+        return get_relative_path(LAYOUT_FILE)
 
     def save_layout(self):
         data = {
@@ -275,29 +309,47 @@ class ShellWindow(QMainWindow):
             'layout': self.manager.saveState().toHex().data().decode('ascii'),
         }
         try:
-            write_json_atomic(_layout_path(), data)
+            write_json_atomic(self._layout_path(), data)
         except OSError as e:
             logger.warning(f"总控窗布局保存失败: {e}")
 
-    def moveEvent(self, event):
-        super().moveEvent(event)
-        self._sync()                    # 拖动壳窗时弹窗即时跟随，不等 60ms 节拍
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._sync()
-
-    def changeEvent(self, event):
-        super().changeEvent(event)
-        self._sync()                    # 最小化/恢复：弹窗跟着藏/显
-
     def closeEvent(self, event: QCloseEvent):
-        self.save_layout()
-        for st in self._tracks.values():
-            if embed.is_window(st['hwnd']):
-                embed.release(st['hwnd'])
-                embed.show(st['hwnd'], True)
+        if not getattr(self, '_restarting', False):
+            self.save_layout()
+        # 有序停掉全部运行中的实例（停任务 → 释放设备 → 摘控件），再关壳
+        for instance_id, st in list(self._tracks.items()):
+            if st['runtime'] is not None:
+                self.stop_instance(instance_id)
         event.accept()
+
+    def restart(self):
+        """壳级有序重启（供「版本与更新 → 重启生效」等入口调用）：
+        先停全部实例、放壳锁，再无参裸启动新壳进程，最后退出当前进程。"""
+        if self._restarting:
+            return
+        self._restarting = True
+        self.save_layout()
+        for instance_id, st in list(self._tracks.items()):
+            if st['runtime'] is not None:
+                self.stop_instance(instance_id)
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        main_py = os.path.join(root, 'main.py')
+        instances.release_shell_lock()
+        if os.path.isfile(main_py):
+            exe = instances.ensure_disguised_exe() or sys.executable
+            try:
+                subprocess.Popen(
+                    [exe, main_py],
+                    cwd=root,
+                    creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0,
+                )
+            except OSError as e:
+                logger.error(f"总控窗重启拉起新进程失败: {e}")
+        else:
+            logger.error(f"总控窗重启未找到入口文件: {main_py}")
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
 
 def _activate_existing_shell():
@@ -319,19 +371,76 @@ def _activate_existing_shell():
     win32gui.EnumWindows(visit, None)
 
 
-def run():
-    """--shell 入口：不启动任务框架，只跑壳与收编同步。"""
-    handler = logging.FileHandler('logs/shell.log', encoding='utf-8')
-    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
-    logger.addHandler(handler)
+def _enable_faulthandler():
+    """原生崩溃（采集/OCR/驱动）落盘堆栈，便于事后排查。"""
+    global _fault_log_file
+    try:
+        import faulthandler
+        os.makedirs('logs', exist_ok=True)
+        _fault_log_file = open('logs/faulthandler.log', 'a', encoding='utf-8')
+        faulthandler.enable(file=_fault_log_file, all_threads=True)
+    except Exception as e:
+        logger.warning(f"faulthandler 启用失败: {e}")
+
+
+def _init_qt_process():
+    """进程级 Qt 初始化（缩放取整、翻译/主题、应用名与图标），DPI 感知交给 Qt 6 默认 PMv2。"""
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_EnableHighDpiScaling)
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
+    app = QApplication(sys.argv)
+    from ok.ui.qt.util.app import init_app_config
+    init_app_config()
+    app.setApplicationName(WINDOW_TITLE)
+    app.setApplicationDisplayName(WINDOW_TITLE)
+    icon = None
+    try:
+        from ok import get_path_relative_to_exe, resolve_gui_icon
+        from src.config import make_config
+        icon = QIcon(get_path_relative_to_exe(resolve_gui_icon(make_config(1))))
+        if not icon.isNull():
+            app.setWindowIcon(icon)
+    except Exception as e:
+        logger.debug(f"加载总控窗图标失败（忽略）: {e}")
+    return app, icon
+
+
+def run(focus_instance=None):
+    """壳入口（裸启动/main.py --shell/main.py --instance N）：只装配壳与嵌入实例。
+
+    focus_instance 非 None 时启动后把该实例的 Tab 切到前面（--instance N 兼容旧快捷
+    方式；该实例已在跑则仅聚焦）。
+    """
+    global _shell_window
     if sys.platform != 'win32':
         logger.warning("总控窗只支持 Windows")
         return
     if not instances.hold_shell_lock():
         _activate_existing_shell()          # 已有总控窗：切过去而不是再开一个
         return
-    app = QApplication(sys.argv)
-    window = ShellWindow()
-    window.show()
-    app.aboutToQuit.connect(window.save_layout)
+    instances.ensure_disguised_exe()        # 进程伪装（pythonw → 工具箱.exe 的副本）
+    from src.bootstrap import assemble_process_patches
+    assemble_process_patches()
+    from ok.util.logger import config_logger
+    config_logger({'debug': False})
+    os.makedirs('logs', exist_ok=True)
+    handler = logging.FileHandler('logs/shell.log', encoding='utf-8')
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+    logger.addHandler(handler)
+    _enable_faulthandler()
+    app, icon = _init_qt_process()
+    _shell_window = ShellWindow(auto_start=False)
+    if icon is not None and not icon.isNull():
+        _shell_window.setWindowIcon(icon)
+    _shell_window.show()
+    QApplication.processEvents()
+    if focus_instance is not None and focus_instance in _shell_window._tracks:
+        _shell_window.start_instance(focus_instance)
+        _shell_window.focus_instance(focus_instance)
+    elif 1 in _shell_window._tracks and _shell_window._tracks[1]['runtime'] is None:
+        _shell_window.start_instance(1)
+        _shell_window.focus_instance(1)
+    app.aboutToQuit.connect(_shell_window.save_layout)
     app.exec()

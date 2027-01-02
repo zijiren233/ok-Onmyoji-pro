@@ -46,7 +46,7 @@ class AutoLoginTask(TriggerTask, BaseOmjTask):
     def on_create(self):
         super().on_create()
         self._enabled = False
-        self.logged_in = False  # 每次启动强制重置
+        self._app.my_app.logged_in = False  # 每次启动强制重置（实例级登录态）
 
     def run(self):
         self._humanize_reset()

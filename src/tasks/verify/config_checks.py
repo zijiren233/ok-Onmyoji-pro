@@ -34,8 +34,10 @@ class VerifyScheduleConfig(VerifyMixin, BaseOmjTask):
         from src import scheduler_model as sm
         from src.globals import TASK_MAP
         from src.task_profiles import is_batch_profile_task, profile_store
-        from ok.util.config import Config
-        folder = Config.config_folder or "configs"
+        folder = getattr(self.executor, 'config_folder', None)
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or "configs"
 
         # 1) 原始 JSON 诚实预检：损坏文件会被 load_schedule 吞成空表假通过，必须先看原文件
         healthy, raw, err = _read_raw_json_dict(sm.schedule_file(folder))
@@ -132,8 +134,10 @@ class VerifyBatchConfig(VerifyMixin, BaseOmjTask):
         from src import batch_model as bm
         from src.globals import TASK_MAP
         from src.task_profiles import is_batch_profile_task, profile_store
-        from ok.util.config import Config
-        folder = Config.config_folder or "configs"
+        folder = getattr(self.executor, 'config_folder', None)
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or "configs"
 
         # 1) 原始 JSON 诚实预检（损坏会被 load_batches 吞成默认表假通过）
         healthy, raw, err = _read_raw_json_dict(bm.batch_file(folder))
@@ -237,9 +241,11 @@ class VerifyProfilesIntegrity(VerifyMixin, BaseOmjTask):
         from src.globals import _REMOVED_TASK_NAMES, _TASK_NAME_RENAMES, ALL_TASK_NAMES, TASK_MAP
         from src.task_profiles import (
             is_batch_profile_task, profiles_root, task_profiles_dir, valid_profile_name)
-        from ok.util.config import Config
 
-        folder = Config.config_folder or "configs"
+        folder = getattr(self.executor, 'config_folder', None)
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or "configs"
         root = profiles_root(folder)
         # 批次名清单（只读原始 batch.json；损坏交由批次自检项报告，这里尽量取到名字做冲突提示）
         batch_names = set()
@@ -314,8 +320,10 @@ class VerifyConfigsHealth(VerifyMixin, BaseOmjTask):
     SNAPSHOT_CONFIG = False   # 纯读文件，不落截图
 
     def verify(self):
-        from ok.util.config import Config
-        folder = Config.config_folder or "configs"
+        folder = getattr(self.executor, 'config_folder', None)
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or "configs"
         if not os.path.isdir(folder):
             self.log_info(f"  配置目录 {folder} 尚未创建")
             self.check("核心配置文件均完整可读", True, "尚未初始化")

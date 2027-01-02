@@ -4,8 +4,6 @@ import time
 
 from ok.task.exceptions import CaptureException, ExecutorBusyException
 
-from src.tasks.mixins.navigation import _get_kicked_offline
-
 
 def default_return_action(task, frame):
     """手动停止后的通用退场识别（契灵/悬赏另有细粒度版本）：组队类任务先取消还在排队的匹配
@@ -48,7 +46,7 @@ def default_return_action(task, frame):
 def _can_return(task, owner):
     executor = task.executor
     if (owner is None or owner.enabled or executor.paused or executor.exit_event.is_set()
-            or executor.exclusive_owner is not None or _get_kicked_offline(type(task))):
+            or executor.exclusive_owner is not None or task._get_kicked_offline()):
         return False
     if executor.current_task is not None and executor.current_task is not owner:
         return False

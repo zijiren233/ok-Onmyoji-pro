@@ -17,11 +17,8 @@ class AreaBossFlowTest(unittest.TestCase):
         from src.tasks.AreaBossTask import AreaBossTask
 
         self.cls = AreaBossTask
-        self.addCleanup(setattr, AreaBossTask, '_capped_day', None)
-        AreaBossTask._capped_day = None
-        self.addCleanup(setattr, AreaBossTask, '_fought', None)
-        AreaBossTask._fought = None
-        task = AreaBossTask(SimpleNamespace(scene=None), None)
+        self.app = SimpleNamespace(_area_boss_capped_day=None, _area_boss_fought=None)
+        task = AreaBossTask(SimpleNamespace(scene=None), self.app)
         task.config = task.default_config.copy()
         # 当天已打名单写到临时目录，不碰真实的配置目录
         self.state_dir = self.enterContext(TemporaryDirectory())
@@ -271,7 +268,7 @@ class AreaBossFlowTest(unittest.TestCase):
         task.prepare_battle.assert_not_called()
         task.Find_finish.assert_not_called()
         self.assertEqual(task._boss_daily_cap_toast.call_count, 1)
-        self.assertEqual(self.cls._capped_day, task._game_day())
+        self.assertEqual(self.app._area_boss_capped_day, task._game_day())
         # 同一天再跑：不再打开列表、不再挑鬼王
         task._open_list.reset_mock()
         task._pick_boss.reset_mock()
@@ -281,7 +278,7 @@ class AreaBossFlowTest(unittest.TestCase):
 
     def test_a_new_day_runs_again(self):
         task = self.task
-        self.cls._capped_day = '2000-01-01'
+        self.app._area_boss_capped_day = '2000-01-01'
         task._pick_boss = Mock(return_value=None)
         self.assertTrue(task.Battle())
         task._open_list.assert_called_once()
@@ -392,7 +389,7 @@ class AreaBossFlowTest(unittest.TestCase):
         self.assertEqual(task._fought_today(), {'甲'})
         self.assertEqual(self.saved_names(), ['甲'])
         # 重启应用：进程里的记录没了，从当天的名单文件里读回来
-        self.cls._fought = None
+        self.app._area_boss_fought = None
         self.assertEqual(task._fought_today(), {'甲'})
         # 同一天再跑：列表上「甲」还是金红的，但不再点，直接打下一只
         task.config['AttackNumber'] = 1
@@ -407,7 +404,7 @@ class AreaBossFlowTest(unittest.TestCase):
         self.assertEqual(self.saved_names(), ['乙', '甲'])
         # 换一天清空：名单文件还是别的日子的，读回来是空集
         from src.tasks.mixins.daily_state import DailyStateMixin
-        self.cls._fought = None
+        self.app._area_boss_fought = None
         DailyStateMixin.save_day_state(task.day_state_path(task.FOUGHT_STATE_FILE), {'names': ['甲']}, '2000-01-01')
         self.assertEqual(task._fought_today(), set())
 
@@ -636,7 +633,7 @@ class AreaBossFlowTest(unittest.TestCase):
 
     def test_a_capped_day_skips_the_today_panel_too(self):
         task = self.task
-        self.cls._capped_day = task._game_day()
+        self.app._area_boss_capped_day = task._game_day()
         task._today_left = Mock(return_value=2)
         self.assertTrue(task.Battle())
         task._today_left.assert_not_called()

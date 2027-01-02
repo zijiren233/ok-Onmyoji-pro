@@ -29,9 +29,11 @@ from src.ui.schedule_timeline import TimelineViewMixin
 
 class ScheduleTab(TimelineViewMixin, CustomTab):
     _CARD_FIELDS = ('id', 'enabled', 'task', 'remark', 'cron', 'priority', 'profile')
+
     def __init__(self):
         super().__init__()
         self.icon = FluentIcon.CALENDAR
+        self._config_folder = self._resolve_config_folder()
         self._row_cards = {}
         self._card_values = []
         self._plan_ids = []
@@ -41,6 +43,25 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._refresh)
         self._timer.start(3000)
+
+    def _resolve_config_folder(self):
+        return getattr(self.executor, 'config_folder', None) if self.executor is not None else None
+
+    @property
+    def executor(self):
+        return getattr(self, '_executor', None)
+
+    @executor.setter
+    def executor(self, value):
+        self._executor = value
+        folder = self._resolve_config_folder()
+        # MainWindow 在构造后才注入 executor：目录首次落定时按本实例重载方案与行
+        if value is not None and folder != getattr(self, '_config_folder', None):
+            self._config_folder = folder
+            if hasattr(self, '_plan_combo') and hasattr(self, '_rows_layout'):
+                self._plan_sig = None
+                self._reload_plans()
+                self._rebuild()
 
     def _setup_ui(self):
         header = QWidget()
@@ -165,7 +186,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
                 item = self._rows_layout.takeAt(0)
                 if item.widget():
                     item.widget().deleteLater()
-            rows = sm.plan_rows()
+            rows = sm.plan_rows(config_folder=self._config_folder)
             self._card_values = [tuple(row[key] for key in self._CARD_FIELDS) for row in rows]
             if not rows:
                 # 空状态只给一行轻提示，不套卡片不撑高度
@@ -255,7 +276,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
 
     def _reload_plans(self):
         """方案下拉框同步磁盘数据（信号阻塞期间刷新，不触发切换）。"""
-        data = sm.load_schedule()
+        data = sm.load_schedule(config_folder=self._config_folder)
         self._plan_ids = [p["id"] for p in data["plans"]]
         combo = self._plan_combo
         combo.blockSignals(True)
@@ -271,11 +292,11 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         if index < 0 or index >= len(self._plan_ids):
             return
         plan_id = self._plan_ids[index]
-        data = sm.load_schedule()
+        data = sm.load_schedule(config_folder=self._config_folder)
         if plan_id == data.get("active_id"):
             return
         name = next((p["name"] for p in data["plans"] if p["id"] == plan_id), "")
-        sm.set_active_plan(plan_id)
+        sm.set_active_plan(plan_id, config_folder=self._config_folder)
         self._rebuild()
         InfoBar.success(f"已切换到「{name}」", "该方案启用行的下次触发已从当前时间重新计算",
                         duration=2500, position=InfoBarPosition.TOP, parent=self)
@@ -285,44 +306,44 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         name = _prompt_name(self, "新建方案（一套独立的计划行）", default)
         if not name:
             return
-        plan = sm.add_plan(name)
-        sm.set_active_plan(plan["id"])
+        plan = sm.add_plan(name, config_folder=self._config_folder)
+        sm.set_active_plan(plan["id"], config_folder=self._config_folder)
         self._reload_plans()
         self._rebuild()
 
     def _copy_plan(self):
-        source = sm.active_plan()
+        source = sm.active_plan(config_folder=self._config_folder)
         name = _prompt_name(self, f"复制方案「{source['name']}」为", f"{source['name']} 副本")
         if not name:
             return
-        plan = sm.copy_plan(source["id"], name)
+        plan = sm.copy_plan(source["id"], name, config_folder=self._config_folder)
         if plan is None:
             InfoBar.warning("复制失败", "方案数据读取失败，请重试", duration=2500,
                             position=InfoBarPosition.TOP, parent=self)
             return
-        sm.set_active_plan(plan["id"])
+        sm.set_active_plan(plan["id"], config_folder=self._config_folder)
         self._reload_plans()
         self._rebuild()
         InfoBar.success("已复制", f"新方案「{plan['name']}」已创建并设为生效", duration=2500,
                         position=InfoBarPosition.TOP, parent=self)
 
     def _rename_plan(self):
-        plan = sm.active_plan()
+        plan = sm.active_plan(config_folder=self._config_folder)
         name = _prompt_name(self, "重命名方案", plan["name"])
         if not name or name == plan["name"]:
             return
-        sm.rename_plan(plan["id"], name)
+        sm.rename_plan(plan["id"], name, config_folder=self._config_folder)
         self._reload_plans()
 
     def _delete_plan(self):
-        plan = sm.active_plan()
+        plan = sm.active_plan(config_folder=self._config_folder)
         box = MessageBox("删除方案？", f"将删除方案「{plan['name']}」及其 {len(plan['rows'])} 行计划。",
                          parent=self)
         box.yesButton.setText("删除")
         box.cancelButton.setText("取消")
         if box.exec() != QDialog.Accepted:
             return
-        sm.delete_plan(plan["id"])
+        sm.delete_plan(plan["id"], config_folder=self._config_folder)
         self._reload_plans()
         self._rebuild()
         InfoBar.success("已删除", "计划与运行状态一并清除", duration=2000,
@@ -339,7 +360,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         if on:
             nxt = sm.compute_next_run(row)
             patch["next_run"] = sm.fmt_time(nxt) if nxt else ""   # 永不触发的 cron 保持停摆
-        sm.update_row(row_id, patch)
+        sm.update_row(row_id, patch, config_folder=self._config_folder)
         self._refresh()
 
     def _run_row(self, row_id):
@@ -350,7 +371,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
             InfoBar.warning("该行未启用", "先打开行开关再立即运行", duration=2000,
                             position=InfoBarPosition.TOP, parent=self)
             return
-        sm.run_now(row_id)
+        sm.run_now(row_id, config_folder=self._config_folder)
         if not self._engine_on():
             InfoBar.warning("计划任务引擎未开启", "请到「任务」页开启后台触发任务「计划任务引擎」",
                             duration=3000, position=InfoBarPosition.TOP, parent=self)
@@ -359,11 +380,11 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
                             position=InfoBarPosition.TOP, parent=self)
 
     def _run_all_enabled(self):
-        if not any(r.get("enabled") for r in sm.plan_rows()):
+        if not any(r.get("enabled") for r in sm.plan_rows(config_folder=self._config_folder)):
             InfoBar.warning("没有启用中的计划", "先打开至少一行的开关再立即运行", duration=2500,
                             position=InfoBarPosition.TOP, parent=self)
             return
-        sm.run_now()
+        sm.run_now(config_folder=self._config_folder)
         if not self._engine_on():
             InfoBar.warning("计划任务引擎未开启", "请到「任务」页开启后台触发任务「计划任务引擎」",
                             duration=3000, position=InfoBarPosition.TOP, parent=self)
@@ -374,7 +395,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
     def _add_row(self):
         dlg = _RowEditor(parent=self)
         if dlg.exec() == QDialog.Accepted:
-            sm.add_row(dlg.result_row())
+            sm.add_row(dlg.result_row(), config_folder=self._config_folder)
             self._rebuild()
 
     def _edit_row(self, row_id):
@@ -383,7 +404,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
             return
         dlg = _RowEditor(parent=self, row=row)
         if dlg.exec() == QDialog.Accepted:
-            sm.update_row(row_id, dlg.result_row())
+            sm.update_row(row_id, dlg.result_row(), config_folder=self._config_folder)
             self._rebuild()
 
     def _delete_row(self, row_id):
@@ -393,7 +414,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         box.yesButton.setText("删除")
         box.cancelButton.setText("取消")
         if box.exec() == QDialog.Accepted:
-            sm.delete_row(row_id)
+            sm.delete_row(row_id, config_folder=self._config_folder)
             self._rebuild()
 
     # ---------- 刷新 ----------
@@ -407,7 +428,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         """
         now = datetime.now()
         expired, upcoming = [], []
-        for index, row in enumerate(sm.plan_rows()):
+        for index, row in enumerate(sm.plan_rows(config_folder=self._config_folder)):
             if not row.get("enabled") or not row.get("task"):
                 continue
             nxt = sm.parse_time(row.get("next_run", ""))
@@ -450,7 +471,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
         self._next_more.setToolTip(rest)
 
     def _row_by_id(self, row_id):
-        for row in sm.plan_rows():
+        for row in sm.plan_rows(config_folder=self._config_folder):
             if row.get("id") == row_id:
                 return row
         return None
@@ -476,13 +497,13 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
             else "引擎状态：已停止（到「任务」页开启「计划任务引擎」才会执行）")
         self._update_next_strip(now)
         # 方案列表/生效方案变化（备份导入等）→ 同步顶部下拉框（签名含方案名：重命名也要刷新下拉）
-        data = sm.load_schedule()
+        data = sm.load_schedule(config_folder=self._config_folder)
         plan_sig = (tuple((p["id"], p.get("name")) for p in data["plans"]), data["active_id"])
         if plan_sig != self._plan_sig:
             self._plan_sig = plan_sig
             self._reload_plans()
         # 行状态：结构变化则整表重建，否则只刷新引擎写回的动态字段
-        rows = sm.plan_rows(data)
+        rows = sm.plan_rows(data, config_folder=self._config_folder)
         if [tuple(row[key] for key in self._CARD_FIELDS) for row in rows] != self._card_values:
             if not self._rebuilding:            # _rebuild 尾部的 _refresh 不许反向再重建
                 self._rebuild()
@@ -507,7 +528,7 @@ class ScheduleTab(TimelineViewMixin, CustomTab):
             task_name = row.get("task", "")
             cache = self._profile_cache
             if profile and task_name not in cache:
-                cache[task_name] = _profile_names(task_name)
+                cache[task_name] = _profile_names(task_name, config_folder=self._config_folder)
             if profile and profile not in cache[task_name]:
                 parts.append("档案不存在，触发时将跳过")
             card["schedule"].setText(" · ".join(parts))

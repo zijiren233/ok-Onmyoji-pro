@@ -138,23 +138,19 @@ class DailyCapSemanticsTest(unittest.TestCase):
 
     def test_daily_cap_roundtrip(self):
         from datetime import datetime
+        from types import SimpleNamespace
 
         from src.tasks.CourtyardAffairTask import CourtyardAffairTask
-        from src.tasks.mixins import DailyCapMixin
 
-        old = DailyCapMixin._daily_capped_areas
-        try:
-            DailyCapMixin._daily_capped_areas = {}
-            t = CourtyardAffairTask(_stub_executor(), None)
-            today = datetime.now().strftime('%Y-%m-%d')
-            self.assertFalse(t._daily_capped("庭院事务"))
-            DailyCapMixin._daily_capped_areas["庭院事务"] = today
-            self.assertTrue(t._daily_capped("庭院事务"))
-            self.assertFalse(t._daily_capped("其他玩法"), "不同玩法互不影响")
-            DailyCapMixin._daily_capped_areas["庭院事务"] = "2000-01-01"
-            self.assertFalse(t._daily_capped("庭院事务"), "非当日记录不生效（换日失效）")
-        finally:
-            DailyCapMixin._daily_capped_areas = old
+        app = SimpleNamespace(_daily_capped_areas={})
+        t = CourtyardAffairTask(_stub_executor(), app)
+        today = datetime.now().strftime('%Y-%m-%d')
+        self.assertFalse(t._daily_capped("庭院事务"))
+        app._daily_capped_areas["庭院事务"] = today
+        self.assertTrue(t._daily_capped("庭院事务"))
+        self.assertFalse(t._daily_capped("其他玩法"), "不同玩法互不影响")
+        app._daily_capped_areas["庭院事务"] = "2000-01-01"
+        self.assertFalse(t._daily_capped("庭院事务"), "非当日记录不生效（换日失效）")
 
 
 class PrivacyGuardTest(unittest.TestCase):

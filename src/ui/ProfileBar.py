@@ -94,14 +94,14 @@ class ProfileBar(QFrame):
 
     # ---- 对外接口（tasks_page 调用） -------------------------------------------------
 
+    def _config_folder(self):
+        """从当前任务所属 executor 取实例配置目录；未挂载时回退默认目录。"""
+        executor = getattr(self._task, 'executor', None)
+        return getattr(executor, 'config_folder', None) if executor is not None else None
+
     def set_task(self, task):
         self._task = task
-        folder = None
-        try:
-            from ok.util.config import Config
-            folder = Config.config_folder
-        except Exception:
-            folder = None
+        folder = self._config_folder()
         # 档案按任务显示名分目录（task_profiles_dir 内部统一清洗非法字符，
         # 这里必须传原始显示名——调度行/批次/备份全都用原始名查档案与任务表）
         key = (getattr(task, 'name', None) or task.__class__.__name__) if task else None
@@ -289,7 +289,8 @@ class ProfileBar(QFrame):
     def _on_export_task(self):
         try:
             # 传运行实例的类：不在调度表里的可配置任务（如周常-斗技）也能备份
-            bundle = cb.build_task_bundle(self._task_key, task_cls=type(self._task))
+            bundle = cb.build_task_bundle(
+                self._task_key, config_folder=self._config_folder(), task_cls=type(self._task))
             if bundle is None:
                 self._flash('无法识别该任务的配置，无法导出', 'danger')
                 return
@@ -326,7 +327,8 @@ class ProfileBar(QFrame):
         if not box.exec():
             return
         try:
-            summary, problems = cb.import_task_bundle(bundle, self._task_key, task=self._task)
+            summary, problems = cb.import_task_bundle(
+                bundle, self._task_key, task=self._task, config_folder=self._config_folder())
         except Exception as e:
             self._flash(f'导入失败: {e}', 'danger')
             return

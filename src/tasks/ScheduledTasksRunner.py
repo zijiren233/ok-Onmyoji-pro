@@ -107,8 +107,7 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
     def enable(self):
         super().enable()
         if self.executor.device_manager and not self.executor.device_manager.device_connected():
-            from ok import og
-            og.app.start_controller.start()
+            self._app.start_controller.start()
         self.executor.start()
 
     def on_create(self):
@@ -123,7 +122,8 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
     def run(self):
         self._humanize_reset()
         self.trigger_count += 1
-        plan = sm.active_plan()
+        folder = self._config_folder()
+        plan = sm.active_plan(config_folder=folder)
         plan_id = plan["id"]
         rows = [r for r in plan.get("rows", [])
                 if isinstance(r, dict) and r.get("enabled") and r.get("task")]
@@ -133,7 +133,8 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
             if not sm.parse_time(row.get("next_run", "")):
                 next_run = sm.fmt_time(sm.compute_next_run(row))
                 if next_run:
-                    sm.update_row_in_plan(plan_id, row["id"], {"next_run": next_run}, expected=row)
+                    sm.update_row_in_plan(plan_id, row["id"], {"next_run": next_run}, expected=row,
+                                          config_folder=folder)
         due = [(i, r) for i, r in enumerate(rows) if self._is_due(r)]
         if not due:
             return False
@@ -153,7 +154,7 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
         for _, row in sorted(due, key=lambda p: (self._as_int(p[1].get("priority")), p[0])):
             if not self.enabled:
                 break
-            plan = sm.active_plan()
+            plan = sm.active_plan(config_folder=self._config_folder())
             if plan["id"] != plan_id:
                 self.log_info("生效方案已切换，本轮剩余到期行不再执行")
                 break
@@ -174,7 +175,6 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
         return next_run is not None and datetime.now() >= next_run
 
     def _run_due_row(self, row, plan_id):
-        from ok import og
         name = row["task"]
         if name not in TASK_MAP:
             now = datetime.now()
@@ -185,7 +185,7 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
             self.log_warning(f"[{name}] 不是可调度的任务，跳过该行（请在面板里改选任务）",
                              notify=streak == 1 or streak % 10 == 0)
             return
-        if not og.my_app.logged_in:
+        if not self._app.my_app.logged_in:
             self.log_info(f"  {name}: 未登录，跳过（等待登录完成后下轮重试）")
             return
         blocked, why = self.humanize_schedule_blocked()
@@ -251,19 +251,18 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
 
     # ==================== 行状态写回 ====================
 
-    @staticmethod
-    def _advance_row(plan_id, row, now, nxt, *, failure=""):
+    def _advance_row(self, plan_id, row, now, nxt, *, failure=""):
         return sm.update_row_in_plan(plan_id, row["id"], {
             "last_run": sm.fmt_time(now),
             "last_status": "failed" if failure else "running",
             "last_message": failure[:200],
             "next_run": sm.fmt_time(nxt),
-        }, expected=row)
+        }, expected=row, config_folder=self._config_folder())
 
-    @staticmethod
-    def _write_result(plan_id, row, started, status, message):
+    def _write_result(self, plan_id, row, started, status, message):
         sm.update_row_in_plan(plan_id, row.get("id"), {
-            "last_status": status, "last_message": str(message or "")[:200]}, running_since=sm.fmt_time(started))
+            "last_status": status, "last_message": str(message or "")[:200]},
+            running_since=sm.fmt_time(started), config_folder=self._config_folder())
 
     # ==================== 执行子任务 ====================
 
@@ -302,17 +301,19 @@ class ScheduledTasksRunner(TriggerTask, BaseOmjTask):
             t._enabled = True
             ok = t.run_safe()
             if not ok:
-                from ok import og
-                og.my_app.schedule_failed = True
+                self._app.my_app.schedule_failed = True
             return t if ok else None
         except TaskDisabledException:
             raise
         except Exception as e:
             self.log_error(f"[{name}] 计划执行异常", e)
-            from ok import og
-            og.my_app.schedule_failed = True
+            self._app.my_app.schedule_failed = True
             return None
 
     def _config_folder(self):
-        from ok.util.config import Config
-        return Config.config_folder or "configs"
+        # 多开：调度/档案文件读写在实例自己的配置目录；无 executor.config_folder（单测桩）回退框架类属性
+        folder = getattr(self.executor, 'config_folder', None)
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or "configs"
+        return folder

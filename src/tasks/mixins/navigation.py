@@ -9,22 +9,6 @@ import numpy as np
 from ok import TaskDisabledException
 
 
-def _get_kicked_offline(cls):
-    """读取进程级被挤下线标记，兼容从子类或 BaseOmjTask 显式覆写该类属性的场景。"""
-    for base in cls.__mro__:
-        if '_kicked_offline' in base.__dict__:
-            return bool(base.__dict__['_kicked_offline'])
-    return bool(HomeNavMixin._kicked_offline)
-
-
-def _set_kicked_offline(cls, value: bool):
-    """写入进程级被挤下线标记，并同步更新 MRO 中已显式持有该属性的类，防止状态裂开。"""
-    HomeNavMixin._kicked_offline = value
-    for base in cls.__mro__:
-        if '_kicked_offline' in base.__dict__:
-            base._kicked_offline = value
-
-
 class HomeNavMixin:
     """主页/庭院/探索/商店导航、登录重连重启与通用弹窗门禁能力。
 
@@ -47,8 +31,22 @@ class HomeNavMixin:
     _HOME_PROBE_FEATURES = ['Fox_Home_Feature', 'Fox_Home_Explore', 'Home_Town', 'Home_Explore',
                             'Home_Town2', 'Home_Explore2']
 
-    # 被挤下线标记：进程级跨任务实例与调度重试共享去重状态（BaseOmjTask 继承此属性，勿在子类单独覆写）
-    _kicked_offline = False
+    # 被挤下线标记：挂在所属实例 App 上（多开各实例独立），本实例内跨任务与调度重试共享去重状态
+
+    def _get_kicked_offline(self):
+        """读本实例被挤下线标记（多开：挂所属实例 App；无 App 构造退回任务实例属性）。"""
+        app = getattr(self, '_app', None)
+        if app is not None:
+            return bool(getattr(app, '_kicked_offline', False))
+        return bool(getattr(self, '_kicked_offline_local', False))
+
+    def _set_kicked_offline(self, value: bool):
+        """写本实例被挤下线标记（多开：挂所属实例 App；无 App 构造退回任务实例属性）。"""
+        app = getattr(self, '_app', None)
+        if app is not None:
+            app._kicked_offline = bool(value)
+        else:
+            self._kicked_offline_local = bool(value)
 
     def click_entry_confirm(self, click, entered, window=2.0, attempts=2,
                             poll_range=(0.3, 0.4), signal='appear', gone_rounds=2,
@@ -470,13 +468,13 @@ class HomeNavMixin:
         return True
 
     def _kick_check(self):
-        """检测「在其他设备登录」被挤下线弹窗：首次检出时置位类标记、推送截图并抛异常终止当前任务。
+        """检测「在其他设备登录」被挤下线弹窗：首次检出时置位实例标记、推送截图并抛异常终止当前任务。
         不自动点击「确定」以免退出游戏客户端，保留弹窗由用户处理；标记在门禁确认弹窗消失后清除。"""
         # 「.{0,2}」容下文案变体（如「在其他设备上登录」），避免固定四字连写漏检
         if self.ocr(match=re.compile('在其他设备.{0,2}登录'),
                     box=self.box_of_screen(0.25, 0.35, 0.75, 0.55)):
-            if not _get_kicked_offline(type(self)):
-                _set_kicked_offline(type(self), True)
+            if not self._get_kicked_offline():
+                self._set_kicked_offline(True)
                 self.log_warning("检测到账号在其他设备登录（被挤下线），任务终止；游戏留在此弹窗，"
                                  "回来后请自行处理", notify=True, screenshot=True)
             raise RuntimeError("检测到账号在其他设备登录，任务终止")
@@ -584,14 +582,14 @@ class HomeNavMixin:
                     self._stamina_gate(texts)
                 elif '未使用加成' in texts or '再次打开' in texts:
                     self._dismiss_buff_expired_dialog()
-            elif _get_kicked_offline(type(self)):
+            elif self._get_kicked_offline():
                 # 仅在截帧有效且未检测到弹窗时清除被挤下线标记，避免截帧失败时误清
                 try:
                     frame_ok = self.frame is not None
                 except Exception:
                     frame_ok = False
                 if frame_ok:
-                    _set_kicked_offline(type(self), False)
+                    self._set_kicked_offline(False)
         finally:
             self._coop_busy = False
 
@@ -877,7 +875,7 @@ class HomeNavMixin:
 
     def _back_home_after_task(self):
         """任务收尾回主页：已检出被挤下线时直接跳过；若被手动停止打断则补试一次后原样上抛停止异常。"""
-        if _get_kicked_offline(type(self)):
+        if self._get_kicked_offline():
             self.log_info("已检测到被挤下线，跳过收尾回主页")
             return
         try:
@@ -891,7 +889,7 @@ class HomeNavMixin:
             raise
         except Exception as e:
             # 收尾期首次检出被挤下线时直接上抛，避免在失效窗口上继续重试
-            if _get_kicked_offline(type(self)):
+            if self._get_kicked_offline():
                 raise
             self.log_info(f"收尾回主页被打断（{type(e).__name__}），补试一次")
             try:

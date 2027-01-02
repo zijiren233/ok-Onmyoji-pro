@@ -27,7 +27,8 @@ BATCH_VERSION = 1
 
 # 与 scheduler_model 同一套并发纪律：进程内锁 + 临时文件原子替换（说明见彼处）。
 _lock = threading.RLock()
-_read_cache = {"path": None, "sig": None, "data": None}
+# 按文件路径索引的读缓存：同进程多实例各自读写不同目录的 batch.json，互不挤兑
+_read_cache = {}  # path -> {"sig": ..., "data": ...}
 
 
 def batch_file(config_folder=None):
@@ -80,18 +81,20 @@ def _normalize(raw):
 def load_batches(use_cache=True, config_folder=None, bootstrap=True):
     """读取批次。文件缺失时生成默认批次；只读调用可传 bootstrap=False 跳过写盘。"""
     path = batch_file(config_folder)
+    cache_key = os.path.normpath(path)
     with _lock:
         try:
             st = os.stat(path)
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)   # inode 防原子替换后旧缓存命中
-            if use_cache and _read_cache["path"] == path and _read_cache["sig"] == sig \
-                    and _read_cache["data"] is not None:
-                return _read_cache["data"]
+            cached = _read_cache.get(cache_key)
+            if use_cache and cached is not None and cached["sig"] == sig \
+                    and cached["data"] is not None:
+                return cached["data"]
             with open(path, "r", encoding="utf-8") as f:
                 import json
                 data = _normalize(json.load(f))
             if use_cache:
-                _read_cache.update({"path": path, "sig": sig, "data": data})
+                _read_cache[cache_key] = {"sig": sig, "data": data}
             return data
         except FileNotFoundError:
             data = _normalize(None)
@@ -101,16 +104,17 @@ def load_batches(use_cache=True, config_folder=None, bootstrap=True):
         except (OSError, ValueError):
             # json.JSONDecodeError 是 ValueError 子类，一并兜住；写侧 mutate 另有解析校验
             if use_cache:
-                _read_cache.update({"path": None, "sig": None, "data": None})
+                _read_cache.pop(cache_key, None)
             return _normalize(None)
 
 
 def save_batches(data, config_folder=None):
     path = batch_file(config_folder)
+    cache_key = os.path.normpath(path)
     with _lock:
         data = _normalize(data)
         write_json_atomic(path, data)
-        _read_cache.update({"path": None, "sig": None, "data": None})
+        _read_cache.pop(cache_key, None)
     return data
 
 
@@ -135,24 +139,24 @@ def mutate_batches(mutator, config_folder=None):
         return save_batches(data, config_folder)
 
 
-def get_batch(batch_id, data=None):
+def get_batch(batch_id, data=None, config_folder=None):
     """按 id 取批次；不存在返回 None。"""
-    data = data if data is not None else load_batches()
+    data = data if data is not None else load_batches(config_folder=config_folder)
     return next((b for b in data["batches"] if b.get("id") == batch_id), None)
 
 
-def get_batch_by_name(name, data=None):
+def get_batch_by_name(name, data=None, config_folder=None):
     """按名取批次（同名取第一个）；不存在返回 None。引擎按名启动批次。"""
-    data = data if data is not None else load_batches()
+    data = data if data is not None else load_batches(config_folder=config_folder)
     return next((b for b in data["batches"] if b.get("name") == name), None)
 
 
-def selected_batch(config, data):
+def selected_batch(config, data, config_folder=None):
     """按选择时记录的 ID 读取。只有旧配置缺少 ID 时才用名称查找。"""
     batch_id = str(config.get("_batch_id") or "").strip()
     if batch_id:
-        return get_batch(batch_id, data)
-    return get_batch_by_name(str(config.get("_batch") or "").strip(), data)
+        return get_batch(batch_id, data, config_folder=config_folder)
+    return get_batch_by_name(str(config.get("_batch") or "").strip(), data, config_folder=config_folder)
 
 
 def add_batch(name, items=None, config_folder=None):

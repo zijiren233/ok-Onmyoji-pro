@@ -20,19 +20,30 @@ def _run_ocr_direct(self):
     """单独取帧并调用框架 OCR，避免诊断触发游戏任务的弹窗点击。"""
     import threading
 
-    from ok import BaseTask, og
+    from ok import BaseTask
     from ok.core.code_runner import RunResult
     from ok.device.capture import CAPTURE_BUSY_WAIT
     from ok.ui.qt.kit.feedback import show_toast
 
-    tasks = og.executor.get_all_tasks()
+    # 经被补丁页面所属实例的 executor / og 取运行时对象（同进程多实例隔离，不读全局 og）
+    executor = getattr(self, 'executor', None)
+    page_og = getattr(self, 'og', None) or getattr(executor, 'og', None)
+    if executor is None and page_og is not None:
+        executor = getattr(page_og, 'executor', None)
+    if executor is None:
+        return
+    device_manager = getattr(executor, 'device_manager', None)
+    if device_manager is None and page_og is not None:
+        device_manager = getattr(page_og, 'device_manager', None)
+
+    tasks = executor.get_all_tasks()
     if not tasks:
         return
-    owner = getattr(og.executor, 'exclusive_owner', None)
+    owner = getattr(executor, 'exclusive_owner', None)
     if owner:
         show_toast(self, f'执行器被 {owner} 独占，OCR 暂不可用', 'OCR', tone='danger')
         return
-    if og.executor.paused:
+    if executor.paused:
         show_toast(self, '请先启动后再 OCR', 'OCR', tone='danger')
         return
     task = tasks[0]
@@ -42,7 +53,7 @@ def _run_ocr_direct(self):
     def run():
         result = RunResult()
         try:
-            capture = og.device_manager.capture_method
+            capture = device_manager.capture_method if device_manager is not None else None
             frame = capture.get_frame(busy_wait=CAPTURE_BUSY_WAIT) if capture is not None else None
             if frame is None:
                 raise RuntimeError("无法获取当前窗口截图")

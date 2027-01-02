@@ -22,16 +22,23 @@ class DiagnosisOcrTest(unittest.TestCase):
         game_task = Mock()
         frame = object()
         capture = Mock()
-        executor = Mock(paused=False, exclusive_owner=None)
-        executor.get_all_tasks.return_value = [game_task]
-        app = SimpleNamespace(executor=executor, device_manager=SimpleNamespace(capture_method=capture))
+        dm = SimpleNamespace(capture_method=capture)
+        executor = SimpleNamespace(
+            paused=False,
+            exclusive_owner=None,
+            get_all_tasks=lambda: [game_task],
+            device_manager=dm,
+        )
+        app = SimpleNamespace(executor=executor, device_manager=dm)
         for image in (frame, None):
             with self.subTest(available=image is not None):
                 capture.get_frame.return_value = image
                 done = Future()
                 page = Mock()
+                page.executor = executor
+                page.og = app
                 page.ocr_done.emit.side_effect = lambda job, _: done.set_result(job.future.result())
-                with patch('ok.og', app), patch.object(BaseTask, 'ocr', return_value=['标题']) as ocr:
+                with patch.object(BaseTask, 'ocr', return_value=['标题']) as ocr:
                     _run_ocr_direct(page)
                     result = done.result(timeout=5)
                 if image is None:

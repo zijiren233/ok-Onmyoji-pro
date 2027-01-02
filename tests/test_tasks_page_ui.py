@@ -26,16 +26,24 @@ class TasksPageUiTest(unittest.TestCase):
         cls.app = _qapp()
         cls.state_dir = TemporaryDirectory()
         cls.enterClassContext(cls.state_dir)
+        from ok import og
         from ok.util.config import Config
         cls._config_folder = patch.object(Config, 'config_folder', cls.state_dir.name, create=True)
         cls._config_folder.start()
+        cls._og_config = patch.object(og, 'config', {'config_folder': cls.state_dir.name})
+        cls._og_config.start()
+        from src.ui import favorite_patch
         from src.ui.favorite_patch import install_favorite_patch
         from src.ui.search_patch import install_search_patch
         install_favorite_patch()
         install_search_patch()
+        cls._page_folder = patch.object(favorite_patch, '_page_folder', lambda _page: cls.state_dir.name)
+        cls._page_folder.start()
 
     @classmethod
     def tearDownClass(cls):
+        cls._page_folder.stop()
+        cls._og_config.stop()
         cls._config_folder.stop()
 
     def _tasks(self):
@@ -67,29 +75,26 @@ class TasksPageUiTest(unittest.TestCase):
     def test_search_matches_substring_pinyin_and_initials(self):
         tasks = self._tasks()
         page = self._page(tasks)
-        from src.ui.search_patch import _state, search_match
+        from src.ui.search_patch import search_match
 
         for query, expect in (('kun28', '战斗-困28突破循环'), ('shiju', '战斗-石距'),
                               ('sj', None), ('庭院', None), ('yuhun', '战斗-八岐大蛇'),
                               ('huntu', '战斗-八岐大蛇'), ('suipian', '战斗-式神碎片'),
                               ('sssp', '战斗-式神碎片')):
             with self.subTest(query=query):
-                _state['text'] = query
-                page._apply_filter()
+                page.set_search_text(query)
                 hit = self._visible_tasks(page, tasks)
                 self.assertTrue(hit, f'{query} 应至少命中一个任务')
                 if expect is not None:
                     self.assertIn(expect, [t.name for t in hit], f'{query} 应命中 {expect}')
                 for task in hit:   # 每个显示的行都应真被搜索匹配（含描述拼音命中）
                     self.assertTrue(search_match(task, query), f'{query} 应命中 {task.name}')
-        _state['text'] = ''
-        page._apply_filter()
+        page.set_search_text('')
         self.assertEqual(self._visible_tasks(page, tasks), tasks)   # 清空恢复全部
 
     def test_search_scopes_to_current_tab(self):
         """搜索叠加当前 tab 过滤：收藏 tab 内搜索只会命中收藏里的任务。"""
         from src.ui.favorites_store import FAVORITE_KEY, load_favorites, toggle_favorite
-        from src.ui.search_patch import _state
 
         tasks = self._tasks()
         favorited, other = tasks[0], tasks[1]
@@ -97,28 +102,41 @@ class TasksPageUiTest(unittest.TestCase):
         page = self._page(tasks)
         page.set_filter(FAVORITE_KEY)
         self.assertIn(FAVORITE_KEY, page.filter_tabs.keys())
-        _state['text'] = other.name[-2:]          # 未收藏任务的尾字（只在它自己名内命中）
-        page._apply_filter()
+        page.set_search_text(other.name[-2:])         # 未收藏任务的尾字（只在它自己名内命中）
         self.assertEqual(self._visible_tasks(page, tasks), [])
-        _state['text'] = favorited.name[-2:]      # 收藏任务尾字 → 在收藏 tab 内可见
-        page._apply_filter()
+        page.set_search_text(favorited.name[-2:])     # 收藏任务尾字 → 在收藏 tab 内可见
         self.assertIn(favorited, self._visible_tasks(page, tasks))
-        _state['text'] = ''
-        page._apply_filter()
+        page.set_search_text('')
         page.set_filter('all')
         toggle_favorite(favorited)
         self.assertNotIn(favorited.name, load_favorites())
 
     def test_search_covers_group_pinyin(self):
         tasks = self._tasks()
-        self._page(tasks)
-        from src.ui.search_patch import _pinyin_keys, _state, search_match
+        page = self._page(tasks)
+        from src.ui.search_patch import _pinyin_keys, search_match
 
         group = tasks[0].group_name
-        _state['text'] = 'zzz无可匹配'
+        page.set_search_text('zzz无可匹配')
+        self.assertEqual(self._visible_tasks(page, tasks), [])
         full, _initial = _pinyin_keys(group)
         self.assertTrue(search_match(tasks[0], full[:3]))
-        _state['text'] = ''
+        page.set_search_text(full[:3])
+        self.assertIn(tasks[0], self._visible_tasks(page, tasks))
+        page.set_search_text('')
+
+    def test_search_state_is_isolated_per_page_instance(self):
+        """搜索词挂在页面实例上：同进程两个 TasksPage 互不串台。"""
+        tasks = self._tasks()
+        page1 = self._page(tasks)
+        page2 = self._page(tasks)
+        page1.set_search_text('shiju')
+        page2.set_search_text('suipian')
+        self.assertEqual([t.name for t in self._visible_tasks(page1, tasks)], ['战斗-石距'])
+        self.assertEqual([t.name for t in self._visible_tasks(page2, tasks)], ['战斗-式神碎片'])
+        # 重新对 page1 应用过滤不会捡到 page2 的搜索词
+        page1._apply_filter()
+        self.assertEqual([t.name for t in self._visible_tasks(page1, tasks)], ['战斗-石距'])
 
     def test_favorite_toggle_uses_lightweight_refresh_and_reuses_rows(self):
         from src.ui.favorites_store import FAVORITE_KEY, load_favorites, toggle_favorite

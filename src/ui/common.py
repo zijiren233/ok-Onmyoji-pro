@@ -58,12 +58,14 @@ def prompt_name(parent, title, default="", validator=None):
     return None
 
 
-def list_profile_names(task_name):
+def list_profile_names(task_name, config_folder=None):
     """列出任务可用的配置档案名（批次任务的档案=批次名）；框架目录未就绪时返回空表。"""
     if not task_name:
         return []
-    from ok.util.config import Config
-    return profile_store(task_name, Config.config_folder or "configs").list()
+    if not config_folder:
+        from ok.util.config import Config
+        config_folder = Config.config_folder or "configs"
+    return profile_store(task_name, config_folder).list()
 
 
 def sanitize_profile_default(name, fallback="我的档案"):
@@ -73,12 +75,13 @@ def sanitize_profile_default(name, fallback="我的档案"):
     return cleaned[:40] or fallback
 
 
-def populate_profile_combo(combo, task_name, carry=""):
+def populate_profile_combo(combo, task_name, carry="", config_folder=None):
     """把实际档案名保存在 userData 中。已删除档案保留引用，并在显示名上注明。"""
     combo.blockSignals(True)
     combo.clear()
     combo.addItem("不使用档案（当前配置）", userData="")
-    names = list_profile_names(task_name)
+    names = (list_profile_names(task_name, config_folder=config_folder)
+             if config_folder else list_profile_names(task_name))
     for name in names:
         combo.addItem(name, userData=name)
     if carry and carry not in names:

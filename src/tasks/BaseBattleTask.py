@@ -828,7 +828,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         selected = self.config.get("Buff Enable", [])
         if not selected:
             return
-        if getattr(BaseOmjTask, '_kicked_offline', False):
+        if self._get_kicked_offline():
             # 须在 _buffs_may_be_on 守卫前检查，避免在失效窗口上执行回主页
             self.log_info("已检测到被挤下线，跳过关加成收尾")
             return
@@ -859,7 +859,7 @@ class BaseBattleTask(BattleEntryMixin, BattleSettlementMixin, ScrollingListMixin
         except Exception as e:
             self.log_info(f"关加成收尾被打断（{type(e).__name__}），补试一次")
             # 收尾期新检出被挤下线直接上抛，不继续重试
-            if getattr(BaseOmjTask, '_kicked_offline', False):
+            if self._get_kicked_offline():
                 raise
             try:
                 self._ensure_home_for_buff()

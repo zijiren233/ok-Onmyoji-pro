@@ -503,7 +503,6 @@ def install_ui_patches():
         ("src.ui.log_patch", "install_log_patches", "日志显示"),
         ("src.ui.diagnosis_patch", "install_diagnosis_patch", "诊断页复制路径"),
         ("src.ui.screenshot_patch", "install_screenshot_retention_patch", "截图保留策略"),
-        ("src.embed_awareness", "install_embed_awareness", "总控窗收编自适配"),
     ]
     for module_name, func_name, label in installers:
         try:
@@ -658,11 +657,16 @@ def background_support_warnings(capture_name, interaction_name):
     return out
 
 
-def _warn_require_bg(dm, warned):
-    """对已连接的设备管理器做 require_bg 校验，每 (kind, name) 只告警一次。"""
+def _warn_require_bg(dm, warned=None):
+    """对已连接的设备管理器做 require_bg 校验，每实例每 (kind, name) 只告警一次。"""
     if not getattr(dm, 'windows_capture_config', None) or \
             not dm.windows_capture_config.get('require_bg', True):
         return
+    if warned is None:
+        warned = getattr(dm, '_bg_warned', None)
+        if warned is None:
+            warned = set()
+            dm._bg_warned = warned
     for kind, name, msg in background_support_warnings(
             type(getattr(dm, 'capture_method', None)).__name__,
             type(getattr(dm, 'interaction', None)).__name__):
@@ -671,39 +675,60 @@ def _warn_require_bg(dm, warned):
             logger.warning(msg)
 
 
+_MINIMIZED_EN = 'Paused because game window is minimized or out of screen!'
+_MINIMIZED_ZH = ('已暂停：游戏窗口被最小化或移出屏幕。遮挡窗口不影响挂机（WGC 后台截图），'
+                 '只有最小化会停帧——把游戏窗口摆在屏幕内（可以被其他窗口盖住）即自动恢复')
+
+
+def _wrap_notification_signal(signal):
+    """把单条 notification 信号的 emit 包一层最小化文案本地化（幂等）。"""
+    if getattr(signal, '_bg_localized', False):
+        return
+    original_emit = signal.emit
+
+    def emit_localized(message, *args, **kwargs):
+        if message == _MINIMIZED_EN:
+            message = _MINIMIZED_ZH
+        return original_emit(message, *args, **kwargs)
+
+    signal.emit = emit_localized
+    signal._bg_localized = True
+
+
 def install_background_guard():
     """把 require_bg 声明（config['windows']）落成真校验，并本地化「最小化暂停」通知。
 
     连接/重连完成后检查当前截图与交互后端的后台能力，不达标只告警不阻断（可能是有意
     选择；ADB/Nemu IPC/浏览器等设备的后端类不在 PC 灰名单内，不会误报）；框架
     「最小化即暂停」的英文通知换成本地化指引——遮挡不影响挂机（WGC 后台截图），
-    只有最小化会停帧。require_bg 配为 False 可整体跳过校验。"""
+    只有最小化会停帧。require_bg 配为 False 可整体跳过校验。
+    同进程多实例下每个嵌入实例各建一条 EventBus：包装 EventBus.__init__ 让所有总线
+    一并生效。"""
+    from ok.core.events import EventBus, communicate
     from ok.device.DeviceManager import DeviceManager
-    from ok import communicate
 
     original_do_start = DeviceManager.do_start
-    warned = set()
 
     def do_start_check_bg(self, notify=True):
         result = original_do_start(self, notify)
         try:
-            _warn_require_bg(self, warned)
+            _warn_require_bg(self)
         except Exception as e:
             logger.debug(f"require_bg 校验失败（忽略）: {e}")
         return result
 
     DeviceManager.do_start = do_start_check_bg
 
-    original_emit = communicate.notification.emit
-    minimized_en = 'Paused because game window is minimized or out of screen!'
+    _wrap_notification_signal(communicate.notification)
+    if not getattr(EventBus, '_bg_localized_init', False):
+        original_bus_init = EventBus.__init__
 
-    def emit_localized(message, *args, **kwargs):
-        if message == minimized_en:
-            message = ('已暂停：游戏窗口被最小化或移出屏幕。遮挡窗口不影响挂机（WGC 后台截图），'
-                       '只有最小化会停帧——把游戏窗口摆在屏幕内（可以被其他窗口盖住）即自动恢复')
-        return original_emit(message, *args, **kwargs)
+        def bus_init_localized(self, *args, **kwargs):
+            original_bus_init(self, *args, **kwargs)
+            _wrap_notification_signal(self.notification)
 
-    communicate.notification.emit = emit_localized
+        EventBus.__init__ = bus_init_localized
+        EventBus._bg_localized_init = True
 
 
 def maybe_relaunch_disguised():
@@ -730,16 +755,19 @@ def maybe_relaunch_disguised():
     sys.exit(0)
 
 
-def main(debug=False):
-    """装配全部补丁并启动应用。debug=True 时开启框架调试模式。"""
-    if not debug:
-        maybe_relaunch_disguised()
-    guard_single_instance()
+_process_patched = False
+
+
+def assemble_process_patches():
+    """进程级一次性装配：类/模块级补丁与界面补丁只打一份（总控窗与 headless 共用）。
+
+    嵌入模式（总控窗进程）与单实例 headless 模式都从这里过；重复调用是幂等的。
+    """
+    global _process_patched
+    if _process_patched:
+        return
+    _process_patched = True
     install_log_filter()
-    try:
-        install_config_migration()
-    except Exception as e:
-        logger.warning(f"任务配置迁移失败: {e}")
     try:
         install_window_flicker_fix()
     except Exception as e:
@@ -766,13 +794,49 @@ def main(debug=False):
         logger.warning(f"后台模式守卫补丁安装失败: {e}")
     install_ui_patches()
     try:
-        install_per_instance_log()
-    except Exception as e:
-        logger.warning(f"多开日志分目录补丁安装失败: {e}")
-    try:
         install_multi_window_devices()
     except Exception as e:
         logger.warning(f"多窗口设备枚举补丁安装失败: {e}")
+
+
+def _migrate_instance_configs(configs_dir):
+    """按实例目录迁移任务配置的旧版打包键、清理下线全局配置。"""
+    from src.globals import migrate_packed_task_configs, remove_retired_global_configs
+    migrate_packed_task_configs(configs_dir, include_instances=False)
+    remove_retired_global_configs(configs_dir, include_instances=False)
+
+
+def create_instance_runtime(instance_id, host):
+    """同进程嵌入实例工厂（总控窗用）：装配一份实例运行时并挂进宿主容器。
+
+    返回 ok.embedded.InstanceRuntime；框架异常向上抛，由壳决定占位页怎么报错。
+    """
+    from src.config import make_config
+    from ok.embedded import InstanceRuntime
+
+    assemble_process_patches()
+    cfg = make_config(instance_id, config_logger=False)
+    try:
+        _migrate_instance_configs(get_path_relative_to_exe(cfg['config_folder']))
+    except Exception as e:
+        logger.warning(f"实例 #{instance_id} 配置迁移失败: {e}")
+    return InstanceRuntime(instance_id, cfg, host).boot()
+
+
+def main(debug=False):
+    """headless / 单实例入口：装配进程补丁后启动一个独立实例进程。"""
+    if not debug:
+        maybe_relaunch_disguised()
+    guard_single_instance()
+    try:
+        install_config_migration()
+    except Exception as e:
+        logger.warning(f"任务配置迁移失败: {e}")
+    assemble_process_patches()
+    try:
+        install_per_instance_log()
+    except Exception as e:
+        logger.warning(f"多开日志分目录补丁安装失败: {e}")
 
     if debug:
         config['debug'] = True

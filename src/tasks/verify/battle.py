@@ -31,8 +31,10 @@ class VerifyLoopConfig(VerifyMixin, BaseOmjTask):
 
     def verify(self):
         from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
-        from ok.util.config import Config
-        folder = Config.config_folder or 'configs'
+        folder = getattr(self.executor, 'config_folder', None)
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or 'configs'
         path = os.path.join(folder, f'{ExploreRaidLoopTask.__name__}.json')
         healthy, raw, err = _read_raw_json_dict(path)
         if not healthy:

@@ -61,6 +61,9 @@ class BackupTab(CustomTab):
         import_lay.addWidget(self.report)
         self.add_widget(import_card)
 
+    def _config_folder(self):
+        return getattr(self.executor, 'config_folder', None) if self.executor is not None else None
+
     def _task_index(self):
         """全部运行任务的 {显示名: 类}——比调度任务表更全（含周常-斗技等不可调度但可配置的任务）。"""
         index = {}
@@ -78,7 +81,8 @@ class BackupTab(CustomTab):
         if not path:
             return
         try:
-            bundle = cb.build_global_bundle(task_index=self._task_index())
+            bundle = cb.build_global_bundle(
+                config_folder=self._config_folder(), task_index=self._task_index())
             cb.write_bundle_file(path, bundle)
         except Exception as e:
             InfoBar.error("导出失败", str(e), duration=5000, position=InfoBarPosition.TOP, parent=self)
@@ -122,9 +126,10 @@ class BackupTab(CustomTab):
                             break
                 if inst is not None and getattr(inst, "running", False):
                     raise ValueError(f"任务「{task_name}」正在运行，请先停止再导入其配置")
-                summary, problems = cb.import_task_bundle(bundle, task_name, task=inst)
+                summary, problems = cb.import_task_bundle(
+                    bundle, task_name, task=inst, config_folder=self._config_folder())
             else:
-                summary, problems = cb.import_bundle(bundle)
+                summary, problems = cb.import_bundle(bundle, config_folder=self._config_folder())
         except Exception as e:
             InfoBar.error("导入失败", str(e), duration=5000, position=InfoBarPosition.TOP, parent=self)
             return

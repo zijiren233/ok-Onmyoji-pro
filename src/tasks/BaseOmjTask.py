@@ -5,7 +5,7 @@ import re
 import time
 from functools import wraps
 
-from ok import BaseTask, TaskDisabledException, TriggerTask, og
+from ok import BaseTask, TaskDisabledException, TriggerTask
 
 from src.tasks.mixins import (
     DailyCapMixin,
@@ -123,58 +123,116 @@ class BaseOmjTask(HomeNavMixin, StatsMixin, DailyCapMixin, DailyStateMixin, Huma
     GUILD_BUSY_BOX = (0.25, 0.28, 0.75, 0.39)
 
     # ---------- 全局对象属性代理 ----------
+    # 状态挂在所属实例的 App（self._app.my_app）上：同进程多实例时各实例状态互不串扰；
+    # 单测以 app=None 构造时退回任务实例本地兜底值，保持隔离语义。
+    def _state_owner(self):
+        app = getattr(self, '_app', None)
+        my_app = getattr(app, 'my_app', None) if app is not None else None
+        return my_app if my_app is not None else self
+
     @property
     def home_ui(self):
-        return og.my_app.home_ui
+        owner = self._state_owner()
+        if owner is self:
+            return getattr(self, '_home_ui_local', 2)
+        return owner.home_ui
 
     @home_ui.setter
     def home_ui(self, value):
-        og.my_app.home_ui = value
+        owner = self._state_owner()
+        if owner is self:
+            self._home_ui_local = value
+        else:
+            owner.home_ui = value
 
     @property
     def logged_in(self):
-        return og.my_app.logged_in
+        owner = self._state_owner()
+        if owner is self:
+            return getattr(self, '_logged_in_local', False)
+        return owner.logged_in
 
     @logged_in.setter
     def logged_in(self, value):
-        og.my_app.logged_in = value
+        owner = self._state_owner()
+        if owner is self:
+            self._logged_in_local = value
+        else:
+            owner.logged_in = value
 
     @property
     def onetime_failed(self):
-        return og.my_app.onetime_failed
+        owner = self._state_owner()
+        if owner is self:
+            return getattr(self, '_onetime_failed_local', False)
+        return owner.onetime_failed
 
     @onetime_failed.setter
     def onetime_failed(self, value):
-        og.my_app.onetime_failed = value
+        owner = self._state_owner()
+        if owner is self:
+            self._onetime_failed_local = value
+        else:
+            owner.onetime_failed = value
 
     @property
     def schedule_failed(self):
-        return og.my_app.schedule_failed
+        owner = self._state_owner()
+        if owner is self:
+            return getattr(self, '_schedule_failed_local', False)
+        return owner.schedule_failed
 
     @schedule_failed.setter
     def schedule_failed(self, value):
-        og.my_app.schedule_failed = value
+        owner = self._state_owner()
+        if owner is self:
+            self._schedule_failed_local = value
+        else:
+            owner.schedule_failed = value
 
     @property
     def failed_task(self):
-        return og.my_app.failed_task
+        owner = self._state_owner()
+        if owner is self:
+            return getattr(self, '_failed_task_local', '')
+        return owner.failed_task
 
     @failed_task.setter
     def failed_task(self, value):
-        og.my_app.failed_task = value
+        owner = self._state_owner()
+        if owner is self:
+            self._failed_task_local = value
+        else:
+            owner.failed_task = value
 
     @property
     def fail_count(self):
         """连续失败计数字典 {任务名: 次数}；只就地增改，不提供 setter。"""
-        return og.my_app.fail_count
+        owner = self._state_owner()
+        if owner is self:
+            counts = getattr(self, '_fail_count_local', None)
+            if counts is None:
+                counts = self._fail_count_local = {}
+            return counts
+        return owner.fail_count
 
     @property
     def pending_tasks(self):
-        return og.my_app.pending_tasks
+        owner = self._state_owner()
+        if owner is self:
+            tasks = getattr(self, '_pending_tasks_local', None)
+            if tasks is None:
+                tasks = self._pending_tasks_local = []
+            return tasks
+        return owner.pending_tasks
 
     @pending_tasks.setter
     def pending_tasks(self, value):
-        og.my_app.pending_tasks = value
+        owner = self._state_owner()
+        if owner is self:
+            self._pending_tasks_local = value
+        else:
+            owner.pending_tasks = value
 
     def _clear_flags(self):
         self.onetime_failed = False

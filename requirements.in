@@ -1,5 +1,5 @@
 # 输入清单，锁定版本以 requirements.txt 为准
-ok-script
+# ok-script 框架已 vendor 进仓库顶层 ok/，不再从 PyPI 安装
 OpenCC
 adbutils
 onnxocr-ppocrv6

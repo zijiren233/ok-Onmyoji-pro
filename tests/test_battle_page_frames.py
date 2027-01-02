@@ -254,9 +254,9 @@ class BattlePageFrameTest(VisionFrameTest):
         state_dir = self.enterContext(TemporaryDirectory())
         boss.day_state_path = lambda name: os.path.join(state_dir, name)
         self.assertEqual(os.path.dirname(boss.day_state_path(boss.FOUGHT_STATE_FILE)), state_dir)
-        for name, value in (('_capped_day', None), ('_fought', None)):
-            self.addCleanup(setattr, AreaBossTask, name, getattr(AreaBossTask, name))
-            setattr(AreaBossTask, name, value)
+        owner = boss._app if boss._app is not None else boss
+        owner._area_boss_capped_day = None
+        owner._area_boss_fought = None
         for frame, expected in (("71", True), ("01", False)):
             self.set_frame(frame)
             self.assertEqual(boss._boss_daily_cap_toast(), expected)

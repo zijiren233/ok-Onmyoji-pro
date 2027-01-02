@@ -99,9 +99,9 @@ numpy==2.5.5
 # ok-pyside-minimal==6.12.0.post2
 # It excludes QtSvgWidgets and conflicts with full PySide6.
 
-ok-script[ocr]==3.0.15
-    # via ok-ww (pyproject.toml)
-    # Qt dependencies managed separately
+# ok-script 框架已 vendor 进仓库顶层 ok/（fork 自 3.0.15），不再从 PyPI 安装；
+# 其全部运行依赖（mcp/mouse/psutil/pyappify/pycaw/pydirectinput/pynput/pywin32/
+# requests/onnxocr-ppocrv6 等）仍在此处逐一锁定。
 
 onnxocr-ppocrv6==0.0.1
     # via

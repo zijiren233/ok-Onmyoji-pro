@@ -1,5 +1,5 @@
 from src.tasks.BaseOmjTask import BaseOmjTask
-from ok import TriggerTask, og
+from ok import TriggerTask
 
 
 class AutoRecover(TriggerTask, BaseOmjTask):
@@ -84,8 +84,8 @@ class AutoRecover(TriggerTask, BaseOmjTask):
 
     def _handle_onetime_retry(self):
         """依次执行 pending_tasks（含失败任务及后续任务）。"""
-        pending = list(og.my_app.pending_tasks)
-        og.my_app.pending_tasks = []
+        pending = list(self._app.my_app.pending_tasks)
+        self._app.my_app.pending_tasks = []
 
         if not pending:
             self.log_warning("待续跑任务列表为空，无法重试")
@@ -93,10 +93,10 @@ class AutoRecover(TriggerTask, BaseOmjTask):
             return True
 
         for i, (order, name) in enumerate(pending):
-            count = og.my_app.fail_count.get(name, 0)
+            count = self._app.my_app.fail_count.get(name, 0)
             if count >= 2:
                 self.log_warning(f"[{name}] 已连续失败 2 次，跳过不再执行")
-                og.my_app.fail_count[name] = 0
+                self._app.my_app.fail_count[name] = 0
                 continue
 
             self.log_info(f"[{order}] {name} 开始续跑")
@@ -104,14 +104,14 @@ class AutoRecover(TriggerTask, BaseOmjTask):
             ok = self._retry_task(name)
 
             if not ok:
-                new_count = og.my_app.fail_count.get(name, 0)
+                new_count = self._app.my_app.fail_count.get(name, 0)
                 if new_count >= 2:
                     self.log_warning(f"[{name}] 第二次执行失败，跳过不再执行")
-                    og.my_app.fail_count[name] = 0
+                    self._app.my_app.fail_count[name] = 0
                     continue
                 else:
                     # 未达上限，保留剩余任务等下轮恢复再试
-                    og.my_app.pending_tasks = pending[i:]
+                    self._app.my_app.pending_tasks = pending[i:]
                     self.log_info(f"[{name}] 再次失败，剩余 {len(pending[i:])} 个任务等待下轮恢复")
                     return True
 

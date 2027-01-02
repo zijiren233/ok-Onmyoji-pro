@@ -765,8 +765,11 @@ class RealmRaidTask(BaseBattleTask):
             state.marker_counted.add(mk)
             state.page_losses += 2
             self.log_info(f"第 {mk} 张卡带历史失败标记（此前已败，按 2 败计），本盘败数累计 {state.page_losses}")
-        if new_marks and not RealmRaidTask._personal_fail_evidence_done:
-            RealmRaidTask._personal_fail_evidence_done = True  # 首次识别到历史失败标记时留证一次
+        owner = getattr(self, '_app', None)
+        if owner is None:
+            owner = self
+        if new_marks and not getattr(owner, '_personal_fail_evidence_done', False):
+            owner._personal_fail_evidence_done = True  # 首次识别到历史失败标记时留证一次（实例级）
             self.snapshot("个人页-历史失败标记")
         return broken_now, failed_now
 
@@ -1072,7 +1075,7 @@ class RealmRaidTask(BaseBattleTask):
     _RYOU_FAIL_FEATURE = 'RealmRaid_Ryou_Fail'
     _RYOU_FAIL_BOX = (0.32, 0.16, 0.87, 0.92)       # 寮页失败标记搜索区域
     _PERSONAL_FAIL_BOX = (0.11, 0.15, 0.92, 0.76)   # 个人页失败标记搜索区域（右界留足余量以覆盖第 3 列）
-    _personal_fail_evidence_done = False             # 进程内首次识别到历史失败标记时留证一次
+    # 留证去重标记记在所属实例 App 的 _personal_fail_evidence_done 上（多开各实例各留一次证）
     _RYOU_NAME_X = (0.395, 0.655)                    # 寮页两列卡片寮名区域 x 起点
     _RYOU_NAME_Y = (0.215, 0.405, 0.595, 0.78)       # 寮页四行卡片寮名区域 y 起点
     _RYOU_NAME_W, _RYOU_NAME_H = (0.135, 0.15), 0.07 # 寮名区域宽高（右列略宽以容纳长寮名）

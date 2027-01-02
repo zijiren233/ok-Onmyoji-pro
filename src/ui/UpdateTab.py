@@ -47,6 +47,16 @@ class _Worker(QThread):
 class UpdateTab(CustomTab):
     """GUI 内置仓库/分支/Tag/Commit 切换与一键自动更新页签。"""
 
+    _DEFAULT_CONFIG = {
+        # 空 = 跟随系统代理（deploy 的 urllib 默认行为，读环境变量 + Windows 系统设置）；
+        # 不把环境变量快照进配置，避免系统代理变化后界面还停留在旧值
+        "proxy": "",
+        "mirror": "",
+        "auto_check_on_startup": True,
+        "install_deps": False,
+        "china_pypi": True,
+    }
+
     def __init__(self):
         super().__init__()
         self.icon = FluentIcon.UPDATE
@@ -54,15 +64,9 @@ class UpdateTab(CustomTab):
         self._root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
         self._deploy = self._import_deploy()
 
-        self.config = Config("UpdateTab", {
-            # 空 = 跟随系统代理（deploy 的 urllib 默认行为，读环境变量 + Windows 系统设置）；
-            # 不把环境变量快照进配置，避免系统代理变化后界面还停留在旧值
-            "proxy": "",
-            "mirror": "",
-            "auto_check_on_startup": True,
-            "install_deps": False,
-            "china_pypi": True,
-        })
+        folder = self._config_folder()
+        self._config_folder_bound = folder
+        self.config = Config("UpdateTab", dict(self._DEFAULT_CONFIG), folder=folder)
 
         default_repo = getattr(self._deploy, "DEFAULT_REPO", "zijiren233/ok-Onmyoji-pro")
         default_branch = getattr(self._deploy, "DEFAULT_BRANCH", "full-fixed")
@@ -206,6 +210,7 @@ class UpdateTab(CustomTab):
         btn_row.addWidget(self.deps_btn)
 
         self.restart_btn = PushButton(FluentIcon.POWER_BUTTON, "重启生效")
+        self.restart_btn.setToolTip("将关闭总控窗并重启")
         self.restart_btn.clicked.connect(self._on_restart)
         btn_row.addWidget(self.restart_btn)
         btn_row.addStretch()
@@ -233,6 +238,39 @@ class UpdateTab(CustomTab):
         self._append_log(f"就绪（网络：{self._proxy_label()}）。")
         if self.config.get("auto_check_on_startup", True) and self._deploy:
             QTimer.singleShot(2500, self, self._startup_check)
+
+    def _config_folder(self):
+        return getattr(self.executor, 'config_folder', None) if self.executor is not None else None
+
+    @property
+    def executor(self):
+        return getattr(self, '_executor', None)
+
+    @executor.setter
+    def executor(self, value):
+        self._executor = value
+        folder = self._config_folder()
+        # MainWindow 在构造后才注入 executor：目录首次落定时按本实例重绑偏好配置
+        if value is not None and folder != getattr(self, '_config_folder_bound', None):
+            self._config_folder_bound = folder
+            self._rebind_config(folder)
+
+    def _rebind_config(self, folder):
+        self.config = Config("UpdateTab", dict(self._DEFAULT_CONFIG), folder=folder)
+        if not hasattr(self, 'proxy_edit'):
+            return
+        widgets = (self.proxy_edit, self.mirror_edit, self.auto_check_sw, self.deps_sw, self.china_sw)
+        for w in widgets:
+            w.blockSignals(True)
+        try:
+            self.proxy_edit.setText(self.config.get("proxy", ""))
+            self.mirror_edit.setText(self.config.get("mirror", ""))
+            self.auto_check_sw.setChecked(bool(self.config.get("auto_check_on_startup", True)))
+            self.deps_sw.setChecked(bool(self.config.get("install_deps", False)))
+            self.china_sw.setChecked(bool(self.config.get("china_pypi", True)))
+        finally:
+            for w in widgets:
+                w.blockSignals(False)
 
     @property
     def name(self):
@@ -428,8 +466,9 @@ class UpdateTab(CustomTab):
         state = self._deploy.load_state(self._root)
         self._refresh_status_label(state)
         if updated:
-            self._append_log("更新完成！请点击「重启生效」以加载最新代码。")
-            InfoBar.success("更新完成", "请点击「重启生效」加载最新代码。", position=InfoBarPosition.TOP_RIGHT, duration=5000, parent=self)
+            self._append_log("更新完成！请点击「重启生效」（将关闭总控窗并重启）以加载最新代码。")
+            InfoBar.success("更新完成", "请点击「重启生效」加载最新代码（将关闭总控窗并重启）。",
+                            position=InfoBarPosition.TOP_RIGHT, duration=5000, parent=self)
         else:
             self._append_log("当前已是最新版本，无需更新。")
             InfoBar.info("已是最新", "当前版本与远程一致，无需更新。", position=InfoBarPosition.TOP_RIGHT, duration=3000, parent=self)
@@ -459,11 +498,32 @@ class UpdateTab(CustomTab):
         if self._worker and self._worker.isRunning():
             self._append_log("后台任务正在执行，请等待完成后再重启。")
             return
+        self._save_prefs()
+        # 壳级重启：优先调总控窗重启入口；总控窗未提供时保存布局，无参裸启动拉起新壳再退出
+        try:
+            from src.shell import shell_app
+            shell = shell_app.shell_window()
+        except Exception:
+            shell = None
+        if shell is not None:
+            restart_fn = getattr(shell, "restart", None)
+            if callable(restart_fn):
+                restart_fn()
+                return
+            save_layout = getattr(shell, "save_layout", None)
+            if callable(save_layout):
+                save_layout()
         main_py = os.path.join(self._root, "main.py")
         if not os.path.exists(main_py):
             self._append_log("未找到 main.py，请手动重启程序。")
             return
-        args = [sys.executable, main_py, *sys.argv[1:]]
+        # 无参裸启动进入总控窗，不再透传旧进程参数；沿用伪装解释器名
+        try:
+            from src.instances import ensure_disguised_exe
+            exe = ensure_disguised_exe() or sys.executable
+        except Exception:
+            exe = sys.executable
+        args = [exe, main_py]
         subprocess.Popen(args, cwd=self._root,
                          creationflags=subprocess.CREATE_NO_WINDOW
                          if sys.platform == "win32" else 0)

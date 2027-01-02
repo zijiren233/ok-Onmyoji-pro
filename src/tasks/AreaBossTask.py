@@ -216,13 +216,12 @@ class AreaBossTask(BaseBattleTask):
     _CHEST_LIT_WAIT = 8            # 打赢回到详情页：达摩要过一会儿才亮起来，亮了立刻往下走
     # 点了「挑战」却没开战：换下一只，连续这么多次就收尾（正常不该发生，防的是页面变了还在一只只点）
     MAX_STALLS = 3
-    # 见过「每日最多挑战N个鬼王」提示的游戏日（进程内跨次启动共享，换日自动失效）：当天再跑直接收尾
-    _capped_day = None
-    # 今天打过、拿到奖励的鬼王名 (游戏日, {名字})，进程内跨次启动共享：列表上今天打过的和没打过的一个样，
-    # 只能自己记，同一天再跑不重复打。名单记进按日状态文件，重启应用也还在；换一天自然作废
-    _fought = None
+    # 见过「每日最多挑战N个鬼王」提示的游戏日（记在所属实例 App 的 _area_boss_capped_day 上，
+    # 多开互不串扰；换日自动失效）：当天再跑直接收尾
+    # 今天打过、拿到奖励的鬼王名 (游戏日, {名字})，记在所属实例 App 的 _area_boss_fought 上：列表上
+    # 今天打过的和没打过的一个样，只能自己记，同一天再跑不重复打。名单记进按日状态文件，
+    # 重启应用也还在；换一天自然作废
     FOUGHT_STATE_FILE = 'area_boss_fought.json'
-    day_state_path = staticmethod(DailyStateMixin.day_state_path)   # 当天已打名单落在配置目录里
 
     # 「排除规则」的选项值即界面文字；命中任一类别就跳过这只鬼王
     RULE_PATTERNS = {
@@ -865,17 +864,22 @@ class AreaBossTask(BaseBattleTask):
 
     def _fought_today(self):
         """今天打过、拿到奖励的鬼王名；换一天清空。名单从按日状态文件里读（文件缺失、是别的日子的、
-        损坏、读不了都当空集），读过一次留在进程里。"""
+        损坏、读不了都当空集），读过一次留在本实例 App 里。"""
         day = self._game_day()
-        if AreaBossTask._fought is None or AreaBossTask._fought[0] != day:
+        owner = getattr(self, '_app', None)
+        if owner is None:
+            owner = self
+        fought = getattr(owner, '_area_boss_fought', None)
+        if fought is None or fought[0] != day:
             try:
                 data = DailyStateMixin.load_day_state(
                     self.day_state_path(self.FOUGHT_STATE_FILE), day)
             except Exception as e:
                 self.log_warning(f"读取地域鬼王已打名单失败: {e}")
                 data = None
-            AreaBossTask._fought = (day, {str(name) for name in (data or {}).get('names') or []})
-        return AreaBossTask._fought[1]
+            fought = (day, {str(name) for name in (data or {}).get('names') or []})
+            owner._area_boss_fought = fought
+        return fought[1]
 
     def _remember_fought(self, name):
         """打完一只记进今天的名单并落盘（名字为空就不记）。写不进去也留在进程里，这次运行照样不重复打。
@@ -1027,7 +1031,10 @@ class AreaBossTask(BaseBattleTask):
         self._bounty_unclaimed = None
         self._ultra_skipped = False
         self._list_lost = False
-        if AreaBossTask._capped_day == self._game_day():
+        owner = getattr(self, '_app', None)
+        if owner is None:
+            owner = self
+        if getattr(owner, '_area_boss_capped_day', None) == self._game_day():
             self.log_info("今天能挑战的鬼王已经用完，地域鬼王完成")
             return True
         left = self._today_left()
@@ -1096,7 +1103,8 @@ class AreaBossTask(BaseBattleTask):
                     self.log_warning(f"「{self._boss}」的详情页上没找到「挑战」")
             if clicked and self._boss_daily_cap_toast():
                 capped += 1
-                AreaBossTask._capped_day = self._game_day()
+                owner = getattr(self, '_app', None)
+                (owner if owner is not None else self)._area_boss_capped_day = self._game_day()
                 self.log_info(f"今天能挑战的鬼王已经用完（「{self._boss}」被拒），今日地域鬼王完成")
                 self._boss = None
                 self._close_detail()

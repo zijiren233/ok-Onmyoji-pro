@@ -1,6 +1,6 @@
 """任务详情的收藏按钮、收藏分组和列表置顶。"""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QCoreApplication, Qt
 
 from ok import Logger
 
@@ -12,6 +12,27 @@ logger = Logger.get_logger(__name__)
 KIND_ALL = 'all'
 KIND_ONETIME = 'onetime'
 KIND_TRIGGER = 'trigger'
+
+
+def _task_folder(task):
+    """从任务所属 executor 取实例配置目录；未挂载时返回 None 回退默认。"""
+    executor = getattr(task, 'executor', None)
+    return getattr(executor, 'config_folder', None) if executor is not None else None
+
+
+def _page_folder(page):
+    """从 TasksPage 所属实例取配置目录；无则回退首个任务的 executor 目录。"""
+    page_og = getattr(page, 'og', None)
+    executor = getattr(page_og, 'executor', None) if page_og is not None else None
+    folder = getattr(executor, 'config_folder', None) if executor is not None else None
+    if folder:
+        return folder
+    tasks = getattr(page, 'onetime_tasks', None) or getattr(page, 'trigger_tasks', None) or ()
+    for task in tasks:
+        folder = _task_folder(task)
+        if folder:
+            return folder
+    return None
 
 
 def _reorder_rows(section, favorites):
@@ -69,7 +90,7 @@ def install_favorite_patch():
             star.setVisible(False)
 
     def _toggle_favorite(self):
-        toggle_favorite(self.task)
+        toggle_favorite(self.task, config_folder=_task_folder(self.task))
         self._sync_favorite_icon()
         # 轻量刷新左侧列表（向上找宿主 TasksPage）：refresh_tasks 会全量重建
         # ~120 行 Qt 控件树，是点击收藏卡顿数秒的根因
@@ -81,7 +102,7 @@ def install_favorite_patch():
 
     def _sync_favorite_icon(self):
         star = self.favorite_button
-        fav = is_favorite(self.task)
+        fav = is_favorite(self.task, config_folder=_task_folder(self.task))
         star.set_variant('primary' if fav else 'subtle')
         star.set_icon('heart')
         star.setToolTip('取消收藏' if fav else '收藏任务（置顶显示）')
@@ -108,13 +129,13 @@ def install_favorite_patch():
         self.favorite_badge = badge
         layout = self.layout()
         layout.insertWidget(layout.count() - 1, badge, 0, Qt.AlignmentFlag.AlignVCenter)
-        badge.setVisible(_countable(task))
+        badge.setVisible(_countable(task, config_folder=_task_folder(task)))
 
     def task_row_refresh_with_badge(self):
         original_task_row_refresh(self)
         badge = getattr(self, 'favorite_badge', None)
         if badge is not None:
-            badge.setVisible(_countable(self.task))
+            badge.setVisible(_countable(self.task, config_folder=_task_folder(self.task)))
 
     TP.TaskRow.__init__ = row_init_with_badge
     TP.TaskRow.refresh = task_row_refresh_with_badge
@@ -158,7 +179,7 @@ def install_favorite_patch():
         """每次过滤应用后都重排一次：收藏永远在各分区最上面，
         不依赖 refresh_tasks 是否被再次触发（覆盖重启后只走过滤的场景）。"""
         original_apply_filter(self)
-        favorites = load_favorites()
+        favorites = load_favorites(_page_folder(self))
         for section in (self.onetime_section, self.trigger_section):
             _reorder_rows(section, favorites)
 
@@ -169,7 +190,7 @@ def install_favorite_patch():
         self._stale_rows = dict(self.rows)   # 供 make_row 复用上一轮的行
         fresh = self.selected_task is None
         original_refresh_tasks(self)
-        favorites = load_favorites()
+        favorites = load_favorites(_page_folder(self))
         if fresh:
             first = None
             for section in (self.onetime_section, self.trigger_section):
@@ -201,7 +222,7 @@ def install_favorite_patch():
 
     def matches_filter_with_fav(task, key, is_trigger):
         if key == FAVORITE_KEY:
-            return _countable(task)
+            return _countable(task, config_folder=_task_folder(task))
         # 验证任务只在「验证」分组 tab 出现，不进 All/按需/触发
         if key in (KIND_ALL, KIND_ONETIME, KIND_TRIGGER) and getattr(task, 'group_name', None) == VERIFY_GROUP:
             return False
@@ -210,11 +231,11 @@ def install_favorite_patch():
     def build_filters_with_fav(self):
         original_build_filters(self)
         # 在「All」之后插入收藏 tab（有收藏才显示；其余分组 tab 保持在后面）
-        favorites = load_favorites()
+        favorites = load_favorites(_page_folder(self))
         tasks = self.onetime_tasks + self.trigger_tasks
         n_fav = len([t for t in tasks if _countable(t, favorites)])
         if n_fav and FAVORITE_KEY not in self.filter_tabs.keys():
-            self.filter_tabs.add_tab(FAVORITE_KEY, _app_tr_fav(), n_fav, 'heart')
+            self.filter_tabs.add_tab(FAVORITE_KEY, _app_tr_fav(self), n_fav, 'heart')
             _move_tab_after_all(self.filter_tabs)
         elif n_fav:
             self.filter_tabs.set_count(FAVORITE_KEY, n_fav)
@@ -234,10 +255,19 @@ def install_favorite_patch():
                 count = len([t for t in self.trigger_tasks if getattr(t, 'group_name', None) != VERIFY_GROUP])
             self.filter_tabs.set_count(key, count)
 
-    def _app_tr_fav():
+    def _app_tr_fav(page=None):
+        # 优先走本页所属实例的 app.tr（不读全局 og），无则回退 Qt 翻译
+        page_og = getattr(page, 'og', None)
+        candidates = (getattr(page, '_app', None),
+                      getattr(page_og, 'app', None) if page_og is not None else None)
+        for app in candidates:
+            if app is not None and hasattr(app, 'tr'):
+                try:
+                    return app.tr('收藏') or '收藏'
+                except Exception:
+                    pass
         try:
-            from ok import og
-            return og.app.tr('收藏') if og.app is not None else '收藏'
+            return QCoreApplication.translate('app', '收藏') or '收藏'
         except Exception:
             return '收藏'
 
@@ -261,7 +291,7 @@ def install_favorite_patch():
         """收藏切换后的轻量刷新：只重排现有行、同步徽标与收藏角标，不重建行
         （refresh_tasks 全量重建控件树是收藏点击卡顿的根因）。首次出现收藏
         需要新建收藏 tab 时才走一次完整刷新。"""
-        favorites = load_favorites()
+        favorites = load_favorites(_page_folder(self))
         for section in (self.onetime_section, self.trigger_section):
             _reorder_rows(section, favorites)
             for row in section.rows:

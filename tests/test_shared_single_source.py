@@ -111,7 +111,11 @@ class DailyStateTest(unittest.TestCase):
             self.assertIsNone(DailyStateMixin.load_day_state(os.path.join('d', 'state.json'), self.DAY))
 
     def test_path_is_config_folder_file(self):
-        self.assertTrue(DailyStateMixin.day_state_path('abyss_ledger.json').endswith('abyss_ledger.json'))
+        from types import SimpleNamespace
+        task = _fake_of(BaseOmjTask)
+        task._executor = SimpleNamespace(config_folder=os.path.join('configs', 'instance_2'))
+        self.assertEqual(task.day_state_path('abyss_ledger.json'),
+                         os.path.join('configs', 'instance_2', 'abyss_ledger.json'))
 
     def test_failed_write_leaves_no_tmp(self):
         """写盘中途失败（盘满/占用）：异常照抛给调用方记告警，半截临时文件不留。"""

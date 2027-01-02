@@ -51,7 +51,7 @@ class TimelineViewMixin:
                 w.hide()
                 w.setParent(None)
                 w.deleteLater()
-        rows = [r for r in sm.plan_rows() if r.get("enabled")]
+        rows = [r for r in sm.plan_rows(config_folder=getattr(self, '_config_folder', None)) if r.get("enabled")]
         if self._view_combo.currentIndex() == 1:
             self._timeline_layout.addWidget(self._build_day_axis(rows, self._tl_date))
         else:

@@ -1,21 +1,20 @@
-"""多开实例：编号、名字、运行锁与启动（纯逻辑，无 Qt 依赖；界面在 src/ui/MyTab.py）。
+"""多开实例：编号、名字、运行锁与进程伪装（纯逻辑，无 Qt 依赖；界面在 src/ui/MyTab.py）。
 
-一实例一进程：以 --instance N 启动，配置落 configs（1 号）或 configs/instance_N（N≥2），
-日志落 logs/N，彼此天然隔离。编号只是目录名与进程参数，给人看、让人记的是名字——名字
-存在各实例自己配置目录的 instance.json 里，与数据同进退：改名不动数据目录，删目录即
-连名字一起删。1 号缺省叫「默认」，没起过名的旧实例按编号显示（如「9」），改名即可。
+多开走总控窗同进程嵌入（src/shell/shell_app.py + ok/embedded.py），命令行 headless
+路径仍维持一实例一进程。配置落 configs（1 号）或 configs/instance_N（N≥2），日志落
+logs/N，彼此隔离。编号只是目录名与锁后缀，给人看、让人记的是名字——名字存在各实例
+自己配置目录的 instance.json 里，与数据同进退：改名不动数据目录，删目录即连名字一
+起删。1 号缺省叫「默认」，没起过名的旧实例按编号显示（如「9」），改名即可。
 
-运行状态以命名互斥量为唯一事实：进程启动即持有、退出（含崩溃）由系统回收，不落盘、
-无残留。列表页据此显示「运行中/未启动」并拦住重复启动——同一配置目录跑两个进程会
-互相覆盖配置、抢同一个游戏窗口。启动方在子进程拿到自己的锁之前替它占住「启动位」，
-别的窗口在这段时间里同样不会重复启动。
+运行状态以命名互斥量为唯一事实：实例启动时持有、停止或进程退出（含崩溃）时由系统
+回收，不落盘、无残留。列表页据此显示「当前窗口/运行中/未启动」并拦住重复启动——
+同一配置目录跑两份会互相覆盖配置、抢同一个游戏窗口。
 """
 import ctypes
 import hashlib
 import os
 import re
 import shutil
-import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -34,13 +33,12 @@ DEFAULT_NAME = '默认'                  # 1 号实例的缺省名，主窗口�
 MAX_NAME_LEN = 16
 _INSTANCE_DIR_RE = re.compile(r'instance_(\d+)$')
 
-STARTING_SUFFIX = '.starting'          # 「启动位」互斥量后缀
-_ERROR_ALREADY_EXISTS = 183
 
+_ERROR_ALREADY_EXISTS = 183   # CreateMutexW：名字已存在（互斥量被持）时的错误码
 _kernel32 = None
-_instance_lock = None       # 本进程持有的实例锁句柄：进程存活期间不放，退出由系统回收
-_own_lock_id = None         # _instance_lock 属于哪个实例：本进程只可能持自己那把，改名放行就认它
-_starting_locks = {}        # 本进程替「正在启动的实例」占的启动位 {编号: 句柄}
+_shell_lock = None       # 壳进程存活锁（hold_shell_lock）
+_embedded_locks = {}     # 总控窗进程内各嵌入运行时持有的实例锁 {编号: 句柄}
+_shell_hooks = None      # 壳注入的钩子（_renamed_by_shell 用），见 bind_shell_hooks
 
 
 @dataclass(frozen=True)
@@ -184,43 +182,31 @@ def create_instance(name, configs_dir=None):
 def rename_instance(instance_id, name, configs_dir=None):
     """实例改名：只改显示的名字，配置目录与数据不动；名字不合法抛 ValueError。
 
-    正在运行（或正在启动）的实例不许改名——运行中的窗口标题在启动时读定，只改盘上的
-    名字会让标题与列表对不上；本窗口自己例外（持着自己的运行锁，改名即时生效）。
+    独立进程运行中（headless）的实例不许改名——窗口标题在启动时读定；总控窗内嵌运行
+    的实例经壳内钩子放行，由壳即时同步 Tab 与窗口标题。
     """
     if is_instance_live(instance_id):
-        if _own_lock_id != instance_id:
-            raise ValueError('这个窗口正在运行，先关掉它再改名')
-    elif _held(lock_name(instance_id, STARTING_SUFFIX)):
-        raise ValueError('这个窗口正在启动，稍后再试')
+        # 嵌入运行中的实例由总控窗的「多开助手」改名（运行时即时换标题），独立进程
+        # 路径（headless）依旧拒绝——总控窗外的进程拿不到实时标题
+        if not _renamed_by_shell(instance_id):
+            raise ValueError('这个窗口正在运行，请到总控窗的「多开助手」里改名')
     return _set_name(instance_id, name, configs_dir, list_instances(configs_dir))
 
 
 def remove_instance(instance_id, configs_dir=None):
     """删除实例：整个配置目录送进回收站，返回是否已删除。
 
-    1 号是主窗口不许删；正在运行（含正在启动）的实例不许删——它的进程还在读写
-    这份配置。不满足抛 ValueError。
-    检查通过后先替它占住「启动位」再动手：占住后别的窗口在这段时间拉不起它，而
-    「首查时还没人动、占位前刚被别的窗口拉起」的交错也会在占位后的复核里被拦下——
-    目录不会在子进程正要起来时被送进回收站（否则它会把目录当缺省重建，名字丢失）。
+    1 号是主窗口不许删；正在运行（持有互斥量）的实例不许删——运行时仍在读写这份配置。
+    不满足抛 ValueError。
     """
     if instance_id == 1:
         raise ValueError('主窗口不能删除')
-    if is_instance_running(instance_id):
-        raise ValueError('这个窗口正在运行，先关掉它再删除')
+    if is_instance_live(instance_id):
+        raise ValueError('这个窗口正在运行，先停掉它再删除')
     path = instance_dir(instance_id, configs_dir)
     if not os.path.isdir(path):
         return True
-    slot = _mutex(lock_name(instance_id, STARTING_SUFFIX))
-    if slot is None and sys.platform == 'win32':
-        raise ValueError('这个窗口正在启动，稍后再试')
-    try:
-        if is_instance_live(instance_id):       # 首查之后、占位之前刚被拉起的进程
-            raise ValueError('这个窗口正在运行，先关掉它再删除')
-        _to_recycle_bin(path)
-    finally:
-        if slot is not None:
-            _kernel32.CloseHandle(slot)
+    _to_recycle_bin(path)
     return not os.path.exists(path)
 
 
@@ -276,7 +262,7 @@ def lock_name(instance_id, suffix=''):
 
 def shell_lock_name():
     """总控窗（单窗口多 Tab 管理全部实例，见 src/shell）的存活互斥量名：实例侧的
-    收编自适配（src/embed_awareness）靠它判断壳是否还活着，壳崩溃时弹回独立窗口。"""
+    双开拦截靠它：第二个总控窗拿不到锁就激活既有窗口后退出。"""
     return f'Local\\{APP_NAME}-shell-{_dir_tag()}'
 
 
@@ -286,8 +272,8 @@ def is_shell_running():
 
 
 def hold_shell_lock():
-    """总控窗进程启动时持有自己的存活锁：实例侧的自适配轮询（src/embed_awareness）
-    据此判断壳还活着；锁由进程退出（含崩溃）时系统回收。已被别的总控窗持有返回 False。"""
+    """总控窗进程启动时持有自己的存活锁：防止双开总控窗，锁由进程退出（含崩溃）时
+    系统回收。已被别的总控窗持有返回 False。"""
     global _shell_lock
     if _shell_lock is not None or sys.platform != 'win32':
         return True
@@ -295,27 +281,70 @@ def hold_shell_lock():
     return _shell_lock is not None
 
 
-_shell_lock = None
+def release_shell_lock():
+    """总控窗有序重启时主动释放壳锁，让即将拉起的新壳立即接管。"""
+    global _shell_lock
+    handle = _shell_lock
+    _shell_lock = None
+    if handle is not None and _kernel32 is not None:
+        _kernel32.CloseHandle(handle)
+
+
+def bind_shell_hooks(rename_checker):
+    """总控窗注入钩子：判断「这次改名是不是壳内多开助手发起的」（运行时即时改名放行）。"""
+    global _shell_hooks
+    _shell_hooks = rename_checker
+
+
+def _renamed_by_shell(instance_id):
+    return _shell_hooks is not None and _shell_hooks(instance_id)
+
+
+_instance_lock = None      # headless 单实例进程持有的实例锁（存活期间不放）
 
 
 def hold_instance_lock(instance_id, wait=0):
-    """持有本实例的锁（进程启动时调一次，存活期间不放）。
+    """headless 单实例进程启动时持有本实例的锁（存活期间不放，退出由系统回收）。
 
-    锁被占着时最多等 wait 秒——更新后的「重启生效」是先起新进程再退旧进程，上一进程
-    还在退出时新进程要等它放锁；等不到返回 False（同实例已有进程在跑）。
+    总控窗内的嵌入运行时走 hold_embedded_instance_lock（按实例各持各的）。锁被占时
+    最多等 wait 秒（「重启生效」先起新进程再退旧进程）；等不到返回 False。
     """
-    global _instance_lock, _own_lock_id
+    global _instance_lock
     if _instance_lock is not None or sys.platform != 'win32':
         return True
     deadline = time.monotonic() + max(0.0, wait)
     while True:
         _instance_lock = _mutex(lock_name(instance_id))
         if _instance_lock is not None:
-            _own_lock_id = instance_id    # 这把锁是谁的记下来：改名只放行持锁的本窗口
             return True
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.25)
+
+
+def hold_embedded_instance_lock(instance_id, wait=0):
+    """总控窗进程内的嵌入运行时持有本实例的锁：headless 进程（以及双开的总控窗）
+    据此被拦住。持有表按实例分开，成功返回 True。"""
+    if sys.platform != 'win32':
+        return True
+    if instance_id in _embedded_locks:
+        return True
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        handle = _mutex(lock_name(instance_id))
+        if handle is not None:
+            _embedded_locks[instance_id] = handle
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
+
+
+def release_embedded_instance_lock(instance_id):
+    """嵌入运行时停止时放掉自己的锁（不依赖进程退出）。"""
+    handle = _embedded_locks.pop(instance_id, None)
+    if handle is not None and _kernel32 is not None:
+        _kernel32.CloseHandle(handle)
 
 
 def _held(name):
@@ -332,29 +361,7 @@ def is_instance_live(instance_id):
     return _held(lock_name(instance_id))
 
 
-def begin_starting(instance_id):
-    """替将要启动的实例占住「启动位」：子进程拿到自己的锁之前，别的窗口据此不重复启动。
-    已有人占着返回 False。"""
-    handle = _mutex(lock_name(instance_id, STARTING_SUFFIX))
-    if handle is None:
-        return sys.platform != 'win32'
-    _starting_locks[instance_id] = handle
-    return True
-
-
-def end_starting(instance_id):
-    """放掉本进程替该实例占的启动位（没占过则无操作）。"""
-    handle = _starting_locks.pop(instance_id, None)
-    if handle is not None:
-        _kernel32.CloseHandle(handle)
-
-
-def is_instance_running(instance_id):
-    """该实例是否已有进程在跑，或正被某个窗口启动（启动位被占，哪个窗口占的都算）。"""
-    return _held(lock_name(instance_id)) or _held(lock_name(instance_id, STARTING_SUFFIX))
-
-
-# ---- 拉起进程与切窗口 ----
+# ---- 壳进程伪装（反检测：pythonw.exe → 中性名副本） ----
 
 _ENTRY_NAMES = ('main.py', 'main_debug.py')   # 程序入口（正常启动 / 调试模式）
 
@@ -362,12 +369,6 @@ _ENTRY_NAMES = ('main.py', 'main_debug.py')   # 程序入口（正常启动 / �
 def _entry_script():
     """程序入口 main.py 的绝对路径：与本文件同仓的根目录（src 的上一级）下。"""
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), _ENTRY_NAMES[0])
-
-
-def _entry_scripts():
-    """两个程序入口（正常启动 / 调试）在应用根下的绝对路径：认进程时的对照表。"""
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return {os.path.normcase(os.path.join(root, name)) for name in _ENTRY_NAMES}
 
 
 def ensure_disguised_exe():
@@ -388,145 +389,4 @@ def ensure_disguised_exe():
         return dst if os.path.isfile(dst) else None
 
 
-def launch_instance(instance_id):
-    """以 --instance N 另起一个进程，返回 Popen；找不到程序入口，或实例配置目录已经
-    不在（行上的状态最多是一秒前的旧账），抛 OSError——不带目录硬拉，进程会把目录
-    当缺省重建，列表里冒出一个没有名字的空实例。"""
-    main_py = _entry_script()
-    if not os.path.isfile(main_py):
-        raise OSError(f'未找到程序入口 {main_py}')
-    if not os.path.isdir(instance_dir(instance_id)):
-        raise OSError(f'窗口 #{instance_id} 的配置目录不存在，可能刚被删除')
-    exe = ensure_disguised_exe() or sys.executable
-    return subprocess.Popen(
-        [exe, main_py, '--instance', str(instance_id)],
-        cwd=os.path.dirname(main_py),
-        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
 
-
-def launch_shell():
-    """另起总控窗进程（main.py --shell，见 src/shell）；已在跑时它会激活既有窗口后退出。
-    返回 Popen。找不到程序入口抛 OSError。"""
-    main_py = _entry_script()
-    if not os.path.isfile(main_py):
-        raise OSError(f'未找到程序入口 {main_py}')
-    exe = ensure_disguised_exe() or sys.executable
-    return subprocess.Popen(
-        [exe, main_py, '--shell'],
-        cwd=os.path.dirname(main_py),
-        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
-
-
-def _instance_pids(instance_id):
-    """正在跑的该实例的进程号：命令行是「本目录的程序入口 [--instance N]」。
-
-    认进程而不认窗口标题——标题只差一个后缀的两个名字（「大号」与「大号 2」）按前缀
-    会认错窗口，标题的排版也随框架版本变。--instance 可带可不带：桌面快捷方式与
-    「重启生效」的原样传参链路都不带，不带视为 1 号；带则必须等于要找的编号。
-    （用 OK_INSTANCE 环境变量启动的实例匹配不到，当前没有入口这么启动，切窗口
-    会对它退到「请从任务栏切换过去」的提示。）"""
-    import psutil
-    entries = _entry_scripts()
-    pids = set()
-    for proc in psutil.process_iter(['pid', 'cmdline']):
-        cmd = proc.info.get('cmdline')
-        if not isinstance(cmd, list) or len(cmd) < 2:
-            continue
-        if os.path.basename(str(cmd[1])).lower() not in _ENTRY_NAMES:
-            continue
-        if '--shell' in cmd[2:]:
-            continue        # 总控窗（--shell）不是任何实例的进程，别把它认成 1 号
-        try:
-            script = cmd[1] if os.path.isabs(cmd[1]) else os.path.join(proc.cwd(), cmd[1])
-        except Exception:              # 进程已退出 / 无权读它的工作目录
-            continue
-        if os.path.normcase(os.path.normpath(script)) not in entries:
-            continue
-        rest = cmd[2:]
-        if '--instance' in rest:
-            i = rest.index('--instance')
-            if i + 1 >= len(rest) or rest[i + 1] != str(instance_id):
-                continue
-        elif instance_id != 1:         # 不带参数的启动只可能是主窗口
-            continue
-        pids.add(proc.info['pid'])
-    return pids
-
-
-def find_instance_window(instance_id):
-    """运行中的实例的主窗口句柄：按进程找窗口，无所有者里先取标题以应用名开头的最大
-    者（主窗口的原生标题=「应用名 · 名字 版本」），没有标题命中再退回全无主窗里取最大
-    （对话框带所有者，辅助窗口是零尺寸）。找不到返回 0。总控窗收编用——必须认准 Qt
-    主窗口，进程里另有更大的无主覆盖窗，按大小挑会认错。activate_instance 是它的
-    兄弟——同样口径，多一步切前台。"""
-    if sys.platform != 'win32':
-        return 0
-    import win32con
-    import win32gui
-    import win32process
-    pids = _instance_pids(instance_id)
-    if not pids:
-        return 0
-    prefix = window_title('')
-    found = []
-
-    def visit(hwnd, _):
-        try:
-            if win32process.GetWindowThreadProcessId(hwnd)[1] not in pids:
-                return
-            if win32gui.GetWindow(hwnd, win32con.GW_OWNER):
-                return                  # 对话框带所有者；要找的是主窗口
-            if not win32gui.IsWindowVisible(hwnd):
-                return                  # 隐藏的覆盖/采集窗也可能带同前缀标题，绝不能收
-            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-            title = win32gui.GetWindowText(hwnd)
-        except Exception:
-            return                      # 枚举途中窗口没了
-        found.append((title.startswith(prefix), (right - left) * (bottom - top), hwnd))
-
-    win32gui.EnumWindows(visit, None)
-    if not found:
-        return 0
-    titled = [entry for entry in found if entry[0]]
-    return max(titled or found, key=lambda entry: entry[1])[2]
-
-
-def activate_instance(instance_id):
-    """把运行中的实例窗口切到前台：按进程找到它的窗口，取其中无所有者的最大那个
-    （主窗口；对话框带所有者，辅助窗口是零尺寸）。返回是否找到并切过去。"""
-    if sys.platform != 'win32':
-        return False
-    import win32con
-    import win32gui
-    import win32process
-    pids = _instance_pids(instance_id)
-    if not pids:
-        return False
-    found = []
-
-    def visit(hwnd, _):
-        try:
-            if win32process.GetWindowThreadProcessId(hwnd)[1] not in pids:
-                return
-            if win32gui.GetWindow(hwnd, win32con.GW_OWNER):
-                return                  # 对话框带所有者；要找的是主窗口
-            if not win32gui.IsWindowVisible(hwnd):
-                return                  # 隐藏的覆盖/采集窗（见 find_instance_window）
-            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        except Exception:
-            return                      # 枚举途中窗口没了
-        found.append(((right - left) * (bottom - top), hwnd))
-
-    win32gui.EnumWindows(visit, None)
-    if not found:
-        return False
-    hwnd = max(found)[1]
-    if win32gui.IsIconic(hwnd):
-        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-    else:
-        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
-    try:
-        win32gui.SetForegroundWindow(hwnd)
-    except Exception:
-        return False        # 系统前台锁：窗口已还原到屏幕上，只是没抢到焦点
-    return True

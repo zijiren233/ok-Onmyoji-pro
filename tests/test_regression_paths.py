@@ -288,7 +288,7 @@ class StopPropagationTest(unittest.TestCase):
         from src import batch_model as bm
         from src.globals import TASK_MAP
 
-        task = BatchRunnerTask(types.SimpleNamespace(scene=None), None)
+        task = BatchRunnerTask(types.SimpleNamespace(scene=None, config_folder=""), None)
         task._enabled = True
         task.config = {"_batch_id": "b1", "_batch": ""}
         task.log_warning = task.log_info = Mock()
@@ -371,6 +371,7 @@ class VerifyBatchNameTest(unittest.TestCase):
         task.log_info = Mock()
         task._results = []
         with tempfile.TemporaryDirectory() as folder, patch.object(Config, "config_folder", folder):
+            task._executor = types.SimpleNamespace(config_folder=folder)
             Path(folder, "batch.json").write_text(
                 '{"batches":[{"id":"b1","name":"日常（上午）","items":[]}]}', encoding="utf-8")
             self.assertTrue(task.verify())
@@ -383,9 +384,9 @@ class LoopSettingsTest(unittest.TestCase):
         from ok.util.config import Config
         from src.tasks.verify.battle import VerifyLoopConfig
 
-        task = VerifyLoopConfig(types.SimpleNamespace(scene=None), None)
-        task.log_info = Mock()
         with tempfile.TemporaryDirectory() as folder, patch.object(Config, "config_folder", folder):
+            task = VerifyLoopConfig(types.SimpleNamespace(scene=None, config_folder=folder), None)
+            task.log_info = Mock()
             path = Path(folder, "ExploreRaidLoopTask.json")
             for config, expected in (
                 (None, True),
@@ -407,16 +408,18 @@ class LoopSettingsTest(unittest.TestCase):
     def test_zero_ticket_threshold_and_zero_rest_are_honored(self):
         from src.tasks.ExploreRaidLoopTask import ExploreRaidLoopTask
 
-        task = ExploreRaidLoopTask(types.SimpleNamespace(scene=None), None)
+        app = types.SimpleNamespace()
+        task = ExploreRaidLoopTask(types.SimpleNamespace(scene=None), app)
         task.config = {"Tickets": 0, "Long Rest Minutes": 0, "Daily Active Hours": 1}
         task._tickets_ocr_now = Mock(return_value=0)
         task.log_info = Mock()
         self.assertTrue(task._explore_stop_check(float("inf")))
         self.assertEqual(task._explore_stop_reason, "full")
         now = datetime(2026, 1, 4, 12)
-        task._SCHEDULE_STATE = {"date": now.date(), "active": 3600}
+        state = task._schedule_state()
+        state.update(date=now.date(), active=3600)
         self.assertEqual(task.humanize_schedule_blocked(now), (False, ""))
-        self.assertEqual(task._SCHEDULE_STATE["active"], 0)
+        self.assertEqual(app._humanize_schedule_state["active"], 0)
 
 
 @requires_ok

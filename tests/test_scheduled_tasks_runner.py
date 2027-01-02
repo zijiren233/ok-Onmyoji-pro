@@ -6,7 +6,6 @@ from unittest.mock import Mock, patch
 from tests._support import OK_AVAILABLE, requires_ok
 
 if OK_AVAILABLE:
-    from ok import og
     from ok.util.config import Config
 
     from src import scheduler_model as sm
@@ -18,8 +17,8 @@ class ScheduledTasksRunnerTest(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(Config, 'config_folder', folder))
-        self.enterContext(patch.object(og, 'my_app', SimpleNamespace(logged_in=True)))
-        self.runner = ScheduledTasksRunner(SimpleNamespace(scene=None), None)
+        self.app = SimpleNamespace(my_app=SimpleNamespace(logged_in=True, schedule_failed=False))
+        self.runner = ScheduledTasksRunner(SimpleNamespace(scene=None), self.app)
         self.runner._enabled = True
         self.runner.sleep = Mock()  # 启动抖动不进真实等待（用例只验证调度语义）
         self.runner._humanize_reset = Mock()

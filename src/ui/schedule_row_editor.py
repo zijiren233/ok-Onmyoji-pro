@@ -203,6 +203,12 @@ class _RowEditor(MessageBoxBase):
         layout.addWidget(widget)
         return box
 
+    def _config_folder(self):
+        """从宿主页所属 executor 取实例配置目录，无宿主时回退默认目录。"""
+        parent = self._parent_tab
+        executor = getattr(parent, "executor", None) if parent is not None else None
+        return getattr(executor, "config_folder", None) if executor is not None else None
+
     def _reload_profiles(self, select=None):
         combo = self._widgets["profile"]
         row = self._row or {}
@@ -212,12 +218,15 @@ class _RowEditor(MessageBoxBase):
             carry = row.get("profile", "")   # 仍是原任务：回填原档案
         else:
             carry = ""                        # 切换了任务：旧档案对新任务无意义，不带
-        populate_profile_combo(combo, self._widgets["task"].currentText(), carry)
+        populate_profile_combo(combo, self._widgets["task"].currentText(), carry,
+                               config_folder=self._config_folder())
 
     def _profiles(self):
-        from ok.util.config import Config
-        return profile_store(self._widgets["task"].currentText(),
-                             Config.config_folder or "configs")
+        folder = self._config_folder()
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or "configs"
+        return profile_store(self._widgets["task"].currentText(), folder)
 
     def _confirm_profile_name(self, name):
         """重名时确认覆盖，并使用原档案的拼写。取消时返回 None。"""
@@ -291,13 +300,12 @@ class _RowEditor(MessageBoxBase):
         cls = TASK_MAP.get(task_name)
         if cls is None:
             return None
-        parent = self._parent_tab
-        executor = getattr(parent, "executor", None) if parent else None
+        executor = getattr(self._parent_tab, "executor", None) if self._parent_tab else None
         task = executor.get_task_by_class(cls) if executor else None
         if task is not None and getattr(task, "config", None) is not None:
             return dict(task.config)
         # 实例不存在 → 读盘快照（复用配置备份数据层的同一套读取口径）
-        return config_backup.read_task_user_config(cls.__name__)
+        return config_backup.read_task_user_config(cls.__name__, config_folder=self._config_folder())
 
     def _detect_mode(self, cron):
         """按 cron 形态挑可视化模式；识别不了落在「自定义」。

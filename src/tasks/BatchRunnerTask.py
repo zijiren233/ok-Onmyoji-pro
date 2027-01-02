@@ -146,5 +146,9 @@ class BatchRunnerTask(BaseOmjTask):
             return False, "执行异常"
 
     def _config_folder(self):
-        from ok.util.config import Config
-        return Config.config_folder or "configs"
+        # 多开：批次文件读写在实例自己的配置目录；无 executor.config_folder（单测桩）回退框架类属性
+        folder = getattr(self.executor, 'config_folder', None)
+        if not folder:
+            from ok.util.config import Config
+            folder = Config.config_folder or "configs"
+        return folder

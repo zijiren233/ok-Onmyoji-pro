@@ -32,13 +32,14 @@ STATE_FILE = ".deploy_state.json"
 CHINA_PIP_INDEX = "https://mirrors.aliyun.com/pypi/simple"
 
 # 更新/切换版本时严格保留的用户数据与运行时目录（永不覆盖删除）
+# 注意 "ok" 不在保留列表：框架目录已 vendor 进仓库，随版本一起覆盖更新，
+# 并对它做镜像清理，防止老安装里残留上游旧版框架文件
 PRESERVE_TOP_LEVEL = {
     "configs",
     "logs",
     "screenshots",
     "verify_shots",
     "cache",
-    "ok",
     "pyappify",
     ".git",
     ".venv",
@@ -347,6 +348,8 @@ def deploy_ref(root, repo, ref_type, ref, proxy=None, mirror=None, force=True):
             _save_state(root, {**state, "commit": ""})
         copied = _overlay_directory(src_root, root)
         stale = _mirror_delete_stale(src_root, root, os.path.join("assets", "templates"))
+        # ok/ 已 vendor 进仓库：随版本覆盖 + 镜像清理，老安装残留的上游旧框架文件一并清掉
+        stale += _mirror_delete_stale(src_root, root, "ok")
         _stamp_version(root, ref_type, ref)
         new_state = {
             "repo": repo,

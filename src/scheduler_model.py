@@ -207,7 +207,8 @@ def parse_time(s):
 # 防止「读-改-写」交错造成丢更新；写盘用临时文件 + os.replace 原子替换，
 # 读方永远不会看到截断到一半的文件（多开实例各自目录，不存在跨进程写）。
 _lock = threading.RLock()
-_read_cache = {"path": None, "sig": None, "data": None}
+# 按文件路径索引的读缓存：同进程多实例各自读写不同目录的 schedule.json，互不挤兑
+_read_cache = {}  # path -> {"sig": ..., "data": ...}
 
 
 def schedule_file(config_folder=None):
@@ -292,14 +293,15 @@ def load_schedule(use_cache=True, config_folder=None, bootstrap=True):
             # inode 参与签名：os.replace 原子替换后 inode 必变，规避 NTFS 同时钟周期
             # 等长写入时 (mtime, size) 不变导致读到旧缓存
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-            if use_cache and _read_cache["path"] == path and _read_cache["sig"] == sig \
-                    and _read_cache["data"] is not None:
-                return _read_cache["data"]
+            cached = _read_cache.get(path)
+            if use_cache and cached is not None and cached["sig"] == sig \
+                    and cached["data"] is not None:
+                return cached["data"]
             with open(path, "r", encoding="utf-8") as f:
                 import json
                 data = _normalize(json.load(f))
             if use_cache:
-                _read_cache.update({"path": path, "sig": sig, "data": data})
+                _read_cache[path] = {"sig": sig, "data": data}
             return data
         except FileNotFoundError:
             data = _normalize(None)
@@ -310,7 +312,7 @@ def load_schedule(use_cache=True, config_folder=None, bootstrap=True):
             # json.JSONDecodeError 是 ValueError 子类，一并兜住；读失败只影响本次读取，
             # 写侧（mutate_*）会另做解析校验，绝不把读失败当空表写回覆盖原文件
             if use_cache:
-                _read_cache.update({"path": None, "sig": None, "data": None})
+                _read_cache.pop(path, None)
             return _normalize(None)
 
 
@@ -319,7 +321,7 @@ def save_schedule(data, config_folder=None):
     with _lock:
         data = _normalize(data)
         write_json_atomic(path, data)
-        _read_cache.update({"path": None, "sig": None, "data": None})
+        _read_cache.pop(path, None)
     return data
 
 
@@ -336,18 +338,18 @@ def _load_for_mutate(config_folder=None):
         raise RuntimeError(f"schedule.json 解析失败，已阻止覆盖写入（请检查文件或手工备份）：{e}") from e
 
 
-def active_plan(data=None):
+def active_plan(data=None, config_folder=None):
     """当前生效方案（active_id 失效时退回第一个方案）。"""
-    data = data if data is not None else load_schedule()
+    data = data if data is not None else load_schedule(config_folder=config_folder)
     for plan in data["plans"]:
         if plan["id"] == data["active_id"]:
             return plan
     return data["plans"][0]
 
 
-def plan_rows(data=None):
+def plan_rows(data=None, config_folder=None):
     """生效方案的全部行——引擎与面板共同的行来源。"""
-    return active_plan(data)["rows"]
+    return active_plan(data, config_folder=config_folder)["rows"]
 
 
 def mutate_schedule(mutator, config_folder=None):
@@ -370,7 +372,8 @@ def mutate_rows(mutator, config_folder=None):
     return mutate_schedule(_apply, config_folder)
 
 
-def update_row_in_plan(plan_id, row_id, patch, *, expected=None, running_since=None):
+def update_row_in_plan(plan_id, row_id, patch, *, expected=None, running_since=None,
+                       config_folder=None):
     """领取行时核对当前方案与快照。写回结果时核对该次运行的开始时间和状态。"""
     updated = False
 
@@ -389,24 +392,24 @@ def update_row_in_plan(plan_id, row_id, patch, *, expected=None, running_since=N
                 updated = True
                 return
 
-    mutate_schedule(_apply)
+    mutate_schedule(_apply, config_folder)
     return updated
 
 
 # ==================== 方案操作 ====================
 
-def add_plan(name, rows=None):
+def add_plan(name, rows=None, config_folder=None):
     """新建方案（可选带初始行）；不改变当前生效方案，返回新方案。"""
     plan = default_plan(str(name).strip() or "未命名方案")
     if rows:
         plan["rows"] = [dict(r) for r in rows]
-    mutate_schedule(lambda data: data["plans"].append(plan))
+    mutate_schedule(lambda data: data["plans"].append(plan), config_folder)
     return plan
 
 
-def copy_plan(plan_id, name):
+def copy_plan(plan_id, name, config_folder=None):
     """复制方案：行运行状态清零、行 id 重新生成，返回新方案（源不存在返回 None）。"""
-    source = next((p for p in load_schedule()["plans"] if p.get("id") == plan_id), None)
+    source = next((p for p in load_schedule(config_folder=config_folder)["plans"] if p.get("id") == plan_id), None)
     if source is None:
         return None
     plan = default_plan(str(name).strip() or f"{source['name']} 副本")
@@ -416,11 +419,11 @@ def copy_plan(plan_id, name):
         for key in ("last_run", "next_run", "last_status", "last_message"):
             new_row[key] = ""                      # 副本不继承排期/结果，启用行等切换时重算
         plan["rows"].append(new_row)
-    mutate_schedule(lambda data: data["plans"].append(plan))
+    mutate_schedule(lambda data: data["plans"].append(plan), config_folder)
     return plan
 
 
-def rename_plan(plan_id, name):
+def rename_plan(plan_id, name, config_folder=None):
     """重命名方案（空白名忽略）。"""
 
     def _apply(data):
@@ -428,10 +431,10 @@ def rename_plan(plan_id, name):
             if plan["id"] == plan_id and str(name).strip():
                 plan["name"] = str(name).strip()
 
-    mutate_schedule(_apply)
+    mutate_schedule(_apply, config_folder)
 
 
-def delete_plan(plan_id):
+def delete_plan(plan_id, config_folder=None):
     """删除方案；删的是生效方案则顺延激活第一个，全删光则重建空的「默认方案」。
 
     顺延激活与手动切换同一语义：新生效方案启用行的 next_run 从现在重算——
@@ -447,7 +450,7 @@ def delete_plan(plan_id):
             data["active_id"] = data["plans"][0]["id"]
             _recompute_active_rows(data, now)
 
-    mutate_schedule(_apply)
+    mutate_schedule(_apply, config_folder)
 
 
 def _recompute_active_rows(data, now):
@@ -470,20 +473,20 @@ def set_active_plan(plan_id, config_folder=None):
 
 # ==================== 行操作（作用于生效方案） ====================
 
-def add_row(row):
+def add_row(row, config_folder=None):
     """向生效方案追加一行（自动补默认字段与全库唯一 id）。"""
     merged = default_row()
     merged.update({k: v for k, v in row.items() if k in merged})
     existing = {r.get("id")
-                for plan in load_schedule(use_cache=False)["plans"]
+                for plan in load_schedule(use_cache=False, config_folder=config_folder)["plans"]
                 for r in plan.get("rows", []) if isinstance(r, dict)}
     while merged["id"] in existing:            # 时间戳 id 曾碰撞（毫秒级批量添加），防重名行互串
         merged["id"] = f"r{uuid.uuid4().hex[:10]}"
-    mutate_rows(lambda rows: rows.append(merged))
+    mutate_rows(lambda rows: rows.append(merged), config_folder)
     return merged
 
 
-def update_row(row_id, patch):
+def update_row(row_id, patch, config_folder=None):
     """按 id 更新生效方案里的一行字段；返回是否命中。"""
 
     def _apply(rows):
@@ -495,20 +498,20 @@ def update_row(row_id, patch):
                 return True
         return False
 
-    data = mutate_rows(_apply)
+    data = mutate_rows(_apply, config_folder)
     return any(r.get("id") == row_id for r in active_plan(data)["rows"])
 
 
-def delete_row(row_id):
+def delete_row(row_id, config_folder=None):
     """按 id 删行；id 已不存在（确认弹窗期间行被删/切方案）时静默无事发生。"""
 
     def _apply(rows):
         rows[:] = [r for r in rows if not (isinstance(r, dict) and r.get("id") == row_id)]
 
-    mutate_rows(_apply)
+    mutate_rows(_apply, config_folder)
 
 
-def run_now(row_id=None):
+def run_now(row_id=None, config_folder=None):
     """把生效方案的一行（或全部启用行）拨到立刻到期：next_run 置为上一分钟。"""
     now = datetime.now() - timedelta(minutes=1)
     stamp = fmt_time(now)
@@ -520,7 +523,7 @@ def run_now(row_id=None):
             if row_id is None or row.get("id") == row_id:
                 row["next_run"] = stamp
 
-    mutate_rows(_apply)
+    mutate_rows(_apply, config_folder)
 
 
 def compute_next_run(row, after=None):

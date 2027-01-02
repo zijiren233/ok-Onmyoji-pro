@@ -28,11 +28,15 @@ from src.ui.common import (parse_task_combo,
 class _ItemEditor(MessageBoxBase):
     """批次项编辑对话框：任务 + 配置档案 + 间隔（逐项自定义任务间隔）。"""
 
-    def __init__(self, parent=None, item=None):
+    def __init__(self, parent=None, item=None, config_folder=None):
         super().__init__(parent)
         self.setWindowTitle("编辑任务" if item else "添加任务")
         self.yesButton.setText("保存")
         self.cancelButton.setText("取消")
+        if config_folder is None:
+            executor = getattr(parent, "executor", None) if parent is not None else None
+            config_folder = getattr(executor, "config_folder", None) if executor is not None else None
+        self._config_folder = config_folder
 
         form = self.viewLayout
         form.setSpacing(8)
@@ -55,7 +59,8 @@ class _ItemEditor(MessageBoxBase):
                 carry = (item or {}).get("profile", "")   # 仍是原任务：回填原档案
             else:
                 carry = ""                                # 切换了任务：旧档案对新任务无意义
-            populate_profile_combo(profile_combo, task_combo.currentText(), carry)
+            populate_profile_combo(profile_combo, task_combo.currentText(), carry,
+                                   config_folder=self._config_folder)
 
         _reload_profiles()
         task_combo.currentTextChanged.connect(lambda _: _reload_profiles())
@@ -86,8 +91,29 @@ class BatchTab(CustomTab):
         super().__init__()
         self.icon = FluentIcon.PLAY
         self._batch_ids = []
-        self.config = Config("BatchTab", {"last_batch": ""})
+        folder = self._config_folder()
+        self._config_folder_bound = folder
+        self.config = Config("BatchTab", {"last_batch": ""}, folder=folder)
         self._setup_ui()
+
+    def _config_folder(self):
+        return getattr(self.executor, 'config_folder', None) if self.executor is not None else None
+
+    @property
+    def executor(self):
+        return getattr(self, '_executor', None)
+
+    @executor.setter
+    def executor(self, value):
+        self._executor = value
+        folder = self._config_folder()
+        # MainWindow 在构造后才注入 executor：目录首次落定时重绑配置并按本实例重载批次
+        if value is not None and folder != getattr(self, '_config_folder_bound', None):
+            self._config_folder_bound = folder
+            self.config = Config("BatchTab", {"last_batch": ""}, folder=folder)
+            if hasattr(self, '_batch_combo') and hasattr(self, '_list'):
+                self._reload_batches()
+                self._reload_items()
 
     def _setup_ui(self):
         header = QWidget()
@@ -190,7 +216,7 @@ class BatchTab(CustomTab):
 
     def _reload_batches(self):
         """批次下拉框同步磁盘数据（信号阻塞期间刷新，不触发切换）。"""
-        data = bm.load_batches()
+        data = bm.load_batches(config_folder=self._config_folder())
         self._batch_ids = [b["id"] for b in data["batches"]]
         combo = self._batch_combo
         combo.blockSignals(True)
@@ -211,7 +237,7 @@ class BatchTab(CustomTab):
         index = self._batch_combo.currentIndex()
         if index < 0 or index >= len(self._batch_ids):
             return None
-        return bm.get_batch(self._batch_ids[index])
+        return bm.get_batch(self._batch_ids[index], config_folder=self._config_folder())
 
     def _add_batch(self):
         default = f"批次 {len(self._batch_ids) + 1}"
@@ -219,7 +245,7 @@ class BatchTab(CustomTab):
         if not name:
             return
         try:
-            batch = bm.add_batch(name)
+            batch = bm.add_batch(name, config_folder=self._config_folder())
         except (ValueError, RuntimeError, OSError) as e:
             # 批次名=档案名须唯一（重名新建/数据损坏在数据层抛错），对话框内提示不外抛
             InfoBar.warning("新建失败", str(e), duration=4000,
@@ -237,7 +263,7 @@ class BatchTab(CustomTab):
         if not name:
             return
         try:
-            batch = bm.copy_batch(source["id"], name)
+            batch = bm.copy_batch(source["id"], name, config_folder=self._config_folder())
         except (ValueError, RuntimeError, OSError) as e:
             InfoBar.warning("复制失败", str(e), duration=4000,
                             position=InfoBarPosition.TOP, parent=self)
@@ -260,7 +286,7 @@ class BatchTab(CustomTab):
         if not name or name == batch["name"]:
             return
         try:
-            bm.rename_batch(batch["id"], name)
+            bm.rename_batch(batch["id"], name, config_folder=self._config_folder())
         except (ValueError, RuntimeError, OSError) as e:
             InfoBar.warning("重命名失败", str(e), duration=4000,
                             position=InfoBarPosition.TOP, parent=self)
@@ -277,8 +303,9 @@ class BatchTab(CustomTab):
         box.cancelButton.setText("取消")
         if box.exec() != QDialog.Accepted:
             return
-        bm.delete_batch(batch["id"])
-        self.config["last_batch"] = bm.load_batches()["batches"][0]["id"]
+        folder = self._config_folder()
+        bm.delete_batch(batch["id"], config_folder=folder)
+        self.config["last_batch"] = bm.load_batches(config_folder=folder)["batches"][0]["id"]
         self._reload_batches()
         self._reload_items()
         InfoBar.success("已删除", "批次与任务项一并清除", duration=2000,
@@ -328,7 +355,7 @@ class BatchTab(CustomTab):
         if batch is None:
             return
         items = [self._item_data(self._list.item(i)) for i in range(self._list.count())]
-        bm.set_items(batch["id"], items)
+        bm.set_items(batch["id"], items, config_folder=self._config_folder())
         # 不能在 rowsMoved 同步栈帧里 clear() 重建列表（Qt 视图尚未结束拖拽处理），
         # 延迟到下一轮事件循环重编序号文案
         QTimer.singleShot(0, self._reload_items)
@@ -337,12 +364,13 @@ class BatchTab(CustomTab):
         batch = self._current_batch()
         if batch is None:
             return
-        dlg = _ItemEditor(parent=self)
+        folder = self._config_folder()
+        dlg = _ItemEditor(parent=self, config_folder=folder)
         if dlg.exec() != QDialog.Accepted:
             return
         items = [self._item_data(self._list.item(i)) for i in range(self._list.count())]
         items.append(dlg.result_item())
-        bm.set_items(batch["id"], items)
+        bm.set_items(batch["id"], items, config_folder=folder)
         self._reload_items()
 
     def _edit_item(self, row):
@@ -354,12 +382,13 @@ class BatchTab(CustomTab):
         batch = self._current_batch()
         if batch is None:
             return
-        dlg = _ItemEditor(parent=self, item=self._item_data(self._list.item(row)))
+        folder = self._config_folder()
+        dlg = _ItemEditor(parent=self, item=self._item_data(self._list.item(row)), config_folder=folder)
         if dlg.exec() != QDialog.Accepted:
             return
         items = [self._item_data(self._list.item(i)) for i in range(self._list.count())]
         items[row] = dlg.result_item()
-        bm.set_items(batch["id"], items)
+        bm.set_items(batch["id"], items, config_folder=folder)
         self._reload_items()
 
     def _delete_selected(self):
@@ -373,7 +402,7 @@ class BatchTab(CustomTab):
             return
         items = [self._item_data(self._list.item(i)) for i in range(self._list.count())]
         items.pop(row)
-        bm.set_items(batch["id"], items)
+        bm.set_items(batch["id"], items, config_folder=self._config_folder())
         self._reload_items()
 
     # ==================== 运行 ====================
@@ -388,22 +417,31 @@ class BatchTab(CustomTab):
             return
         # 启动前校验任务/档案引用：档案被删的项会让批次跑偏，直接拒绝并列出明细
         #（带批次名：项里套「一键多任务」时拦截引用自身的自环）
-        problems = bm.find_batch_problems(batch["items"], batch_name=batch.get("name", ""))
+        problems = bm.find_batch_problems(batch["items"], config_folder=self._config_folder(),
+                                          batch_name=batch.get("name", ""))
         if problems:
             InfoBar.warning("批次存在失效项，未启动", "；".join(problems[:4])
                             + ("…" if len(problems) > 4 else ""),
                             duration=6000, position=InfoBarPosition.TOP, parent=self)
             self._append_log_start_error(batch, problems)
             return
-        from ok import og
         from src.tasks.BatchRunnerTask import BatchRunnerTask
-        task = self.executor.get_task_by_class(BatchRunnerTask) if self.executor else None
+        executor = self.executor
+        task = executor.get_task_by_class(BatchRunnerTask) if executor is not None else None
         if task is None:
             InfoBar.error("找不到执行引擎", "任务「一键多任务」未加载，请重启应用", duration=3000,
                           position=InfoBarPosition.TOP, parent=self)
             return
+        # 经本页 executor 所属语境取启动控制器（同进程多实例隔离，不读全局 og）
+        page_og = getattr(executor, 'og', None)
+        app = getattr(page_og, 'app', None) if page_og is not None else None
+        controller = getattr(app, 'start_controller', None) if app is not None else None
+        if controller is None:
+            InfoBar.error("找不到启动控制器", "应用未就绪，请稍后重试", duration=3000,
+                          position=InfoBarPosition.TOP, parent=self)
+            return
         if getattr(task, "running", False) or getattr(task, "enabled", False) \
-                or og.app.start_controller.is_task_pending(task):
+                or controller.is_task_pending(task):
             InfoBar.warning("一键多任务正在执行", "等当前批次跑完（或停止它）再运行新批次",
                             duration=3000, position=InfoBarPosition.TOP, parent=self)
             return
@@ -412,7 +450,7 @@ class BatchTab(CustomTab):
         task.config["_batch_id"] = batch["id"]
         task.config["_batch"] = batch["name"]
         self._append_log_start(batch)
-        og.app.start_controller.start(task)
+        controller.start(task)
         InfoBar.success("已开始", f"批次「{batch['name']}」将按顺序执行 {len(batch['items'])} 项",
                         duration=2500, position=InfoBarPosition.TOP, parent=self)
 

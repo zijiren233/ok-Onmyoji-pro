@@ -11,9 +11,10 @@ from unittest import skipUnless
 
 
 def _load_framework():
-    if find_spec("ok") is None and (local_app_data := os.environ.get("LOCALAPPDATA")):
+    need_path = find_spec("ok") is None or find_spec("pyappify") is None
+    if need_path and (local_app_data := os.environ.get("LOCALAPPDATA")):
         installed = Path(local_app_data) / "ok-Onmyoji" / "data" / "apps" / "ok-Onmyoji" / "working"
-        if (installed / "ok").is_dir():
+        if (installed / "ok").is_dir() or (installed / "pyappify").is_dir():
             sys.path.append(str(installed))
     return import_module("ok") if find_spec("ok") else None
 

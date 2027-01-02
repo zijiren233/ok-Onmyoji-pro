@@ -62,8 +62,19 @@ class HumanizeMixin:
 
     # ---------- 宏观作息 ----------
     # Rest Window：夜间休息窗（如 "2:00-8:00"，支持跨夜）；Daily Active Hours：每日活跃时长上限（小时，0=不限），
-    # 达上限后休息 Long Rest Minutes 分钟并清零累计；状态在进程内通过 _SCHEDULE_STATE 跨任务共享。
-    _SCHEDULE_STATE = {'date': None, 'active': 0.0, 'rest_until': None, 'rest_why': ''}
+    # 达上限后休息 Long Rest Minutes 分钟并清零累计；状态挂在所属实例 App 上跨任务共享（多开互不串扰）。
+
+    def _schedule_state(self):
+        """作息共享状态：首次访问时在所属实例 App 上初始化完整结构；
+        无 App 构造（测试/工具场景）退回任务实例属性，保持原容忍语义。"""
+        initial = {'date': None, 'active': 0.0, 'rest_until': None, 'rest_why': ''}
+        owner = getattr(self, '_app', None)
+        if owner is None:
+            owner = self
+        state = getattr(owner, '_humanize_schedule_state', None)
+        if state is None:
+            state = owner._humanize_schedule_state = dict(initial)
+        return state
 
     # 庭院闲逛（空地随机点击让角色走动）已删除：主页乱点会导致位移、还可能误触
     # 附近入口；摸鱼只保留不动地面的动作
@@ -254,8 +265,8 @@ class HumanizeMixin:
         return (h1, m1), (h2, m2)
 
     def _record_active(self, seconds):
-        """把本次运行时长计入当天活跃累计（跨任务实例共享 _SCHEDULE_STATE）。"""
-        state = self._SCHEDULE_STATE
+        """把本次运行时长计入当天活跃累计（本实例 App 上跨任务实例共享）。"""
+        state = self._schedule_state()
         today = datetime.now().date()
         if state['date'] != today:
             state['date'] = today
@@ -270,9 +281,9 @@ class HumanizeMixin:
 
     def _schedule_wake(self, now=None):
         """计算当前是否应进入作息休息，返回 (唤醒时间 datetime 或 None, 原因文本)。
-        触发每日活跃上限时会清零当日累计并将长休截止时间与原因写入 _SCHEDULE_STATE，跨午夜不中断。"""
+        触发每日活跃上限时会清零当日累计并将长休截止时间与原因写入作息状态，跨午夜不中断。"""
         now = now or datetime.now()
-        state = self._SCHEDULE_STATE
+        state = self._schedule_state()
         today = now.date()
         if state['date'] != today:
             state['date'] = today
@@ -296,7 +307,7 @@ class HumanizeMixin:
         if rest_until is not None and rest_until > now and (wake is None or rest_until > wake):
             wake, why = rest_until, state.get('rest_why') or '当日活跃已满，长休息'
         limit = self._num_config("Daily Active Hours", 0)
-        if limit > 0 and self._SCHEDULE_STATE['active'] >= limit * 3600:
+        if limit > 0 and state['active'] >= limit * 3600:
             minutes = max(0.0, self._num_config("Long Rest Minutes", 120))
             until = now + timedelta(minutes=minutes)
             state['active'] = 0.0

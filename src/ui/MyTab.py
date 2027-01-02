@@ -1,11 +1,9 @@
-"""「多开助手」页：按名字管理多开窗口（列出 / 新建 / 打开 / 改名 / 删除）。
+"""「多开助手」页：按名字管理多开窗口（列出 / 新建 / 打开 / 停止 / 改名 / 删除）。
 
-一实例一进程，配置落各自的 configs 目录、互不影响；编号只是目录名，给人看的是名字
-（窗口标题「ok-Onmyoji · 名字」）。数据与运行锁在 src/instances.py，本页只管界面：
-运行状态每秒从命名互斥量读一次——进程退出即自动变回「未启动」，不需要谁通知谁。
+每个总控窗里的实例 UI 都带这一页（custom_tabs），管理的是壳内全部实例：数据层
+（目录/名字/回收站）在 src/instances.py，运行态在同进程壳的注册表里（不再轮询
+进程与互斥量——本页属于哪个实例由 executor 的 config.instance_id 给出）。
 """
-import time
-
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
@@ -17,19 +15,15 @@ from qfluentwidgets import (
 
 from ok.gui.widget.CustomTab import CustomTab
 from src import instances
-from src.config import config
 from src.ui.common import prompt_name
 
 REFRESH_MS = 1000
-# 启动后这么长时间内退出才报「启动失败」；之后的退出是正常关闭或运行中出了别的事
-LAUNCH_FAIL_WINDOW = 15
 
 # 各运行状态的行内文案：(状态标签, 按钮文字)；按钮隐藏的状态文字为空
 _STATE_TEXT = {
     'current': ('当前窗口', ''),
     'running': ('运行中', '切换过去'),
-    'starting': ('启动中…', '启动中…'),
-    'stopped': ('未启动', '打开'),
+    'stopped': ('未启动', '启动'),
 }
 
 
@@ -38,15 +32,35 @@ class MyTab(CustomTab):
     def __init__(self):
         super().__init__()
         self.icon = FluentIcon.FLAG
-        self.current_id = config.get('instance_id', 1)
-        self._procs = {}       # 本窗口启动的子进程 {编号: Popen}：用来发现「一启动就退出」
-        self._proc_starts = {}  # 各自的启动时刻：区分启动失败与之后的正常关闭/异常退出
+        self._current_id = None
         self._rows = {}        # {编号: 行内动态控件}
         self._setup_ui()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(REFRESH_MS)
         self._refresh()
+
+    @property
+    def current_id(self):
+        # custom_tabs 由 MainWindow 在构造后注入 executor：按需读所属实例编号
+        executor = self.executor
+        if executor is not None and getattr(executor, 'config', None):
+            return executor.config.get('instance_id', 1)
+        return self._current_id if self._current_id is not None else 1
+
+    @current_id.setter
+    def current_id(self, value):
+        self._current_id = value
+
+    @property
+    def executor(self):
+        return getattr(self, '_executor', None)
+
+    @executor.setter
+    def executor(self, value):
+        self._executor = value
+        if value is not None and hasattr(self, '_rows') and self.isVisible():
+            self._refresh()
 
     @property
     def name(self):
@@ -56,10 +70,23 @@ class MyTab(CustomTab):
         super().showEvent(event)
         self._refresh()          # 切到本页立刻对一次账，不等下一个整秒
 
-    def _tick(self):
-        """定时对账只在本页显示时做：实例名文件每秒读一遍没有意义，页面收在后面时不读盘。"""
-        if self.isVisible():
-            self._refresh()
+    def _shell(self):
+        from src.shell import shell_app
+        return shell_app.shell_window()
+
+    def _states(self, insts):
+        """各实例的运行状态：current=本页所属 / running=壳内已加载 / stopped=未加载。"""
+        shell = self._shell()
+        states = {}
+        for inst in insts:
+            if inst.id == self.current_id:
+                state = 'current'
+            elif shell is not None and shell._tracks.get(inst.id, {}).get('runtime') is not None:
+                state = 'running'
+            else:
+                state = 'stopped'
+            states[inst.id] = state
+        return states
 
     def _setup_ui(self):
         header = QWidget()
@@ -67,7 +94,8 @@ class MyTab(CustomTab):
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(8)
         header_layout.addWidget(TitleLabel("多开助手"))
-        intro = BodyLabel("每个账号使用独立窗口。设置、计划任务和日志按窗口保存。双击桌面图标打开的就是总控窗：全部窗口收进 Tab，可拖出成独立浮窗。")
+        intro = BodyLabel("每个账号一个 Tab：数据与任务配置按窗口各自保存，都跑在同一个总控窗里。"
+                          "双击桌面图标打开的就是总控窗，这里可以新建、切换、停止和删除窗口。")
         intro.setWordWrap(True)
         header_layout.addWidget(intro)
 
@@ -83,10 +111,6 @@ class MyTab(CustomTab):
         self.create_btn = PrimaryPushButton(FluentIcon.ADD, "新建并打开")
         self.create_btn.clicked.connect(self._create)
         row.addWidget(self.create_btn)
-        self.shell_btn = PushButton(FluentIcon.LAYOUT, "总控窗")
-        self.shell_btn.setToolTip("单窗口多 Tab 管理全部窗口，Tab 可拖出成独立浮窗")
-        self.shell_btn.clicked.connect(self._open_shell)
-        row.addWidget(self.shell_btn)
         header_layout.addWidget(controls)
         self.add_widget(header)
 
@@ -98,49 +122,9 @@ class MyTab(CustomTab):
 
     # ---------- 列表渲染 ----------
 
-    def _states(self, insts):
-        """各实例的运行状态：current=本窗口 / running=别的进程在跑 / starting=正在启动 /
-        stopped=未启动。"""
-        states = {}
-        for inst in insts:
-            if inst.id == self.current_id:
-                state = 'current'
-            elif instances.is_instance_live(inst.id):
-                state = 'running'
-            elif inst.id in self._procs or instances.is_instance_running(inst.id):
-                state = 'starting'       # 本窗口刚启动，或别的窗口正在启动（启动位被占）
-            else:
-                state = 'stopped'
-            states[inst.id] = state
-        return states
-
     def _refresh(self):
-        """每秒对账：启动中的实例等到它拿到锁（或进程退出）就放掉启动位；实例有增删、
-        改名（含别的窗口做的）就重建列表，否则只更新状态变了的行。"""
+        """每秒对账：实例有增删、改名（含别的 Tab 做的）就重建列表，否则只更新状态变了的行。"""
         try:
-            for instance_id in list(self._procs):
-                proc = self._procs[instance_id]
-                code = proc.poll()
-                if code is None and not instances.is_instance_live(instance_id):
-                    continue
-                del self._procs[instance_id]
-                started = self._proc_starts.pop(instance_id, None)
-                instances.end_starting(instance_id)
-                if code not in (None, 0):
-                    name = instances.load_instance_name(instance_id)
-                    if code == 2:
-                        # 守卫拦下的重复启动（极窄竞态：点开瞬间它被别处拉起），提示不同
-                        InfoBar.warning("已经在运行", f"窗口「{name}」刚刚已在别处打开，"
-                                        "请从任务栏切换过去",
-                                        position=InfoBarPosition.TOP, duration=5000, parent=self)
-                    elif started is not None and time.monotonic() - started < LAUNCH_FAIL_WINDOW:
-                        self.logger.error(f"实例 #{instance_id} 启动后即退出，代码 {code}")
-                        InfoBar.error("启动失败", f"窗口「{name}」打开后马上退出了（代码 {code}），"
-                                      f"原因见 logs/{instance_id}/ok-script.log",
-                                      position=InfoBarPosition.TOP, duration=8000, parent=self)
-                    else:
-                        # 跑了一阵之后才退出（正常关闭代码是 0，走不到这里）：不是启动失败
-                        self.logger.info(f"实例 #{instance_id} 的窗口已退出（代码 {code}）")
             insts = instances.list_instances()
             states = self._states(insts)
             rows = self._rows
@@ -152,6 +136,10 @@ class MyTab(CustomTab):
                 self._apply(rows[instance_id], state)
         except Exception as e:       # 对账失败不能让定时器槽断掉，下一拍再试
             self.logger.error(f"多开列表刷新失败：{e}")
+
+    def _tick(self):
+        if self.isVisible():
+            self._refresh()
 
     def _rebuild(self, insts, states):
         while self._rows_layout.count():
@@ -185,6 +173,9 @@ class MyTab(CustomTab):
         open_btn = PushButton("")
         open_btn.clicked.connect(lambda _, i=inst.id: self._open(i))
         layout.addWidget(open_btn)
+        stop_btn = PushButton("停止")
+        stop_btn.clicked.connect(lambda _, i=inst.id: self._stop(i))
+        layout.addWidget(stop_btn)
         rename_btn = TransparentToolButton(FluentIcon.EDIT)
         rename_btn.clicked.connect(lambda _, i=inst.id: self._rename(i))
         layout.addWidget(rename_btn)
@@ -193,7 +184,7 @@ class MyTab(CustomTab):
         delete_btn.setVisible(inst.id != 1)
         layout.addWidget(delete_btn)
         return {'inst': inst, 'card': card, 'title': title, 'status': status, 'open': open_btn,
-                'rename': rename_btn, 'delete': delete_btn, 'state': None}
+                'stop': stop_btn, 'rename': rename_btn, 'delete': delete_btn, 'state': None}
 
     def _apply(self, row, state):
         """把运行状态落到行上：状态文字、按钮文字与可用性。状态没变则不动。"""
@@ -210,13 +201,12 @@ class MyTab(CustomTab):
             row['status'].setTextColor(QColor(0, 0, 0, 150), QColor(255, 255, 255, 150))
         row['open'].setText(open_text)
         row['open'].setVisible(bool(open_text))
-        row['open'].setEnabled(state != 'starting')
-        # 运行中的窗口标题还是旧名字，改了名会对不上：先关掉再改；本窗口自己改名是即时生效的
-        locked = state in ('running', 'starting')
-        row['rename'].setEnabled(not locked)
-        row['rename'].setToolTip('改名' if not locked else '这个窗口正在运行，先关掉它再改名')
+        # 运行中的窗口改名后会即时换标题（壳内同步），随时可改
+        row['rename'].setEnabled(True)
+        row['rename'].setToolTip('改名')
         row['delete'].setEnabled(state == 'stopped')
-        row['delete'].setToolTip('删除' if state == 'stopped' else '这个窗口正在运行，先关掉它再删除')
+        row['delete'].setToolTip('删除' if state == 'stopped' else '这个窗口正在运行，先停止再删除')
+        row['stop'].setVisible(state == 'running')
 
     # ---------- 操作 ----------
 
@@ -233,51 +223,33 @@ class MyTab(CustomTab):
             return
         self.name_edit.clear()
         self.logger.info(f"新建实例 #{inst.id}：{inst.name}")
-        self._launch(inst)
-
-    def _launch(self, inst):
-        """启动一个未在运行的实例：先占启动位（别的窗口这期间不会重复启动），再拉起进程。"""
-        if not instances.begin_starting(inst.id):
-            InfoBar.warning("正在启动", f"窗口「{inst.name}」已经在打开了，稍等片刻",
-                            position=InfoBarPosition.TOP, duration=3000, parent=self)
-            return
-        try:
-            proc = instances.launch_instance(inst.id)
-        except OSError as e:
-            instances.end_starting(inst.id)
-            InfoBar.error("启动失败", str(e), position=InfoBarPosition.TOP, duration=5000, parent=self)
-            return
-        self._procs[inst.id] = proc
-        self._proc_starts[inst.id] = time.monotonic()
-        self.logger.info(f"启动实例 #{inst.id}：{inst.name}")
-        # 先对账：一启动就退出的直接报失败，不再报「正在打开」
+        shell = self._shell()
+        if shell is not None:
+            shell._add_instance(inst.id)
+            shell.start_instance(inst.id)
+            shell.focus_instance(inst.id)
         self._refresh()
-        if inst.id in self._procs:
-            InfoBar.success("正在打开", f"窗口「{inst.name}」正在启动…",
-                            position=InfoBarPosition.TOP, duration=2500, parent=self)
-
-    def _open_shell(self):
-        """打开总控窗（单窗口多 Tab 管理全部窗口）；已在跑时它自己会激活既有窗口后退出。"""
-        try:
-            instances.launch_shell()
-        except OSError as e:
-            InfoBar.error("打开失败", str(e), position=InfoBarPosition.TOP, duration=5000, parent=self)
-            return
-        self.logger.info("打开总控窗")
 
     def _open(self, instance_id):
-        row = self._rows[instance_id]
-        # 点下去那一刻再核一次锁：行上的状态最多是一秒前的，别拿旧状态去起第二个进程；
-        # 未运行时的重复启动由启动位互斥量仲裁（_launch 里占不到会提示「正在启动」）
-        if instances.is_instance_live(instance_id):
-            if instances.activate_instance(instance_id):
-                self.logger.info(f"切到实例 #{instance_id} 的窗口")
-            else:
-                InfoBar.info("已在运行", f"窗口「{row['inst'].name}」已经在运行"
-                                          "（可能还在启动），请从任务栏切换过去",
-                             position=InfoBarPosition.TOP, duration=4000, parent=self)
-        elif row['state'] == 'stopped':
-            self._launch(row['inst'])
+        shell = self._shell()
+        if shell is None:
+            return
+        row = self._rows.get(instance_id)
+        if shell._tracks.get(instance_id, {}).get('runtime') is not None:
+            shell.focus_instance(instance_id)
+            self.logger.info(f"切到实例 #{instance_id} 的 Tab")
+        elif row is not None and row['state'] == 'stopped':
+            shell.start_instance(instance_id)
+            shell.focus_instance(instance_id)
+            self.logger.info(f"启动实例 #{instance_id}")
+
+    def _stop(self, instance_id):
+        shell = self._shell()
+        if shell is None:
+            return
+        shell.stop_instance(instance_id)
+        self.logger.info(f"停止实例 #{instance_id}")
+        self._refresh()
 
     def _rename(self, instance_id):
         row = self._rows[instance_id]
@@ -293,27 +265,14 @@ class MyTab(CustomTab):
         try:
             inst = instances.rename_instance(instance_id, name)
         except (OSError, ValueError) as e:
-            # 对话框关掉之后的变数：名字被别的窗口抢注、它刚被启动（数据层按锁拒）、盘上出错
             InfoBar.error("改名失败", str(e), position=InfoBarPosition.TOP, duration=4000, parent=self)
             return
         self.logger.info(f"实例 #{instance_id} 改名：{current} → {inst.name}")
-        if instance_id == self.current_id:
-            self._retitle(inst.name)
+        # 壳内即时同步：Dock 标题、占位页、运行中的窗口标题（gui_title）一起换
+        shell = self._shell()
+        if shell is not None:
+            shell.refresh_name(instance_id)
         self._refresh()
-
-    def _retitle(self, name):
-        """本窗口自己改名：标题即时换新。框架只在启动时读一次 gui_title 来设窗口标题与
-        标题栏，这两处手动改；启动条的按钮文字每秒重读 gui_title，改字典即可。"""
-        from ok import og
-        old = config.get('gui_title') or ''
-        new = instances.window_title(name)
-        window = getattr(og.app, 'main_window', None)
-        if window is not None:
-            full = window.windowTitle()
-            if full.startswith(old):        # 标题后面还带着版本号等后缀，只换前半段
-                window.setWindowTitle(new + full[len(old):])
-            window.title_bar.set_title(new)
-        config['gui_title'] = new
 
     def _delete(self, instance_id):
         row = self._rows[instance_id]
@@ -335,6 +294,9 @@ class MyTab(CustomTab):
             self.logger.info(f"删除实例 #{instance_id}：{name}（已进回收站）")
             InfoBar.success("已删除", f"窗口「{name}」的全部设置已放进回收站",
                             position=InfoBarPosition.TOP, duration=4000, parent=self)
+            shell = self._shell()
+            if shell is not None:
+                shell._drop_instance_track(instance_id)
         else:
             InfoBar.error("删除失败", "目录还在原处，请先关掉正在使用它的程序再试",
                           position=InfoBarPosition.TOP, duration=6000, parent=self)

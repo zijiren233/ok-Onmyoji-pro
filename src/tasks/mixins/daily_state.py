@@ -8,11 +8,9 @@ from src.config_store import write_json_atomic
 class DailyStateMixin:
     """按游戏日期和调用方指定的字段（如版本）匹配存档。"""
 
-    @staticmethod
-    def day_state_path(name):
-        """<配置目录>/name（延迟读取 Config.config_folder：多开子目录在实例启动后才定）。"""
-        from ok.util.config import Config
-        return os.path.join(Config.config_folder, name)
+    def day_state_path(self, name):
+        """<配置目录>/name（多开：落在任务所属实例自己的配置目录）。"""
+        return os.path.join(self.executor.config_folder, name)
 
     @staticmethod
     def load_day_state(path, day, **stamp):

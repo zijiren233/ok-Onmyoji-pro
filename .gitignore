@@ -18,9 +18,7 @@ ok_tasks/
 *$py.class
 configs/
 paddle_model/
-ok/
 *.dat
-ok
 md5.txt
 update.bat
 click_screenshots/
@@ -76,5 +74,7 @@ site/
 
 # 流程图 PNG 是构建产物：由 tools/export_flowcharts.py 从任务源码随时再生，不入库
 docs/flowcharts/
-  
-cache/  
+
+cache/
+.zcode/
+

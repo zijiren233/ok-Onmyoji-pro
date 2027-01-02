@@ -74,13 +74,20 @@ def make_bottom_right_black(frame):
         return frame
 
 
-config = {
+def make_config(instance_id, **overrides):
+    """构造一个实例的完整配置字典（嵌套结构各自独立，多实例互不污染）。
+
+    同进程嵌入模式（总控窗）每个实例调一次；headless 单实例路径继续用模块级 config。
+    overrides 里 config_logger=False 表示运行时不再配置全局日志（壳进程已配置过）。
+    """
+    instance_name = load_instance_name(instance_id)
+    cfg = {
     'check_mutex': False,
     'custom_tasks': True,  # 允许创建和编辑自定义任务
     'debug': False,
     'use_gui': True,
-    'config_folder': _instance_config_folder(_instance_id),  # 多开时各自使用 configs/instance_N
-    'instance_id': _instance_id,  # 多开实例编号，用于日志等分目录
+    'config_folder': _instance_config_folder(instance_id),  # 多开时各自使用 configs/instance_N
+    'instance_id': instance_id,  # 多开实例编号，用于日志等分目录
     'global_configs': [coop_invite_config],
     # 'screenshot_processor': make_bottom_right_black,  # 需要遮挡右下角 UID 时启用
     'gui_icon': 'icons/icon.png',
@@ -131,7 +138,7 @@ config = {
     'custom_tabs': [['src.ui.MyTab', 'MyTab'], ['src.ui.ScheduleTab', 'ScheduleTab'],
                     ['src.ui.BatchTab', 'BatchTab'], ['src.ui.BackupTab', 'BackupTab'],
                     ['src.ui.UpdateTab', 'UpdateTab']],
-    'gui_title': window_title(_instance_name),
+    'gui_title': window_title(instance_name),
     'template_matching': {
         'coco_feature_json': os.path.join('assets', 'coco_annotations.json'),
         'default_horizontal_variance': 0.002,
@@ -201,4 +208,10 @@ config = {
         # ["src.tasks.AutoRecover", "AutoRecover"],
         # ["src.tasks.AutoLoginTask", "AutoLoginTask"],
     ],
-}
+    }
+    cfg.update(overrides)
+    return cfg
+
+
+# headless 单实例路径与既有测试的兼容入口（嵌入模式走 make_config）
+config = make_config(_get_instance_id())

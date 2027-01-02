@@ -4,6 +4,7 @@
 徽标由收藏补丁的过滤链自动叠加。拼音数据来自 src/ui/pinyin_data.py（静态表，
 语料外的字退化为子串匹配）。
 """
+from contextvars import ContextVar
 import re
 
 from PySide6.QtCore import Qt, QTimer
@@ -18,7 +19,8 @@ logger = Logger.get_logger(__name__)
 SEARCH_DEBOUNCE_MS = 250
 _ASCII_ALNUM = re.compile(r'[0-9a-z]')
 
-_state = {'text': ''}
+# 过滤调用链中传递当前 TasksPage 实例的搜索词，避免模块级状态在多实例间串台
+_search_query_ctx = ContextVar('tasks_page_search_query', default='')
 _keys_cache = {}
 
 
@@ -93,19 +95,30 @@ def install_search_patch():
     page_cls._search_patched = True
 
     previous_matches = TP.matches_filter   # 安装顺序在收藏补丁之后 → 其叠加版
+    previous_apply_filter = page_cls._apply_filter  # 安装顺序在收藏补丁之后 → 含收藏重排
 
     def matches_filter_with_search(task, key, is_trigger):
         if not previous_matches(task, key, is_trigger):
             return False
-        if _state['text']:
-            return search_match(task, _state['text'])
+        query = _search_query_ctx.get()
+        if query:
+            return search_match(task, query)
         return True
+
+    def apply_filter_with_search(self):
+        # 搜索词跟随本页实例（self._search_text），同进程多实例过滤互不串台
+        token = _search_query_ctx.set(getattr(self, '_search_text', ''))
+        try:
+            previous_apply_filter(self)
+        finally:
+            _search_query_ctx.reset(token)
 
     TP.matches_filter = matches_filter_with_search
 
     original_init = page_cls.__init__
 
     def init_with_search(self, *args, **kwargs):
+        self._search_text = ''
         original_init(self, *args, **kwargs)
         self._search_debounce = QTimer(self)
         self._search_debounce.setSingleShot(True)
@@ -127,10 +140,11 @@ def install_search_patch():
 
     def set_search_text(self, text):
         text = (text or '').strip()
-        if text == _state['text']:
+        if text == getattr(self, '_search_text', ''):
             return
-        _state['text'] = text
+        self._search_text = text
         self._apply_filter()
 
     page_cls.__init__ = init_with_search
     page_cls.set_search_text = set_search_text
+    page_cls._apply_filter = apply_filter_with_search

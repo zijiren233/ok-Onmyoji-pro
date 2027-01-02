@@ -110,14 +110,15 @@ def run_probe(project, *, config_dir=None, instance=1):
     if instance < 1 or not (project / 'src' / 'bootstrap.py').is_file():
         raise ValueError('需要有效的项目目录和正整数实例编号')
     framework = None
+    from importlib.util import find_spec
     if not (project / 'ok').is_dir():
-        from importlib.util import find_spec
         spec = find_spec('ok')
         if spec and spec.origin:
             framework = Path(spec.origin).resolve().parent.parent
-        elif local := os.environ.get('LOCALAPPDATA'):
+    if framework is None and find_spec('pyappify') is None:
+        if local := os.environ.get('LOCALAPPDATA'):
             installed = Path(local) / 'ok-Onmyoji/data/apps/ok-Onmyoji/working'
-            if (installed / 'ok').is_dir():
+            if (installed / 'pyappify').is_dir() or (not (project / 'ok').is_dir() and (installed / 'ok').is_dir()):
                 framework = installed
     with tempfile.TemporaryDirectory(prefix='ok-probe-') as name:
         root = Path(name).resolve()
