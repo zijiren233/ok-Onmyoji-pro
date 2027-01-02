@@ -503,6 +503,7 @@ def install_ui_patches():
         ("src.ui.log_patch", "install_log_patches", "日志显示"),
         ("src.ui.diagnosis_patch", "install_diagnosis_patch", "诊断页复制路径"),
         ("src.ui.screenshot_patch", "install_screenshot_retention_patch", "截图保留策略"),
+        ("src.embed_awareness", "install_embed_awareness", "总控窗收编自适配"),
     ]
     for module_name, func_name, label in installers:
         try:

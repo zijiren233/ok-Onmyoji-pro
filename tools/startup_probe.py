@@ -162,6 +162,15 @@ def run_probe(project, *, config_dir=None, instance=1):
         return json.loads((root / 'result.json').read_text(encoding='utf-8'))
 
 
+def _shell_binding_available():
+    """总控窗（main.py --shell）的 dock 绑定是否装好：缺包只提示，不算启动失败。"""
+    try:
+        import PySide6QtAds  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project-root', type=Path, default=Path(__file__).resolve().parents[1])
@@ -169,5 +178,6 @@ if __name__ == '__main__':
     parser.add_argument('--instance', type=int, default=1)
     args = parser.parse_args()
     counts = run_probe(args.project_root, config_dir=args.config_dir, instance=args.instance)
+    shell_note = '总控窗依赖齐' if _shell_binding_available() else '缺 PySide6-QtAds（总控窗不可用）'
     print(f"离线启动检查通过：{counts['onetime_tasks']} 个手动任务，"
-          f"{counts['trigger_tasks']} 个后台任务；截图保留策略通过。")
+          f"{counts['trigger_tasks']} 个后台任务；截图保留策略通过；{shell_note}。")

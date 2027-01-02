@@ -83,6 +83,10 @@ class MyTab(CustomTab):
         self.create_btn = PrimaryPushButton(FluentIcon.ADD, "新建并打开")
         self.create_btn.clicked.connect(self._create)
         row.addWidget(self.create_btn)
+        self.shell_btn = PushButton(FluentIcon.LAYOUT, "总控窗")
+        self.shell_btn.setToolTip("单窗口多 Tab 管理全部窗口，Tab 可拖出成独立浮窗")
+        self.shell_btn.clicked.connect(self._open_shell)
+        row.addWidget(self.shell_btn)
         header_layout.addWidget(controls)
         self.add_widget(header)
 
@@ -251,6 +255,15 @@ class MyTab(CustomTab):
         if inst.id in self._procs:
             InfoBar.success("正在打开", f"窗口「{inst.name}」正在启动…",
                             position=InfoBarPosition.TOP, duration=2500, parent=self)
+
+    def _open_shell(self):
+        """打开总控窗（单窗口多 Tab 管理全部窗口）；已在跑时它自己会激活既有窗口后退出。"""
+        try:
+            instances.launch_shell()
+        except OSError as e:
+            InfoBar.error("打开失败", str(e), position=InfoBarPosition.TOP, duration=5000, parent=self)
+            return
+        self.logger.info("打开总控窗")
 
     def _open(self, instance_id):
         row = self._rows[instance_id]

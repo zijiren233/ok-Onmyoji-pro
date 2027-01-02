@@ -181,6 +181,9 @@ shiboken6==6.12.0
 PySide6-Fluent-Widgets==1.11.3
 pysidesix-frameless-window==0.8.2
 
+# 总控窗（main.py --shell）的可拖出/拖回 Tab：Qt Advanced Docking System 的 PySide6 绑定
+PySide6-QtAds==5.1.1.1
+
 pywin32==311
     # via
     #   mcp

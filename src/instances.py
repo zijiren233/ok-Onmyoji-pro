@@ -264,10 +264,38 @@ def _mutex(name):
     return None
 
 
+def _dir_tag():
+    """按安装目录区分互斥量的 tag：装在不同目录的两份程序互不干扰。"""
+    return hashlib.md5(os.path.normcase(os.getcwd()).encode('utf-8')).hexdigest()[:16]
+
+
 def lock_name(instance_id, suffix=''):
-    """互斥量名：按应用目录区分——装在不同目录的两份程序各有各的实例表。"""
-    tag = hashlib.md5(os.path.normcase(os.getcwd()).encode('utf-8')).hexdigest()[:16]
-    return f'Local\\{APP_NAME}-instance-{tag}-{instance_id}{suffix}'
+    """实例的运行锁互斥量名。"""
+    return f'Local\\{APP_NAME}-instance-{_dir_tag()}-{instance_id}{suffix}'
+
+
+def shell_lock_name():
+    """总控窗（单窗口多 Tab 管理全部实例，见 src/shell）的存活互斥量名：实例侧的
+    收编自适配（src/embed_awareness）靠它判断壳是否还活着，壳崩溃时弹回独立窗口。"""
+    return f'Local\\{APP_NAME}-shell-{_dir_tag()}'
+
+
+def is_shell_running():
+    """总控窗是否在跑。"""
+    return _held(shell_lock_name())
+
+
+def hold_shell_lock():
+    """总控窗进程启动时持有自己的存活锁：实例侧的自适配轮询（src/embed_awareness）
+    据此判断壳还活着；锁由进程退出（含崩溃）时系统回收。已被别的总控窗持有返回 False。"""
+    global _shell_lock
+    if _shell_lock is not None or sys.platform != 'win32':
+        return True
+    _shell_lock = _mutex(shell_lock_name())
+    return _shell_lock is not None
+
+
+_shell_lock = None
 
 
 def hold_instance_lock(instance_id, wait=0):
@@ -376,6 +404,19 @@ def launch_instance(instance_id):
         creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
 
 
+def launch_shell():
+    """另起总控窗进程（main.py --shell，见 src/shell）；已在跑时它会激活既有窗口后退出。
+    返回 Popen。找不到程序入口抛 OSError。"""
+    main_py = _entry_script()
+    if not os.path.isfile(main_py):
+        raise OSError(f'未找到程序入口 {main_py}')
+    exe = ensure_disguised_exe() or sys.executable
+    return subprocess.Popen(
+        [exe, main_py, '--shell'],
+        cwd=os.path.dirname(main_py),
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == 'win32' else 0)
+
+
 def _instance_pids(instance_id):
     """正在跑的该实例的进程号：命令行是「本目录的程序入口 [--instance N]」。
 
@@ -393,6 +434,8 @@ def _instance_pids(instance_id):
             continue
         if os.path.basename(str(cmd[1])).lower() not in _ENTRY_NAMES:
             continue
+        if '--shell' in cmd[2:]:
+            continue        # 总控窗（--shell）不是任何实例的进程，别把它认成 1 号
         try:
             script = cmd[1] if os.path.isabs(cmd[1]) else os.path.join(proc.cwd(), cmd[1])
         except Exception:              # 进程已退出 / 无权读它的工作目录
@@ -408,6 +451,42 @@ def _instance_pids(instance_id):
             continue
         pids.add(proc.info['pid'])
     return pids
+
+
+def find_instance_window(instance_id):
+    """运行中的实例的主窗口句柄：按进程找窗口，无所有者里先取标题以应用名开头的最大
+    者（主窗口的原生标题=「应用名 · 名字 版本」），没有标题命中再退回全无主窗里取最大
+    （对话框带所有者，辅助窗口是零尺寸）。找不到返回 0。总控窗收编用——必须认准 Qt
+    主窗口，进程里另有更大的无主覆盖窗，按大小挑会认错。activate_instance 是它的
+    兄弟——同样口径，多一步切前台。"""
+    if sys.platform != 'win32':
+        return 0
+    import win32con
+    import win32gui
+    import win32process
+    pids = _instance_pids(instance_id)
+    if not pids:
+        return 0
+    prefix = window_title('')
+    found = []
+
+    def visit(hwnd, _):
+        try:
+            if win32process.GetWindowThreadProcessId(hwnd)[1] not in pids:
+                return
+            if win32gui.GetWindow(hwnd, win32con.GW_OWNER):
+                return                  # 对话框带所有者；要找的是主窗口
+            left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+            title = win32gui.GetWindowText(hwnd)
+        except Exception:
+            return                      # 枚举途中窗口没了
+        found.append((title.startswith(prefix), (right - left) * (bottom - top), hwnd))
+
+    win32gui.EnumWindows(visit, None)
+    if not found:
+        return 0
+    titled = [entry for entry in found if entry[0]]
+    return max(titled or found, key=lambda entry: entry[1])[2]
 
 
 def activate_instance(instance_id):

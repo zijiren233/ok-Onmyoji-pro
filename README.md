@@ -24,7 +24,7 @@ python -m venv .venv
 
 Windows Graphics Capture 与 PostMessage 支持后台截图和点击。游戏窗口可以被遮挡，请保持窗口在屏幕内且处于非最小化状态。
 
-使用多个账号时，从「多开助手」为每个账号新建独立窗口。窗口标题显示为「工具箱 · 窗口名」。
+使用多个账号时，从「多开助手」为每个账号新建独立窗口。窗口标题显示为「工具箱 · 窗口名」。点「总控窗」把全部窗口收进单窗口的 Tab 里管理：Tab 可拖出成独立浮窗、拖回，关闭 Tab 只是收起窗口（进程照跑），关闭总控窗时全部窗口恢复独立。
 
 [使用指南](docs/index.md) · [开发指南](docs/development.md) · [问题反馈](https://github.com/zijiren233/ok-Onmyoji-pro/issues) · [界面素材库](https://github.com/zijiren233/ok-Onmyoji-assest)
 
