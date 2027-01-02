@@ -5,9 +5,11 @@
 实例进程与输入队列原样独立，壳只负责按当前 Tab 的占位区几何摆放它、切 Tab 时显示/
 隐藏、z 序抬到占位区所在顶层窗口之上——细节与权衡见 src/shell/embed.py。
 
-Tab 的关闭钮只把实例窗口藏起来（进程照跑），从 Tab 条或占位页随时再打开；真正退出
-实例走实例自己的窗口 ✕。壳进程退出时释放全部实例窗口（摘 toolwindow、恢复显示）；
-壳若崩溃，实例侧的收编自适配（src/embed_awareness）靠壳的存活互斥量自愈。
+Tab 不设关闭钮（ADS 里 dock 一旦关掉就没有任何 UI 途径再打开，全关了就是一张空页面，
+而收编态实例的窗口归壳管、Tab 关着它就整个不可见）：切 Tab 即弹窗显隐，占位页常在，
+启动/查状态都在页上。真正退出实例走实例自己的窗口 ✕。壳进程退出时释放全部实例窗口
+（摘 toolwindow、恢复显示）；壳若崩溃，实例侧的收编自适配（src/embed_awareness）靠
+壳的存活互斥量自愈。
 """
 import logging
 import sys
@@ -121,6 +123,9 @@ class ShellWindow(QMainWindow):
         name = instances.load_instance_name(instance_id)
         dock = self._ads.CDockWidget(name)
         dock.setObjectName(str(instance_id))
+        # ADS 的 dock 关掉后 UI 上没有再打开的途径，而收编态实例的窗口归壳管、Tab 关着
+        # 它就整个不可见：去掉关闭钮，切 Tab 本身就是显隐弹窗
+        dock.setFeature(self._ads.CDockWidget.DockWidgetFeature.DockWidgetClosable, False)
         placeholder = InstancePlaceholder(instance_id, self._start_instance)
         dock.setWidget(placeholder)
         dock.viewToggled.connect(lambda _on, i=instance_id: self._on_view_toggled(i))
@@ -259,6 +264,10 @@ class ShellWindow(QMainWindow):
                 self.manager.restoreState(bytes.fromhex(data['layout']))
             except Exception as e:
                 logger.warning(f"总控窗布局恢复失败: {e}")
+        # 旧版布局可能带着关闭态（那时 Tab 有关闭钮）：逐个拉起，别恢复出一张空页面
+        for st in self._tracks.values():
+            if st['dock'].isClosed():
+                st['dock'].toggleView(True)
 
     def save_layout(self):
         data = {
